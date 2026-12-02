@@ -19,8 +19,13 @@ fun fileKindOf(name: String): FileKind = when (name.substringAfterLast('.', "").
 
 fun isThumbnail(path: String): Boolean {
     val name = path.substringAfterLast('/').substringBeforeLast('.').lowercase()
-    return name.endsWith("_thumbnail") || path.lowercase().contains("/thumbnail")
+    return isThumbnailName(name) || path.lowercase().contains("/thumbnail")
 }
+
+private fun isThumbnailName(baseName: String) = baseName.endsWith("_thumbnail") || baseName.endsWith("_thumb")
+
+/** DWARF's stacking outputs: stacked.jpg, stacked.png, stacked.fits, stacked_thumbnail.jpg, … */
+fun isStackedResult(path: String): Boolean = path.substringAfterLast('/').lowercase().startsWith("stacked")
 
 /** What a DWARF folder name tells us, e.g. `DWARF_RAW_TELE_M 31_EXP_30_GAIN_70_2025-10-24-22-41-19-941`. */
 data class FolderInfo(
@@ -52,7 +57,41 @@ data class CalibrationInfo(
     ).joinToString(" · ")
 }
 
+/** What a raw light frame's name tells us, e.g. `M45_15s60_Astro_20261201-043710742_17C.fits`. */
+data class FrameInfo(
+    val target: String,
+    val exposureSeconds: Double,
+    val gain: Int,
+    val filter: String,
+    val takenAt: LocalDateTime?,
+    val temperatureC: Int?,
+) {
+    fun describe(): String = listOfNotNull(
+        if (exposureSeconds == Math.floor(exposureSeconds)) "${exposureSeconds.toInt()}s" else "${exposureSeconds}s",
+        "gain $gain",
+        filter,
+        temperatureC?.let { "$it°C" },
+        takenAt?.let { "%02d:%02d:%02d".format(it.hour, it.minute, it.second) },
+    ).joinToString(" · ")
+}
+
 object DwarfNames {
+    private val FRAME = Regex("""^(.+?)_([0-9.]+)s(\d+)_([A-Za-z0-9-]+)_(\d{8})-(\d{6})(\d{0,3})(?:_(-?\d+)C)?$""")
+
+    /** Parses a raw light frame name; returns null for stacked results and anything else. */
+    fun parseFrame(fileName: String): FrameInfo? {
+        val m = FRAME.find(fileName.substringBeforeLast('.')) ?: return null
+        val g = m.groupValues
+        val time = runCatching {
+            LocalDateTime.parse(g[5] + g[6], DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
+                .plusNanos((g[7].ifEmpty { "0" }.padEnd(3, '0').toLong()) * 1_000_000)
+        }.getOrNull()
+        return FrameInfo(
+            target = g[1], exposureSeconds = g[2].toDoubleOrNull() ?: return null, gain = g[3].toInt(),
+            filter = g[4], takenAt = time, temperatureC = g[8].toIntOrNull(),
+        )
+    }
+
     private val CAL = Regex("""^(dark|bias|flat)_""", RegexOption.IGNORE_CASE)
 
     /** Parses DWARF calibration file names; returns null for anything else. */
@@ -111,14 +150,18 @@ data class Session(
 
     /** Best small image for the grid: a `_thumbnail` JPG, else the smallest JPG. */
     val thumbnail: RemoteEntry? get() =
-        files.filter { it.name.substringBeforeLast('.').endsWith("_thumbnail", true) && fileKindOf(it.name) == FileKind.JPG }.minByOrNull { it.size }
+        files.filter { isThumbnailName(it.name.substringBeforeLast('.').lowercase()) && fileKindOf(it.name) == FileKind.JPG }.minByOrNull { it.size }
             ?: files.filter { !isThumbnail(it.path) && fileKindOf(it.name) == FileKind.JPG }.minByOrNull { it.size }
             ?: files.filter { fileKindOf(it.name) == FileKind.JPG }.minByOrNull { it.size }
 
-    /** The stacked result to open first: a non-thumbnail JPG, then PNG, then FITS. */
+    /** The stacked result to open first: stacked JPG, then PNG, then FITS; else the largest JPG. */
     val mainImage: RemoteEntry? get() = listOf(FileKind.JPG, FileKind.PNG, FileKind.FITS).firstNotNullOfOrNull { k ->
-        files.filter { !isThumbnail(it.path) && fileKindOf(it.name) == k }.maxByOrNull { it.size }
-    }
+        files.filter { isStackedResult(it.path) && !isThumbnail(it.path) && fileKindOf(it.name) == k }.maxByOrNull { it.size }
+    } ?: files.filter { !isThumbnail(it.path) && fileKindOf(it.name) == FileKind.JPG }.maxByOrNull { it.size }
+
+    /** Raw light frames: FITS files that are not stacking results. */
+    val lightFrames: List<RemoteEntry> get() =
+        files.filter { fileKindOf(it.name) == FileKind.FITS && !isStackedResult(it.path) && !isThumbnail(it.path) }
 
     fun count(kind: FileKind): Int = files.count { !isThumbnail(it.path) && fileKindOf(it.name) == kind }
 }

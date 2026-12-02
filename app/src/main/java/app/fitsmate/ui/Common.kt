@@ -45,6 +45,8 @@ fun formatBytes(bytes: Long): String {
     return String.format(Locale.US, if (v < 10) "%.1f %s" else "%.0f %s", v, units[i])
 }
 
+val timeFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+
 val dateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.getDefault())
 
 fun formatExposure(seconds: Double): String =

@@ -82,9 +82,8 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
     Scaffold(
         topBar = {
             if (selecting) {
-                val sel = state.selectedSessions
                 TopAppBar(
-                    title = { Text("${sel.size} selected · ${formatBytes(sel.sumOf { it.totalBytes })}") },
+                    title = { Text("${state.selected.size} selected · ${formatBytes(state.plan.totalBytes)}") },
                     navigationIcon = { IconButton(onClick = vm::clearSelection) { Icon(Icons.Filled.Close, "Clear selection") } },
                     actions = { IconButton(onClick = { vm.selectAll(shown) }) { Icon(Icons.Filled.SelectAll, "Select all shown") } },
                 )
@@ -104,6 +103,11 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
                 state.transfer != null -> CopyPanel(state.transfer, vm)
                 selecting -> Surface(tonalElevation = 3.dp) {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val frames = state.selectedSessions.sumOf { it.lightFrames.size }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = state.stackedOnly, onCheckedChange = vm::setStackedOnly)
+                            Text("Stacked results only (skip $frames light frames)", style = MaterialTheme.typography.bodyMedium)
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = state.includeThumbnails, onCheckedChange = vm::setIncludeThumbnails)
                             Text("Include thumbnails", style = MaterialTheme.typography.bodyMedium)
@@ -181,7 +185,8 @@ private fun SessionCard(s: Session, selected: Boolean, selecting: Boolean, vm: S
                 s.info.gain?.let { "gain $it" },
             )
             if (bits.isNotEmpty()) Text(bits.joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1)
-            Text("${s.files.size} files · ${formatBytes(s.totalBytes)}", style = MaterialTheme.typography.bodySmall)
+            val frames = s.lightFrames.size
+            Text((if (frames > 0) "$frames frames · " else "${s.files.size} files · ") + formatBytes(s.totalBytes), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

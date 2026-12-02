@@ -36,6 +36,7 @@ import app.fitsmate.core.FileKind
 import app.fitsmate.core.Session
 import app.fitsmate.core.ShotsInfo
 import app.fitsmate.core.fileKindOf
+import app.fitsmate.core.isStackedResult
 import app.fitsmate.core.isThumbnail
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,7 +44,10 @@ import app.fitsmate.core.isThumbnail
 fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
     val info by produceState<ShotsInfo?>(null, session.path) { value = runCatching { vm.shotsInfo(session) }.getOrNull() }
     // Main results first, per-frame thumbnails last.
-    val files = session.files.sortedWith(compareBy({ isThumbnail(it.path) }, { fileKindOf(it.name).ordinal }, { it.name }))
+    // Stacked results first, then other files, then light frames in capture order, thumbnails last.
+    val files = session.files.sortedWith(compareBy(
+        { isThumbnail(it.path) }, { !isStackedResult(it.path) }, { DwarfNames.parseFrame(it.name) != null }, { it.name },
+    ))
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(session.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -69,7 +73,7 @@ fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                         Column {
                             Text(listOfNotNull(kind.name, formatBytes(f.size), if (isThumbnail(f.path)) "thumbnail" else null,
                                 f.path.removePrefix(session.path + "/").substringBeforeLast('/', "").ifEmpty { null }).joinToString(" · "))
-                            DwarfNames.parseCalibration(f.name)?.let { Text(it.describe()) }
+                            (DwarfNames.parseFrame(f.name)?.describe() ?: DwarfNames.parseCalibration(f.name)?.describe())?.let { Text(it) }
                         }
                     },
                     leadingContent = {
@@ -92,13 +96,22 @@ fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
 }
 
 @Composable
-private fun Summary(s: Session, info: ShotsInfo?) {
+private fun Summary(session: Session, info: ShotsInfo?) {
+    val s = session
     Column(Modifier.padding(16.dp)) {
         val lines = listOfNotNull(
             s.info.takenAt?.let { "Taken ${dateFormat.format(it)}" },
             s.info.lens?.let { "Lens: ${if (it.name == "TELE") "telephoto" else "wide angle"}" },
             (s.info.exposureSeconds?.let(::formatExposure) ?: info?.exposure)?.let { "Exposure: $it" },
             (s.info.gain?.toString() ?: info?.gain)?.let { "Gain: $it" },
+            session.lightFrames.takeIf { it.isNotEmpty() }?.let { lf ->
+                val parsed = lf.mapNotNull { DwarfNames.parseFrame(it.name) }
+                val temps = parsed.mapNotNull { it.temperatureC }
+                val times = parsed.mapNotNull { it.takenAt }
+                "Light frames on scope: ${lf.size} (${formatBytes(lf.sumOf { it.size })})" +
+                    (if (temps.isNotEmpty()) ", sensor ${temps.min()}–${temps.max()}°C" else "") +
+                    (if (times.size > 1) ", ${timeFormat.format(times.min())}–${timeFormat.format(times.max())}" else "")
+            },
             info?.framesStacked?.let { n -> "Frames stacked: $n" + (info.framesTotal?.let { " of $it" } ?: "") },
             info?.temperature?.let { "Sensor temperature: $it" },
             listOfNotNull(info?.ra?.let { "RA $it" }, info?.dec?.let { "Dec $it" }).joinToString(", ").ifEmpty { null },

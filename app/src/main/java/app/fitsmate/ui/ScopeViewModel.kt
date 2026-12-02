@@ -49,16 +49,18 @@ data class UiState(
     val nightMode: Boolean = false,
     val selected: Set<String> = emptySet(),
     val includeThumbnails: Boolean = true,
+    val stackedOnly: Boolean = false,
     val transfer: CopyState? = null,
 ) {
     val selectedSessions: List<Session> get() = sessions.filter { it.path in selected }
+    val plan: CopyPlan get() = CopyPlan.of(selectedSessions, includeThumbnails = includeThumbnails, skipLightFrames = stackedOnly)
     val copying: Boolean get() = transfer != null && transfer.result == null && !transfer.cancelled
 }
 
 class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     val repo = ScopeRepository(app)
     private val prefs = app.getSharedPreferences("fitsmate", Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(UiState(includeThumbnails = prefs.getBoolean("thumbs", true)))
+    private val _state = MutableStateFlow(UiState(includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false)))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var copyJob: Job? = null
 
@@ -75,6 +77,11 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     fun setIncludeThumbnails(on: Boolean) {
         prefs.edit().putBoolean("thumbs", on).apply()
         _state.update { it.copy(includeThumbnails = on) }
+    }
+
+    fun setStackedOnly(on: Boolean) {
+        prefs.edit().putBoolean("stackedOnly", on).apply()
+        _state.update { it.copy(stackedOnly = on) }
     }
 
     /** The last folder the user copied to, if FitsMate still has permission for it. */
@@ -95,8 +102,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         prefs.edit().putString("dest", destination.toString()).apply()
-        val s = _state.value
-        val plan = CopyPlan.of(s.selectedSessions, includeThumbnails = s.includeThumbnails)
+        val plan = _state.value.plan
         if (plan.items.isEmpty()) return
         _state.update { it.copy(transfer = CopyState(destinationName = destinationName(destination))) }
         copyJob = viewModelScope.launch {
