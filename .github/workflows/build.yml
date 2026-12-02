@@ -36,6 +36,7 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest fitsmate-debug.apk \
-            --title "Latest build ($(git rev-parse --short HEAD))" \
-            --notes "Debug build of ${GITHUB_SHA}. Download fitsmate-debug.apk on your phone and open it to install." \
+            --title "Build ${GITHUB_RUN_NUMBER} ($(git rev-parse --short HEAD))" \
+            --notes "build: ${GITHUB_RUN_NUMBER}
+          Debug build of ${GITHUB_SHA}. Download fitsmate-debug.apk on your phone and open it to install, or use Check for update in the app." \
             --latest

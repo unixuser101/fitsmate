@@ -25,6 +25,7 @@ import android.app.PendingIntent
 import app.fitsmate.data.CopyResult
 import app.fitsmate.data.FitsImage
 import app.fitsmate.data.ScopeRepository
+import app.fitsmate.data.Updater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +61,8 @@ data class UiState(
     val filter: String = ScopeViewModel.DEFAULT_FILTER,
     val nightMode: Boolean = false,
     val selected: Set<String> = emptySet(),
+    val selectionMode: Boolean = false,
+    val update: String? = null,
     val includeThumbnails: Boolean = true,
     val stackedOnly: Boolean = false,
     val includeDarks: Boolean = true,
@@ -87,10 +90,32 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         it.copy(selected = if (session.path in it.selected) it.selected - session.path else it.selected + session.path)
     }
     fun selectAndReturn(session: Session) = _state.update {
-        it.copy(selected = it.selected + session.path, screen = Screen.Sessions)
+        it.copy(selected = it.selected + session.path, screen = Screen.Sessions, selectionMode = true)
+    }
+    fun startSelecting() = _state.update { it.copy(selectionMode = true) }
+
+    /** Checks GitHub for a newer build and installs it over this one. */
+    fun checkForUpdate() {
+        viewModelScope.launch {
+            _state.update { it.copy(update = "Checking for updates…") }
+            try {
+                val network = runCatching { repo.internetNetwork() }.getOrNull()
+                val release = Updater.latest(network)
+                if (release.build <= Updater.currentBuild) {
+                    _state.update { it.copy(update = "You have the latest build (${Updater.currentBuild}).") }
+                    return@launch
+                }
+                Updater.install(getApplication(), release, network) { f ->
+                    _state.update { it.copy(update = "Downloading build ${release.build}… ${(f * 100).toInt()}%") }
+                }
+                _state.update { it.copy(update = "Tap Update in the Android prompt. If it asks, allow FitsMate to install apps, then tap Check for update again.") }
+            } catch (e: Exception) {
+                _state.update { it.copy(update = "Update check failed: ${e.message}") }
+            }
+        }
     }
     fun selectAll(sessions: List<Session>) = _state.update { it.copy(selected = it.selected + sessions.map { s -> s.path }) }
-    fun clearSelection() = _state.update { it.copy(selected = emptySet()) }
+    fun clearSelection() = _state.update { it.copy(selected = emptySet(), selectionMode = false) }
     fun setIncludeThumbnails(on: Boolean) {
         prefs.edit().putBoolean("thumbs", on).apply()
         _state.update { it.copy(includeThumbnails = on) }
@@ -195,7 +220,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                     val sessionsNow = runCatching { repo.scan() }.getOrNull()
                     if (sessionsNow != null) _state.update { it.copy(sessions = sessionsNow) }
                 }
-                _state.update { it.copy(transfer = it.transfer?.copy(result = result), selected = if (result.failed.isEmpty()) emptySet() else it.selected) }
+                _state.update { it.copy(transfer = it.transfer?.copy(result = result), selected = if (result.failed.isEmpty()) emptySet() else it.selected, selectionMode = result.failed.isNotEmpty()) }
             } catch (e: CancellationException) {
                 _state.update { it.copy(transfer = it.transfer?.copy(cancelled = true)) }
                 throw e
@@ -241,7 +266,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun back(): Boolean {
         val s = _state.value
-        if (s.screen == Screen.Sessions && s.selected.isNotEmpty()) { clearSelection(); return true }
+        if (s.screen == Screen.Sessions && (s.selected.isNotEmpty() || s.selectionMode)) { clearSelection(); return true }
         val next = when (val sc = s.screen) {
             is Screen.Preview -> Screen.SessionDetail(sc.session)
             is Screen.SessionDetail -> Screen.Sessions

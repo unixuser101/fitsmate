@@ -79,7 +79,7 @@ val FILTERS = linkedMapOf<String, (Session) -> Boolean>(
 @Composable
 fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
     val shown = state.sessions.filter(FILTERS[state.filter] ?: { true })
-    val selecting = state.selected.isNotEmpty()
+    val selecting = state.selected.isNotEmpty() || state.selectionMode
     var moveMode by remember { mutableStateOf(false) }
     var confirmMove by remember { mutableStateOf<Uri?>(null) }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -140,6 +140,7 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
                     title = { Text("Telescope · ${formatBytes(state.sessions.sumOf { it.totalBytes })}") },
                     navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Disconnect") } },
                     actions = {
+                        TextButton(onClick = vm::startSelecting) { Text("Select") }
                         IconButton(onClick = vm::toggleNight) { Icon(Icons.Filled.DarkMode, "Night mode") }
                         IconButton(onClick = vm::refresh, enabled = !state.busy && !state.copying) { Icon(Icons.Filled.Refresh, "Refresh") }
                     },
@@ -149,6 +150,9 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
         bottomBar = {
             when {
                 state.transfer != null -> CopyPanel(state.transfer, vm)
+                selecting && state.selected.isEmpty() -> Surface(tonalElevation = 3.dp) {
+                    Text("Tap folders to select them.", Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp))
+                }
                 selecting -> Surface(tonalElevation = 3.dp) {
                     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val frames = state.selectedSessions.sumOf { it.lightFrames.size }
@@ -214,7 +218,7 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
             if (shown.isEmpty()) {
                 Text("Nothing here.", Modifier.padding(24.dp))
             } else if (!selecting) {
-                Text("Long-press a folder to select it.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+                Text("Tap Select (or long-press a folder) to copy or move folders.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
             }
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(160.dp),
