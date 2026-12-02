@@ -18,9 +18,9 @@ and phone-to-drive backup.
 
 ## Install
 
-Every push builds a debug APK on GitHub Actions. Open the latest run under **Actions → Build**,
-download `fitsmate-debug-apk`, unzip it and open the `.apk` on your phone (allow installs from
-your browser or file manager when Android asks).
+Every push to `main` builds a debug APK and publishes it on the
+[latest release](../../releases/latest). On your phone, open that page, tap `fitsmate-debug.apk`,
+and open the download (allow installs from your browser when Android asks).
 
 ## Build locally
 

@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,7 +21,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Test core and build debug APK
         run: ./gradlew :core:test :app:assembleDebug --stacktrace
+      - name: Name the APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk fitsmate-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: fitsmate-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: fitsmate-debug.apk
+      # Every push to main replaces the "latest" pre-release, so the newest APK is always at
+      # https://github.com/<owner>/fitsmate/releases/latest/download/fitsmate-debug.apk
+      - name: Publish to the "latest" release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest fitsmate-debug.apk \
+            --title "Latest build ($(git rev-parse --short HEAD))" \
+            --notes "Debug build of ${GITHUB_SHA}. Download fitsmate-debug.apk on your phone and open it to install." \
+            --latest
