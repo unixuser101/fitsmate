@@ -3,6 +3,8 @@ package app.fitsmate.ui
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -26,20 +29,36 @@ import androidx.compose.ui.unit.dp
 fun ConnectScreen(state: UiState, vm: ScopeViewModel) {
     val context = LocalContext.current
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).safeDrawingPadding().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("FitsMate", style = MaterialTheme.typography.headlineLarge)
         Text("Browse and preview your DWARF mini's files over WiFi.", style = MaterialTheme.typography.bodyLarge)
         Text(
-            "1. Turn on the telescope and wait for it to finish starting up.\n" +
-                "2. Join its WiFi network (named DWARF…, password DWARF_12345678 unless you changed it).\n" +
-                "3. Close the DWARFLAB app so it is not using the connection, then tap Connect.",
+            "Turn on the telescope and wait for it to start up, and close the DWARFLAB app.\n\n" +
+                "Station mode (scope on your home WiFi or hotspot): stay on that WiFi and tap Find my telescope.\n\n" +
+                "Telescope's own WiFi: join the DWARF… network (password DWARF_12345678 unless you changed it), then tap Connect.",
             style = MaterialTheme.typography.bodyMedium,
         )
+        Button(onClick = vm::findScopes, enabled = state.scanProgress == null && !state.busy, modifier = Modifier.fillMaxWidth()) {
+            Text(if (state.scanProgress != null) "Searching this WiFi… ${(state.scanProgress * 100).toInt()}%" else "Find my telescope")
+        }
+        state.scanProgress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
+        state.scanResults?.let { results ->
+            if (results.isEmpty()) {
+                Text("No telescope found on this WiFi. Check the scope is in station mode on the same network, or use its own WiFi.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            results.forEach { f ->
+                OutlinedButton(onClick = { vm.connectTo(f.host) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (f.looksLikeDwarf) "DWARF telescope at ${f.host}" else "File server at ${f.host} (not sure it's a DWARF)")
+                }
+            }
+        }
         OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }) {
             Text("Open WiFi settings")
         }
+        Text("Or connect by address:", style = MaterialTheme.typography.labelLarge)
         OutlinedTextField(
             value = state.host,
             onValueChange = vm::setHost,

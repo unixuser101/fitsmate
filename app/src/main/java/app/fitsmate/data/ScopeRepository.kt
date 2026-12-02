@@ -70,6 +70,16 @@ class ScopeRepository(private val context: Context) {
         } ?: throw IOException("No internet connection. Turn on mobile data, or copy to a phone folder and upload later.")
     }
 
+    /** Scans the phone's WiFi subnet for telescopes (station mode). */
+    suspend fun findScopes(onProgress: (Int, Int) -> Unit): List<app.fitsmate.core.ScopeFinder.Found> = withContext(Dispatchers.IO) {
+        val network = wifiNetwork() ?: throw IOException("This phone is not on WiFi. Join the WiFi network the telescope uses first.")
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val link = cm.getLinkProperties(network)?.linkAddresses?.firstOrNull { it.address is java.net.Inet4Address }
+            ?: throw IOException("Could not read this phone's WiFi address.")
+        val hosts = app.fitsmate.core.ScopeFinder.candidates(link.address as java.net.Inet4Address, link.prefixLength)
+        app.fitsmate.core.ScopeFinder(socketFactory = network.socketFactory).scan(hosts, onProgress)
+    }
+
     suspend fun connect(host: String) = withContext(Dispatchers.IO) {
         lock.withLock {
             client?.close()

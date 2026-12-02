@@ -8,6 +8,7 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.fitsmate.core.CopyPlan
+import app.fitsmate.core.ScopeFinder
 import app.fitsmate.core.DarkMatcher
 import app.fitsmate.core.SessionKind
 import app.fitsmate.core.FtpScopeClient
@@ -63,6 +64,8 @@ data class UiState(
     val selected: Set<String> = emptySet(),
     val selectionMode: Boolean = false,
     val update: String? = null,
+    val scanProgress: Float? = null,
+    val scanResults: List<ScopeFinder.Found>? = null,
     val includeThumbnails: Boolean = true,
     val stackedOnly: Boolean = false,
     val includeDarks: Boolean = true,
@@ -77,7 +80,7 @@ data class UiState(
 class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     val repo = ScopeRepository(app)
     private val prefs = app.getSharedPreferences("fitsmate", Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(UiState(includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true)))
+    private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true)))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var copyJob: Job? = null
 
@@ -253,8 +256,28 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissCopy() = _state.update { it.copy(transfer = null) }
 
+    fun findScopes() {
+        viewModelScope.launch {
+            _state.update { it.copy(scanProgress = 0f, scanResults = null, error = null) }
+            try {
+                val found = repo.findScopes { done, total -> _state.update { it.copy(scanProgress = done.toFloat() / total) } }
+                _state.update { it.copy(scanResults = found) }
+            } catch (e: Exception) {
+                _state.update { it.copy(error = e.message ?: e.toString()) }
+            } finally {
+                _state.update { it.copy(scanProgress = null) }
+            }
+        }
+    }
+
+    fun connectTo(host: String) {
+        setHost(host)
+        connect()
+    }
+
     fun connect() = task {
         repo.connect(_state.value.host)
+        prefs.edit().putString("host", _state.value.host).apply()
         val sessions = repo.scan()
         _state.update { it.copy(sessions = sessions, screen = Screen.Sessions, selected = emptySet()) }
     }

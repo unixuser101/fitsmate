@@ -114,4 +114,12 @@ class FtpScannerTest {
             assertEquals(4000, c.read("$m42/stacked.jpg") { it.readBytes() }.size)
         }
     }
+
+    @Test
+    fun finderRecognisesTheScope() {
+        val found = ScopeFinder(port = server.serverControlPort).scan(listOf("127.0.0.1", "192.0.2.1"))
+        assertEquals(1, found.size)
+        assertEquals(true, found[0].looksLikeDwarf)
+        assertEquals("127.0.0.1", found[0].host)
+    }
 }
