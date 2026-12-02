@@ -45,7 +45,7 @@ data class UiState(
     val busy: Boolean = false,
     val error: String? = null,
     val sessions: List<Session> = emptyList(),
-    val filter: String = DEFAULT_FILTER,
+    val filter: String = ScopeViewModel.DEFAULT_FILTER,
     val nightMode: Boolean = false,
     val selected: Set<String> = emptySet(),
     val includeThumbnails: Boolean = true,
