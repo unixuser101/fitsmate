@@ -86,6 +86,9 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleSelected(session: Session) = _state.update {
         it.copy(selected = if (session.path in it.selected) it.selected - session.path else it.selected + session.path)
     }
+    fun selectAndReturn(session: Session) = _state.update {
+        it.copy(selected = it.selected + session.path, screen = Screen.Sessions)
+    }
     fun selectAll(sessions: List<Session>) = _state.update { it.copy(selected = it.selected + sessions.map { s -> s.path }) }
     fun clearSelection() = _state.update { it.copy(selected = emptySet()) }
     fun setIncludeThumbnails(on: Boolean) {

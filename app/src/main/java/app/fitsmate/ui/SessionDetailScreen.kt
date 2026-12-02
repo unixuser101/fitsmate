@@ -23,6 +23,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,6 +56,10 @@ fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
         TopAppBar(
             title = { Text(session.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            actions = {
+                // Select this folder and go back to the grid, where the copy/move panel is.
+                TextButton(onClick = { vm.selectAndReturn(session) }) { Text("Copy / move…") }
+            },
         )
     }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
