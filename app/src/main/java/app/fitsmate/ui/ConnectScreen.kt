@@ -36,7 +36,7 @@ fun ConnectScreen(state: UiState, vm: ScopeViewModel) {
         Text("Browse and preview your DWARF mini's files over WiFi.", style = MaterialTheme.typography.bodyLarge)
         Text(
             "Turn on the telescope and wait for it to start up, and close the DWARFLAB app.\n\n" +
-                "Station mode (scope on your home WiFi or hotspot): stay on that WiFi and tap Find my telescope.\n\n" +
+                "Station mode: stay on the WiFi the scope joined, or turn on your hotspot if the scope uses it, and tap Find my telescope.\n\n" +
                 "Telescope's own WiFi: join the DWARF… network (password DWARF_12345678 unless you changed it), then tap Connect.",
             style = MaterialTheme.typography.bodyMedium,
         )

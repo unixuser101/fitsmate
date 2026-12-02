@@ -28,6 +28,11 @@ class FitsImage(val bitmap: Bitmap, val header: FitsHeader)
  * downloads land in the app cache so the UI and Coil only ever read local files.
  */
 class ScopeRepository(private val context: Context) {
+    companion object {
+        /** Hotspot interface names used by Android and phone makers (ap0, swlan0, wlan1, softap0, …). */
+        private val HOTSPOT_IF = Regex("^(ap|swlan|softap|wlan|wifi|wigig)\\d*$")
+    }
+
     private val lock = Mutex()
     private var client: FtpScopeClient? = null
     private val cacheRoot = File(context.cacheDir, "scope").apply { mkdirs() }
@@ -70,23 +75,77 @@ class ScopeRepository(private val context: Context) {
         } ?: throw IOException("No internet connection. Turn on mobile data, or copy to a phone folder and upload later.")
     }
 
-    /** Scans the phone's WiFi subnet for telescopes (station mode). */
-    suspend fun findScopes(onProgress: (Int, Int) -> Unit): List<app.fitsmate.core.ScopeFinder.Found> = withContext(Dispatchers.IO) {
-        val network = wifiNetwork() ?: throw IOException("This phone is not on WiFi. Join the WiFi network the telescope uses first.")
+    private data class Subnet(val address: java.net.Inet4Address, val prefix: Int, val network: Network?)
+
+    /**
+     * Networks a telescope in station mode can be on: the WiFi the phone has joined, and the phone's
+     * own hotspot. Android hides the hotspot from ConnectivityManager, so it is found by interface.
+     */
+    private fun localSubnets(): List<Subnet> {
+        val out = ArrayList<Subnet>()
         val cm = context.getSystemService(ConnectivityManager::class.java)
-        val link = cm.getLinkProperties(network)?.linkAddresses?.firstOrNull { it.address is java.net.Inet4Address }
-            ?: throw IOException("Could not read this phone's WiFi address.")
-        val hosts = app.fitsmate.core.ScopeFinder.candidates(link.address as java.net.Inet4Address, link.prefixLength)
-        app.fitsmate.core.ScopeFinder(socketFactory = network.socketFactory).scan(hosts, onProgress)
+        wifiNetwork()?.let { n ->
+            cm.getLinkProperties(n)?.linkAddresses?.firstOrNull { it.address is java.net.Inet4Address }?.let {
+                out += Subnet(it.address as java.net.Inet4Address, it.prefixLength, n)
+            }
+        }
+        val known = out.map { it.address }.toSet()
+        runCatching {
+            java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { it.isUp && !it.isLoopback && HOTSPOT_IF.matches(it.name) }
+                .forEach { nif ->
+                    nif.interfaceAddresses.firstOrNull { it.address is java.net.Inet4Address }?.let { a ->
+                        val addr = a.address as java.net.Inet4Address
+                        if (addr !in known) out += Subnet(addr, a.networkPrefixLength.toInt(), null)
+                    }
+                }
+        }
+        return out
+    }
+
+    /** WiFi traffic goes over the joined WiFi network; hotspot traffic uses the normal sockets. */
+    private fun socketFactoryFor(host: String): javax.net.SocketFactory? {
+        val target = runCatching { java.net.InetAddress.getByName(host) as? java.net.Inet4Address }.getOrNull()
+        val subnets = localSubnets()
+        val match = target?.let { t -> subnets.firstOrNull { sameSubnet(it.address, t, it.prefix) } }
+        return when {
+            match != null -> match.network?.socketFactory
+            else -> wifiNetwork()?.socketFactory // e.g. the scope's own WiFi at 192.168.88.1
+        }
+    }
+
+    private fun sameSubnet(a: java.net.Inet4Address, b: java.net.Inet4Address, prefix: Int): Boolean {
+        fun v(x: java.net.Inet4Address) = x.address.fold(0L) { acc, byte -> (acc shl 8) or (byte.toLong() and 0xFF) }
+        val mask = (0xFFFFFFFFL shl (32 - prefix.coerceIn(0, 32))) and 0xFFFFFFFFL
+        return v(a) and mask == v(b) and mask
+    }
+
+    /** Scans the phone's WiFi and hotspot networks for telescopes (station mode). */
+    suspend fun findScopes(onProgress: (Int, Int) -> Unit): List<app.fitsmate.core.ScopeFinder.Found> = withContext(Dispatchers.IO) {
+        val subnets = localSubnets()
+        if (subnets.isEmpty()) {
+            throw IOException("This phone is not on WiFi and its hotspot is off. Join the telescope's WiFi network, or turn on your hotspot.")
+        }
+        val jobs = subnets.map { it to app.fitsmate.core.ScopeFinder.candidates(it.address, it.prefix) }
+        val total = jobs.sumOf { it.second.size }
+        var offset = 0
+        jobs.flatMap { (subnet, hosts) ->
+            val base = offset
+            offset += hosts.size
+            app.fitsmate.core.ScopeFinder(socketFactory = subnet.network?.socketFactory ?: javax.net.SocketFactory.getDefault())
+                .scan(hosts) { done, _ -> onProgress(base + done, total) }
+        }.sortedByDescending { it.looksLikeDwarf }
     }
 
     suspend fun connect(host: String) = withContext(Dispatchers.IO) {
         lock.withLock {
             client?.close()
             client = null
-            val network = wifiNetwork()
-                ?: throw IOException("This phone is not on WiFi. Join the DWARF WiFi network first.")
-            val c = FtpScopeClient(host = host, socketFactory = network.socketFactory)
+            val factory = socketFactoryFor(host)
+            if (factory == null && localSubnets().isEmpty()) {
+                throw IOException("This phone is not on WiFi. Join the DWARF WiFi network, or turn on your hotspot if the telescope uses it.")
+            }
+            val c = FtpScopeClient(host = host, socketFactory = factory)
             try {
                 c.connect()
             } catch (e: IOException) {
