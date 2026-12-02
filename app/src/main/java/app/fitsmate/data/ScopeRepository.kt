@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
+import app.fitsmate.core.CopyPlan
 import app.fitsmate.core.Fits
 import app.fitsmate.core.FitsHeader
 import app.fitsmate.core.FtpScopeClient
@@ -79,6 +81,11 @@ class ScopeRepository(private val context: Context) {
         }
         target
     }
+
+    suspend fun copy(plan: CopyPlan, destination: Uri, onProgress: (CopyProgress) -> Unit): CopyResult =
+        withContext(Dispatchers.IO) {
+            lock.withLock { Copier(context, requireClient()).copy(plan, destination, onProgress) }
+        }
 
     suspend fun shotsInfo(session: Session): ShotsInfo? {
         val entry = session.files.firstOrNull { it.name.equals("shotsInfo.json", ignoreCase = true) } ?: return null

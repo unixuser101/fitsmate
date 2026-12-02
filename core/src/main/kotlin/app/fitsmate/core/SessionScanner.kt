@@ -18,22 +18,41 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
     }
 
     private fun walk(dir: String, depth: Int, out: MutableList<Session>) {
+        val name = dir.substringAfterLast('/')
+        // A capture folder (DWARF_RAW_…, DWARF_TELE_…, DWARF_CALIBRATION_…) is one session with
+        // everything under it, so selecting it copies the raw frames, stack, JPG and JSON together.
+        if (isCaptureFolder(name)) {
+            val files = collectFiles(dir, depth)
+            if (files.isNotEmpty()) out += Session(dir, kindOf(dir), DwarfNames.parse(name), files)
+            return
+        }
         val entries = client.list(dir)
         val (dirs, files) = entries.partition { it.isDirectory }
         val thumbDirs = dirs.filter { it.name.lowercase().startsWith("thumbnail") }
-        val collected = files.toMutableList()
-        if (collected.isNotEmpty() || thumbDirs.isNotEmpty()) {
+        if (files.isNotEmpty() && dir != "/") {
+            val collected = files.toMutableList()
             thumbDirs.forEach { td -> collected += client.list(td.path).filter { !it.isDirectory } }
-        }
-        if (files.isNotEmpty() && dir != "/" ) {
-            out += Session(dir, kindOf(dir), DwarfNames.parse(dir.substringAfterLast('/')), collected)
+            out += Session(dir, kindOf(dir), DwarfNames.parse(name), collected)
         }
         if (depth < maxDepth) {
             for (d in dirs) if (d !in thumbDirs) walk(d.path, depth + 1, out)
         }
     }
 
+    private fun collectFiles(dir: String, depth: Int): List<RemoteEntry> {
+        val result = ArrayList<RemoteEntry>()
+        for (e in client.list(dir)) {
+            if (!e.isDirectory) result += e
+            else if (depth < maxDepth + 2) result += collectFiles(e.path, depth + 1)
+        }
+        return result
+    }
+
     companion object {
+        fun isCaptureFolder(name: String): Boolean =
+            name.startsWith("DWARF_", ignoreCase = true) && !name.equals("DWARF_DARK", ignoreCase = true) &&
+                !name.equals("DWARF_RAW", ignoreCase = true)
+
         fun kindOf(path: String): SessionKind {
             val parts = path.trim('/').split('/')
             val top = parts.firstOrNull()?.lowercase() ?: ""

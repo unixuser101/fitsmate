@@ -31,7 +31,46 @@ data class FolderInfo(
     val takenAt: LocalDateTime? = null,
 )
 
+/** What a calibration file name tells us, e.g. `dark_exp_30.000000_gain_70_bin_1_10C_stack_2.fits`. */
+data class CalibrationInfo(
+    val type: String,
+    val exposureSeconds: Double? = null,
+    val gain: Int? = null,
+    val bin: Int? = null,
+    val temperatureC: Int? = null,
+    val stack: Int? = null,
+    val filter: String? = null,
+) {
+    fun describe(): String = listOfNotNull(
+        type,
+        exposureSeconds?.let { if (it == Math.floor(it)) "${it.toInt()}s" else "${it}s" },
+        gain?.let { "gain $it" },
+        bin?.let { "bin $it" },
+        temperatureC?.let { "$it°C" },
+        stack?.let { "$it frames" },
+        filter?.let { when (it) { "ir_1" -> "astro filter"; "ir_2" -> "duo-band filter"; else -> it } },
+    ).joinToString(" · ")
+}
+
 object DwarfNames {
+    private val CAL = Regex("""^(dark|bias|flat)_""", RegexOption.IGNORE_CASE)
+
+    /** Parses DWARF calibration file names; returns null for anything else. */
+    fun parseCalibration(fileName: String): CalibrationInfo? {
+        val base = fileName.substringBeforeLast('.')
+        val type = CAL.find(base)?.groupValues?.get(1)?.lowercase() ?: return null
+        fun num(key: String) = Regex("""(?:^|_)${key}_(-?[0-9.]+)""", RegexOption.IGNORE_CASE).find(base)?.groupValues?.get(1)
+        return CalibrationInfo(
+            type = type,
+            exposureSeconds = num("exp")?.toDoubleOrNull(),
+            gain = num("gain")?.toDoubleOrNull()?.toInt(),
+            bin = num("bin")?.toIntOrNull(),
+            temperatureC = Regex("""_(-?\d+)C(?:_|$)""").find(base)?.groupValues?.get(1)?.toIntOrNull(),
+            stack = num("stack")?.toIntOrNull(),
+            filter = Regex("""(?:^|_)(ir_\d)""", RegexOption.IGNORE_CASE).find(base)?.groupValues?.get(1)?.lowercase(),
+        )
+    }
+
     private val TIME = Regex("""(\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2})(?:-(\d{1,3}))?$""")
     private val RAW = Regex("""^DWARF_RAW_(TELE|WIDE)_(.+?)_EXP_([0-9.]+)_GAIN_(\d+)_""")
     private val LENS = Regex("""^DWARF_(TELE|WIDE)_""")
@@ -73,7 +112,7 @@ data class Session(
     /** Best small image for the grid: a `_thumbnail` JPG, else the smallest JPG. */
     val thumbnail: RemoteEntry? get() =
         files.filter { it.name.substringBeforeLast('.').endsWith("_thumbnail", true) && fileKindOf(it.name) == FileKind.JPG }.minByOrNull { it.size }
-            ?: files.filter { isThumbnail(it.path) && fileKindOf(it.name) == FileKind.JPG }.minByOrNull { it.size }
+            ?: files.filter { !isThumbnail(it.path) && fileKindOf(it.name) == FileKind.JPG }.minByOrNull { it.size }
             ?: files.filter { fileKindOf(it.name) == FileKind.JPG }.minByOrNull { it.size }
 
     /** The stacked result to open first: a non-thumbnail JPG, then PNG, then FITS. */

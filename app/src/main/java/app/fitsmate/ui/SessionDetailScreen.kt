@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.fitsmate.core.DwarfNames
 import app.fitsmate.core.FileKind
 import app.fitsmate.core.Session
 import app.fitsmate.core.ShotsInfo
@@ -64,7 +65,13 @@ fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 val kind = fileKindOf(f.name)
                 ListItem(
                     headlineContent = { Text(f.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(listOfNotNull(kind.name, formatBytes(f.size), if (isThumbnail(f.path)) "thumbnail" else null).joinToString(" · ")) },
+                    supportingContent = {
+                        Column {
+                            Text(listOfNotNull(kind.name, formatBytes(f.size), if (isThumbnail(f.path)) "thumbnail" else null,
+                                f.path.removePrefix(session.path + "/").substringBeforeLast('/', "").ifEmpty { null }).joinToString(" · "))
+                            DwarfNames.parseCalibration(f.name)?.let { Text(it.describe()) }
+                        }
+                    },
                     leadingContent = {
                         Icon(
                             when (kind) {

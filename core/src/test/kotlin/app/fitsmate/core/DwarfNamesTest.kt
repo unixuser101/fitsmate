@@ -44,4 +44,15 @@ class DwarfNamesTest {
         assertEquals(120, info.framesTotal)
         assertEquals("12", info.temperature)
     }
+
+    @Test
+    fun parsesCalibrationFileNames() {
+        val d = DwarfNames.parseCalibration("dark_exp_30.000000_gain_70_bin_1_10C_stack_2.fits")!!
+        assertEquals("dark", d.type); assertEquals(30.0, d.exposureSeconds); assertEquals(70, d.gain)
+        assertEquals(1, d.bin); assertEquals(10, d.temperatureC); assertEquals(2, d.stack)
+        assertEquals("dark · 30s · gain 70 · bin 1 · 10°C · 2 frames", d.describe())
+        val f = DwarfNames.parseCalibration("flat_gain_2_bin_1_ir_2.fits")!!
+        assertEquals("ir_2", f.filter); assertEquals(2, f.gain)
+        assertNull(DwarfNames.parseCalibration("stacked.fits"))
+    }
 }
