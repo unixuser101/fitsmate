@@ -45,6 +45,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import android.net.Uri
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
@@ -67,8 +74,25 @@ val FILTERS = linkedMapOf<String, (Session) -> Boolean>(
 fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
     val shown = state.sessions.filter(FILTERS[state.filter] ?: { true })
     val selecting = state.selected.isNotEmpty()
+    var moveMode by remember { mutableStateOf(false) }
+    var confirmMove by remember { mutableStateOf<Uri?>(null) }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) vm.copySelected(uri)
+        if (uri != null) { if (moveMode) confirmMove = uri else vm.copySelected(uri) }
+    }
+    confirmMove?.let { dest ->
+        AlertDialog(
+            onDismissRequest = { confirmMove = null },
+            title = { Text("Move ${state.selected.size} folders?") },
+            text = {
+                Text(
+                    "FitsMate copies each file to ${vm.destinationName(dest)}, checks its size, then deletes it from the telescope. " +
+                        "Matched darks are copied but never deleted. If the telescope does not allow deleting over WiFi, " +
+                        "the files are only copied and nothing is deleted.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.copySelected(dest, move = true); confirmMove = null }) { Text("Move") } },
+            dismissButton = { TextButton(onClick = { confirmMove = null }) { Text("Cancel") } },
+        )
     }
     val saved = vm.savedDestination()
 
@@ -112,14 +136,23 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
                             Checkbox(checked = state.includeThumbnails, onCheckedChange = vm::setIncludeThumbnails)
                             Text("Include thumbnails", style = MaterialTheme.typography.bodyMedium)
                         }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = state.includeDarks, onCheckedChange = vm::setIncludeDarks)
+                            Text("Add matching darks from DWARF_DARK", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FilterChip(selected = !moveMode, onClick = { moveMode = false }, label = { Text("Copy") })
+                            FilterChip(selected = moveMode, onClick = { moveMode = true }, label = { Text("Move") })
+                        }
+                        val verb = if (moveMode) "Move" else "Copy"
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (saved != null) {
-                                Button(onClick = { vm.copySelected(saved) }, modifier = Modifier.weight(1f)) {
-                                    Text("Copy to ${vm.destinationName(saved)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Button(onClick = { if (moveMode) confirmMove = saved else vm.copySelected(saved) }, modifier = Modifier.weight(1f)) {
+                                    Text("$verb to ${vm.destinationName(saved)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 OutlinedButton(onClick = { pickFolder.launch(null) }) { Text("Other folder…") }
                             } else {
-                                Button(onClick = { pickFolder.launch(null) }, modifier = Modifier.fillMaxWidth()) { Text("Copy to folder…") }
+                                Button(onClick = { pickFolder.launch(null) }, modifier = Modifier.fillMaxWidth()) { Text("$verb to folder…") }
                             }
                         }
                     }
@@ -200,6 +233,14 @@ private fun CopyPanel(t: CopyState, vm: ScopeViewModel) {
             when {
                 r != null -> {
                     Text("Copied ${r.copied} files to ${t.destinationName}" + (if (r.skipped > 0) ", ${r.skipped} already there" else "") + ".")
+                    if (t.darksWanted > 0) Text("Matching darks added for ${t.darksFound} of ${t.darksWanted} light sessions.", style = MaterialTheme.typography.bodySmall)
+                    if (t.move) {
+                        if (r.deleteRefused != null) {
+                            Text("The telescope doesn't allow deleting over WiFi, so nothing was removed from it. To move, connect the USB cable or delete in the DWARFLAB app.", color = MaterialTheme.colorScheme.error)
+                        } else {
+                            Text("Removed ${r.deleted} files from the telescope.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     if (r.failed.isNotEmpty()) {
                         Text("${r.failed.size} failed. Run the copy again to retry them:", color = MaterialTheme.colorScheme.error)
                         r.failed.take(3).forEach { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -211,7 +252,7 @@ private fun CopyPanel(t: CopyState, vm: ScopeViewModel) {
                     Button(onClick = vm::dismissCopy) { Text("OK") }
                 }
                 else -> {
-                    Text("Copying to ${t.destinationName}…", style = MaterialTheme.typography.titleSmall)
+                    Text((if (t.move) "Moving" else "Copying") + " to ${t.destinationName}…", style = MaterialTheme.typography.titleSmall)
                     if (p != null) {
                         LinearProgressIndicator(
                             progress = { if (p.bytesTotal > 0) p.bytesDone.toFloat() / p.bytesTotal else 0f },

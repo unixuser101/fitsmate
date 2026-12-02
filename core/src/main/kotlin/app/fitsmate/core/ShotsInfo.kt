@@ -15,6 +15,7 @@ data class ShotsInfo(
     val framesStacked: Int?,
     val framesTotal: Int?,
     val temperature: String?,
+    val binning: Int?,
     val raw: Map<String, String>,
 ) {
     companion object {
@@ -33,6 +34,7 @@ data class ShotsInfo(
                 framesStacked = find("stackedShotsCount", "stackCount", "stacked", "shotsStacked")?.toDoubleOrNull()?.toInt(),
                 framesTotal = find("shotsTaken", "shotsToTake", "totalShots", "shotsCount")?.toDoubleOrNull()?.toInt(),
                 temperature = find("temp", "temperature", "sensorTemp"),
+                binning = find("binning", "bin", "binMode")?.filter { it.isDigit() }?.take(1)?.toIntOrNull(),
                 raw = flat,
             )
         }

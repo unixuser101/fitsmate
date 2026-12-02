@@ -31,7 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.fitsmate.core.DarkMatcher
 import app.fitsmate.core.DwarfNames
+import app.fitsmate.core.SessionKind
 import app.fitsmate.core.FileKind
 import app.fitsmate.core.Session
 import app.fitsmate.core.ShotsInfo
@@ -43,6 +45,7 @@ import app.fitsmate.core.isThumbnail
 @Composable
 fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
     val info by produceState<ShotsInfo?>(null, session.path) { value = runCatching { vm.shotsInfo(session) }.getOrNull() }
+    val dark by produceState<DarkMatcher.Match?>(null, session.path) { value = runCatching { vm.matchDark(session) }.getOrNull() }
     // Main results first, per-frame thumbnails last.
     // Stacked results first, then other files, then light frames in capture order, thumbnails last.
     val files = session.files.sortedWith(compareBy(
@@ -64,6 +67,15 @@ fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 )
             }
             item { Summary(session, info) }
+            if (session.kind == SessionKind.ASTRO) item {
+                val d = dark
+                Text(
+                    if (d == null) "Matching dark: none found in DWARF_DARK for these settings."
+                    else "Matching dark: ${d.dark.name}" + (d.temperatureDelta?.let { " (${"%+.0f".format(it)}°C)" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
             item { HorizontalDivider() }
             items(files, key = { it.path }) { f ->
                 val kind = fileKindOf(f.name)

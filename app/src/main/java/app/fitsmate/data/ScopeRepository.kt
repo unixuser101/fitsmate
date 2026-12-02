@@ -82,9 +82,9 @@ class ScopeRepository(private val context: Context) {
         target
     }
 
-    suspend fun copy(plan: CopyPlan, destination: Uri, onProgress: (CopyProgress) -> Unit): CopyResult =
+    suspend fun copy(plan: CopyPlan, destination: Uri, deleteAfterCopy: Set<String>, onProgress: (CopyProgress) -> Unit): CopyResult =
         withContext(Dispatchers.IO) {
-            lock.withLock { Copier(context, requireClient()).copy(plan, destination, onProgress) }
+            lock.withLock { Copier(context, requireClient()).copy(plan, destination, deleteAfterCopy, onProgress) }
         }
 
     suspend fun shotsInfo(session: Session): ShotsInfo? {

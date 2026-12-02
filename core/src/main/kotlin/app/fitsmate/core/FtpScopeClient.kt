@@ -74,6 +74,17 @@ class FtpScopeClient(
         }
     }
 
+    override fun delete(path: String) {
+        if (!ftp.deleteFile(path)) {
+            val code = ftp.replyCode
+            val msg = "The telescope refused to delete $path (${ftp.replyString.trim()})"
+            // 5xx = permanent refusal, typically a read-only server; anything else is a one-off failure.
+            if (code in 500..599) throw DeleteRefusedException(msg) else throw IOException(msg)
+        }
+    }
+
+    override fun removeDirectory(path: String): Boolean = ftp.removeDirectory(path)
+
     override fun close() {
         if (ftp.isConnected) {
             runCatching { ftp.logout() }

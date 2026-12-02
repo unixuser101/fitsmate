@@ -8,6 +8,8 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.fitsmate.core.CopyPlan
+import app.fitsmate.core.DarkMatcher
+import app.fitsmate.core.SessionKind
 import app.fitsmate.core.FtpScopeClient
 import app.fitsmate.core.RemoteEntry
 import app.fitsmate.core.Session
@@ -37,6 +39,9 @@ data class CopyState(
     val result: CopyResult? = null,
     val cancelled: Boolean = false,
     val destinationName: String = "",
+    val move: Boolean = false,
+    val darksFound: Int = 0,
+    val darksWanted: Int = 0,
 )
 
 data class UiState(
@@ -50,17 +55,19 @@ data class UiState(
     val selected: Set<String> = emptySet(),
     val includeThumbnails: Boolean = true,
     val stackedOnly: Boolean = false,
+    val includeDarks: Boolean = true,
     val transfer: CopyState? = null,
 ) {
     val selectedSessions: List<Session> get() = sessions.filter { it.path in selected }
     val plan: CopyPlan get() = CopyPlan.of(selectedSessions, includeThumbnails = includeThumbnails, skipLightFrames = stackedOnly)
+    val darkLibrary get() = DarkMatcher.darkFiles(sessions)
     val copying: Boolean get() = transfer != null && transfer.result == null && !transfer.cancelled
 }
 
 class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     val repo = ScopeRepository(app)
     private val prefs = app.getSharedPreferences("fitsmate", Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(UiState(includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false)))
+    private val _state = MutableStateFlow(UiState(includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true)))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var copyJob: Job? = null
 
@@ -79,6 +86,18 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(includeThumbnails = on) }
     }
 
+    fun setIncludeDarks(on: Boolean) {
+        prefs.edit().putBoolean("darks", on).apply()
+        _state.update { it.copy(includeDarks = on) }
+    }
+
+    /** The master dark that fits a light session, using its frames and shotsInfo.json. */
+    suspend fun matchDark(session: Session): DarkMatcher.Match? {
+        if (session.kind != SessionKind.ASTRO) return null
+        val target = DarkMatcher.target(session, shotsInfo(session)) ?: return null
+        return DarkMatcher.match(target, _state.value.darkLibrary)
+    }
+
     fun setStackedOnly(on: Boolean) {
         prefs.edit().putBoolean("stackedOnly", on).apply()
         _state.update { it.copy(stackedOnly = on) }
@@ -94,7 +113,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     fun destinationName(uri: Uri): String =
         DocumentFile.fromTreeUri(getApplication(), uri)?.name ?: uri.lastPathSegment ?: uri.toString()
 
-    fun copySelected(destination: Uri) {
+    fun copySelected(destination: Uri, move: Boolean = false) {
         val app = getApplication<Application>()
         runCatching {
             app.contentResolver.takePersistableUriPermission(
@@ -102,13 +121,27 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         prefs.edit().putString("dest", destination.toString()).apply()
-        val plan = _state.value.plan
-        if (plan.items.isEmpty()) return
-        _state.update { it.copy(transfer = CopyState(destinationName = destinationName(destination))) }
+        val st = _state.value
+        val sessions = st.selectedSessions
+        if (sessions.isEmpty()) return
+        _state.update { it.copy(transfer = CopyState(destinationName = destinationName(destination), move = move)) }
         copyJob = viewModelScope.launch {
             try {
-                val result = repo.copy(plan, destination) { p ->
-                    _state.update { st -> st.copy(transfer = st.transfer?.copy(progress = p)) }
+                // Light sessions get their matching master dark copied alongside (never deleted).
+                val lightSessions = sessions.filter { it.kind == SessionKind.ASTRO }
+                val darks = if (st.includeDarks) {
+                    lightSessions.mapNotNull { s -> matchDark(s)?.let { s.path to listOf(it.dark) } }.toMap()
+                } else emptyMap()
+                val plan = CopyPlan.of(sessions, includeThumbnails = st.includeThumbnails, skipLightFrames = st.stackedOnly, darks = darks)
+                val darkPaths = darks.values.flatten().map { it.path }.toSet()
+                val deletable = if (move) plan.items.map { it.entry.path }.filter { it !in darkPaths }.toSet() else emptySet()
+                _state.update { it.copy(transfer = it.transfer?.copy(darksFound = darks.size, darksWanted = if (st.includeDarks) lightSessions.size else 0)) }
+                val result = repo.copy(plan, destination, deletable) { p ->
+                    _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = p)) }
+                }
+                if (move && result.deleted > 0) {
+                    val sessionsNow = runCatching { repo.scan() }.getOrNull()
+                    if (sessionsNow != null) _state.update { it.copy(sessions = sessionsNow) }
                 }
                 _state.update { it.copy(transfer = it.transfer?.copy(result = result), selected = if (result.failed.isEmpty()) emptySet() else it.selected) }
             } catch (e: CancellationException) {

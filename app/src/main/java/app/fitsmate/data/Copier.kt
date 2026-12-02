@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import app.fitsmate.core.CopyPlan
+import app.fitsmate.core.DeleteRefusedException
 import app.fitsmate.core.ScopeClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,7 +20,15 @@ data class CopyProgress(
     val skipped: Int,
 )
 
-data class CopyResult(val copied: Int, val skipped: Int, val failed: List<String>, val bytes: Long)
+data class CopyResult(
+    val copied: Int,
+    val skipped: Int,
+    val failed: List<String>,
+    val bytes: Long,
+    val deleted: Int = 0,
+    /** Set when the scope refused to delete, so files were copied but not moved. */
+    val deleteRefused: String? = null,
+)
 
 /**
  * Copies a [CopyPlan] from the scope into a folder the user picked (phone storage or a USB drive),
@@ -31,13 +40,35 @@ class Copier(private val context: Context, private val client: ScopeClient) {
     /** Children of each destination folder, listed once: DocumentFile.findFile is slow. */
     private val listings = HashMap<Uri, MutableMap<String, DocumentFile>>()
 
-    suspend fun copy(plan: CopyPlan, destination: Uri, onProgress: (CopyProgress) -> Unit): CopyResult {
+    /**
+     * With [deleteAfterCopy], each listed scope file is deleted once its copy is verified (same size),
+     * making this a move. Files not listed (such as the shared dark library) are never deleted.
+     */
+    suspend fun copy(
+        plan: CopyPlan,
+        destination: Uri,
+        deleteAfterCopy: Set<String> = emptySet(),
+        onProgress: (CopyProgress) -> Unit,
+    ): CopyResult {
         val root = DocumentFile.fromTreeUri(context, destination) ?: throw IOException("Can't open the chosen folder")
         if (!root.canWrite()) throw IOException("FitsMate can't write to the chosen folder. Pick it again.")
         var bytesDone = 0L
         var copied = 0
         var skipped = 0
         val failed = ArrayList<String>()
+        var deleted = 0
+        var deleteRefused: String? = null
+        val deletedPaths = ArrayList<String>()
+        fun removeFromScope(path: String) {
+            if (path !in deleteAfterCopy || deleteRefused != null) return
+            try {
+                client.delete(path); deleted++; deletedPaths += path
+            } catch (e: DeleteRefusedException) {
+                deleteRefused = e.message
+            } catch (e: IOException) {
+                failed += "$path: copied but not deleted (${e.message})"
+            }
+        }
         val total = plan.totalBytes
         plan.items.forEachIndexed { index, item ->
             currentCoroutineContext().ensureActive()
@@ -48,6 +79,7 @@ class Copier(private val context: Context, private val client: ScopeClient) {
                 if (existing != null && existing.isFile && existing.length() == item.entry.size) {
                     skipped++
                     bytesDone += item.entry.size
+                    removeFromScope(item.entry.path)
                     return@forEachIndexed
                 }
                 existing?.delete()
@@ -83,6 +115,7 @@ class Copier(private val context: Context, private val client: ScopeClient) {
                 }
                 bytesDone = startBytes + written
                 copied++
+                removeFromScope(item.entry.path)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -90,8 +123,12 @@ class Copier(private val context: Context, private val client: ScopeClient) {
                 bytesDone += item.entry.size
             }
         }
+        // Tidy up folders a move emptied, deepest first. Folders that still hold files stay.
+        deletedPaths.flatMap { p -> generateSequence(p.substringBeforeLast('/')) { it.substringBeforeLast('/', "").ifEmpty { null } }.take(3).toList() }
+            .distinct().filter { it.count { c -> c == '/' } >= 2 }.sortedByDescending { it.length }
+            .forEach { runCatching { client.removeDirectory(it) } }
         onProgress(CopyProgress(plan.items.size, plan.items.size, bytesDone, total, null, skipped))
-        return CopyResult(copied, skipped, failed, bytesDone)
+        return CopyResult(copied, skipped, failed, bytesDone, deleted, deleteRefused)
     }
 
     private fun children(dir: DocumentFile): MutableMap<String, DocumentFile> =

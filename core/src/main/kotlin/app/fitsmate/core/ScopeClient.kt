@@ -21,7 +21,15 @@ interface ScopeClient : AutoCloseable {
 
     /** Streams a file. The stream must be closed before the next call on this client. */
     fun <T> read(path: String, block: (InputStream) -> T): T
+
+    /** Deletes a file. Throws [DeleteRefusedException] if the scope does not allow deleting. */
+    fun delete(path: String)
+
+    /** Removes an empty folder; returns false if it could not (not empty, or not allowed). */
+    fun removeDirectory(path: String): Boolean
 }
+
+class DeleteRefusedException(message: String) : java.io.IOException(message)
 
 fun joinPath(parent: String, child: String): String =
     if (parent.endsWith("/")) parent + child else "$parent/$child"

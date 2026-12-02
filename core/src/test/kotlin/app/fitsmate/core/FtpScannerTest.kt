@@ -73,4 +73,30 @@ class FtpScannerTest {
             assertEquals(6, c.list(m31).size) // 4 files + thumbnail and raw folders
         }
     }
+
+    @Test
+    fun deletesFilesAndEmptyFolders() {
+        client().use { c ->
+            c.delete("$m42/stacked.jpg")
+            assertEquals(0, c.list(m42).size)
+            assertEquals(true, c.removeDirectory(m42))
+        }
+    }
+
+    @Test
+    fun readOnlyServerRefusesDelete() {
+        val ro = FakeFtpServer()
+        val fs = UnixFakeFileSystem()
+        fs.add(DirectoryEntry("/").also { it.permissions = org.mockftpserver.fake.filesystem.Permissions("r-xr-xr-x") })
+        fs.add(FileEntry("/a.jpg", "x").also { it.permissions = org.mockftpserver.fake.filesystem.Permissions("r--r--r--") })
+        ro.fileSystem = fs
+        ro.addUserAccount(UserAccount("anonymous", "fitsmate@", "/").also { it.isPasswordRequiredForLogin = false })
+        ro.serverControlPort = 0
+        ro.start()
+        try {
+            FtpScopeClient(host = "127.0.0.1", port = ro.serverControlPort).also { it.connect() }.use { c ->
+                kotlin.test.assertFailsWith<DeleteRefusedException> { c.delete("/a.jpg") }
+            }
+        } finally { ro.stop() }
+    }
 }
