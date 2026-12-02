@@ -13,8 +13,9 @@ Milestone 1, read over WiFi:
 - Previews JPG and PNG with pinch zoom, and FITS with an automatic stretch and the full header.
 - Night mode with an all-red theme.
 
-Planned: copy to phone or NVMe drive with resume, USB cable access, move (copy, verify, delete),
-and phone-to-drive backup.
+Google Drive as a destination needs a one-time setup: see [docs/google-drive-setup.md](docs/google-drive-setup.md).
+
+Planned: USB cable access and phone-to-drive backup.
 
 ## Install
 

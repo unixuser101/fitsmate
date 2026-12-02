@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.Uri
 import app.fitsmate.core.CopyPlan
 import app.fitsmate.core.Fits
 import app.fitsmate.core.FitsHeader
@@ -40,6 +39,35 @@ class ScopeRepository(private val context: Context) {
         return cm.allNetworks.firstOrNull { n ->
             cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         }
+    }
+
+    /**
+     * A network that reaches the internet while the phone sits on the scope's WiFi (which has none):
+     * normally mobile data. Asks Android to bring mobile data up if it is idle.
+     */
+    suspend fun internetNetwork(): Network = withContext(Dispatchers.IO) {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        fun usable(n: Network?) = n != null && cm.getNetworkCapabilities(n)?.let {
+            it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } == true
+        cm.activeNetwork?.takeIf(::usable)?.let { return@withContext it }
+        @Suppress("DEPRECATION")
+        cm.allNetworks.firstOrNull(::usable)?.let { return@withContext it }
+        val request = android.net.NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        kotlinx.coroutines.withTimeoutOrNull(15_000) {
+            kotlinx.coroutines.suspendCancellableCoroutine<Network> { cont ->
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        if (cont.isActive) cont.resumeWith(Result.success(network))
+                    }
+                }
+                cm.requestNetwork(request, cb)
+                cont.invokeOnCancellation { runCatching { cm.unregisterNetworkCallback(cb) } }
+            }
+        } ?: throw IOException("No internet connection. Turn on mobile data, or copy to a phone folder and upload later.")
     }
 
     suspend fun connect(host: String) = withContext(Dispatchers.IO) {
@@ -82,9 +110,10 @@ class ScopeRepository(private val context: Context) {
         target
     }
 
-    suspend fun copy(plan: CopyPlan, destination: Uri, deleteAfterCopy: Set<String>, onProgress: (CopyProgress) -> Unit): CopyResult =
+    suspend fun copy(plan: CopyPlan, destination: suspend () -> Destination, deleteAfterCopy: Set<String>, onProgress: (CopyProgress) -> Unit): CopyResult =
         withContext(Dispatchers.IO) {
-            lock.withLock { Copier(context, requireClient()).copy(plan, destination, deleteAfterCopy, onProgress) }
+            val dest = destination()
+            lock.withLock { Copier(requireClient()).copy(plan, dest, deleteAfterCopy, onProgress) }
         }
 
     suspend fun shotsInfo(session: Session): ShotsInfo? {

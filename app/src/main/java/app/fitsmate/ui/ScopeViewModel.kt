@@ -15,6 +15,13 @@ import app.fitsmate.core.RemoteEntry
 import app.fitsmate.core.Session
 import app.fitsmate.core.ShotsInfo
 import app.fitsmate.data.CopyProgress
+import app.fitsmate.data.Destination
+import app.fitsmate.data.DriveAuth
+import app.fitsmate.data.DriveDestination
+import app.fitsmate.data.FolderDestination
+import app.fitsmate.core.isStackedResult
+import app.fitsmate.core.isThumbnail
+import android.app.PendingIntent
 import app.fitsmate.data.CopyResult
 import app.fitsmate.data.FitsImage
 import app.fitsmate.data.ScopeRepository
@@ -121,10 +128,52 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         prefs.edit().putString("dest", destination.toString()).apply()
+        val name = destinationName(destination)
+        transfer(name, move) { FolderDestination(app, destination, name) }
+    }
+
+    /** Google sign-in result the screen must act on: a consent screen to show. */
+    private val _driveConsent = MutableStateFlow<PendingIntent?>(null)
+    val driveConsent: StateFlow<PendingIntent?> = _driveConsent.asStateFlow()
+    private var pendingDriveMove = false
+
+    fun copyToDrive(move: Boolean) {
+        pendingDriveMove = move
+        viewModelScope.launch {
+            try {
+                when (val o = DriveAuth.authorize(getApplication())) {
+                    is DriveAuth.Outcome.Token -> startDrive(o.accessToken)
+                    is DriveAuth.Outcome.NeedsConsent -> _driveConsent.value = o.intent
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(error = "Google sign-in failed: ${e.message}\n\nIf this is the first time, check the Google Cloud setup steps.") }
+            }
+        }
+    }
+
+    fun onDriveConsent(data: Intent?) {
+        _driveConsent.value = null
+        try {
+            startDrive(DriveAuth.tokenFromConsent(getApplication(), data))
+        } catch (e: Exception) {
+            _state.update { it.copy(error = "Google sign-in failed: ${e.message}") }
+        }
+    }
+
+    private fun startDrive(token: String) {
+        DriveAuth.setLinked(getApplication(), true)
+        prefs.edit().putString("destKind", "drive").apply()
+        transfer("Google Drive › ${DriveDestination.ROOT_NAME}", pendingDriveMove) { DriveDestination(token, repo.internetNetwork()) }
+    }
+
+    val lastWasDrive: Boolean get() = prefs.getString("destKind", null) == "drive"
+
+    private fun transfer(label: String, move: Boolean, destination: suspend () -> Destination) {
+        if (!label.startsWith("Google Drive")) prefs.edit().putString("destKind", "folder").apply()
         val st = _state.value
         val sessions = st.selectedSessions
         if (sessions.isEmpty()) return
-        _state.update { it.copy(transfer = CopyState(destinationName = destinationName(destination), move = move)) }
+        _state.update { it.copy(transfer = CopyState(destinationName = label, move = move)) }
         copyJob = viewModelScope.launch {
             try {
                 // Light sessions get their matching master dark copied alongside (never deleted).
@@ -151,6 +200,20 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(transfer = null, error = "Copy stopped: ${e.message}") }
             }
         }
+    }
+
+    /** Downloads the stacked results of the selected sessions, for the Share menu (Drive app, etc.). */
+    fun shareStacked(onReady: (List<File>) -> Unit) = task {
+        val files = _state.value.selectedSessions.flatMap { s ->
+            s.files.filter { isStackedResult(it.path) && !isThumbnail(it.path) }
+        }.map { repo.cached(it) to it.name }
+        if (files.isEmpty()) throw java.io.IOException("The selected folders have no stacked results to share.")
+        // Give each file its real name in a share folder so the receiving app sees stacked.jpg etc.
+        val dir = File(getApplication<Application>().cacheDir, "share").apply { deleteRecursively(); mkdirs() }
+        val named = files.mapIndexed { i, (f, name) ->
+            File(File(dir, i.toString()).apply { mkdirs() }, name).also { f.copyTo(it, overwrite = true) }
+        }
+        onReady(named)
     }
 
     fun cancelCopy() {

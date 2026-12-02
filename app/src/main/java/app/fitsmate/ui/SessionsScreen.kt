@@ -52,6 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import android.net.Uri
+import android.content.Intent
+import androidx.activity.result.IntentSenderRequest
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
@@ -78,6 +84,24 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
     var confirmMove by remember { mutableStateOf<Uri?>(null) }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) { if (moveMode) confirmMove = uri else vm.copySelected(uri) }
+    }
+    val context = LocalContext.current
+    val consent by vm.driveConsent.collectAsStateWithLifecycle()
+    val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        vm.onDriveConsent(r.data)
+    }
+    LaunchedEffect(consent) {
+        consent?.let { consentLauncher.launch(IntentSenderRequest.Builder(it.intentSender).build()) }
+    }
+    var confirmDriveMove by remember { mutableStateOf(false) }
+    if (confirmDriveMove) {
+        AlertDialog(
+            onDismissRequest = { confirmDriveMove = false },
+            title = { Text("Move ${state.selected.size} folders to Google Drive?") },
+            text = { Text("Each file is uploaded, checked, then deleted from the telescope. Matched darks are never deleted. This uses mobile data.") },
+            confirmButton = { TextButton(onClick = { vm.copyToDrive(move = true); confirmDriveMove = false }) { Text("Move") } },
+            dismissButton = { TextButton(onClick = { confirmDriveMove = false }) { Text("Cancel") } },
+        )
     }
     confirmMove?.let { dest ->
         AlertDialog(
@@ -145,14 +169,33 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
                             FilterChip(selected = moveMode, onClick = { moveMode = true }, label = { Text("Move") })
                         }
                         val verb = if (moveMode) "Move" else "Copy"
+                        Text("$verb to:", style = MaterialTheme.typography.labelLarge)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (saved != null) {
                                 Button(onClick = { if (moveMode) confirmMove = saved else vm.copySelected(saved) }, modifier = Modifier.weight(1f)) {
-                                    Text("$verb to ${vm.destinationName(saved)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(vm.destinationName(saved), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                OutlinedButton(onClick = { pickFolder.launch(null) }) { Text("Other folder…") }
-                            } else {
-                                Button(onClick = { pickFolder.launch(null) }, modifier = Modifier.fillMaxWidth()) { Text("$verb to folder…") }
+                            }
+                            OutlinedButton(onClick = { pickFolder.launch(null) }, modifier = Modifier.weight(1f)) {
+                                Text(if (saved != null) "Other folder…" else "Phone or USB folder…", maxLines = 1)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { if (moveMode) confirmDriveMove = true else vm.copyToDrive(move = false) }, modifier = Modifier.weight(1f)) {
+                                Text("Google Drive")
+                            }
+                            OutlinedButton(onClick = {
+                                vm.shareStacked { files ->
+                                    val uris = ArrayList(files.map { FileProvider.getUriForFile(context, "app.fitsmate.files", it) })
+                                    val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                        type = "*/*"
+                                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Share stacked results"))
+                                }
+                            }, modifier = Modifier.weight(1f)) {
+                                Text("Share stacked…", maxLines = 1)
                             }
                         }
                     }
