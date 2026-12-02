@@ -68,16 +68,24 @@ class DriveClient(private val token: String, private val network: android.net.Ne
             setFixedLengthStreamingMode(size)
             setRequestProperty("Content-Type", "application/octet-stream")
         }
-        put.outputStream.use { out ->
-            val buf = ByteArray(256 * 1024)
-            var sent = 0L
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                out.write(buf, 0, n)
-                sent += n
-                onBytes(sent)
+        try {
+            put.outputStream.use { out ->
+                val buf = ByteArray(256 * 1024)
+                var sent = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    sent += n
+                    onBytes(sent)
+                }
             }
+        } catch (e: IOException) {
+            // If Google rejected the upload part-way, the socket write fails ("Broken pipe");
+            // its HTTP answer says why, so report that instead.
+            val code = runCatching { put.responseCode }.getOrNull()
+            if (code != null && code !in 200..299) check(put)
+            throw IOException("Upload to Google Drive was cut off: ${e.message}", e)
         }
         check(put)
         val id = JSONObject(put.inputStream.bufferedReader().use { it.readText() }).getString("id")
