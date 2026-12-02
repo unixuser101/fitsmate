@@ -211,7 +211,9 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                 } else emptyMap()
                 val plan = CopyPlan.of(sessions, includeThumbnails = st.includeThumbnails, skipLightFrames = st.stackedOnly, darks = darks)
                 val darkPaths = darks.values.flatten().map { it.path }.toSet()
-                val deletable = if (move) plan.items.map { it.entry.path }.filter { it !in darkPaths }.toSet() else emptySet()
+                // Move never deletes the dark library: matched darks and anything under DWARF_DARK stay on the scope.
+                val deletable = if (move) plan.items.map { it.entry.path }
+                    .filter { it !in darkPaths && !it.contains("/DWARF_DARK/", ignoreCase = true) }.toSet() else emptySet()
                 _state.update { it.copy(transfer = it.transfer?.copy(darksFound = darks.size, darksWanted = if (st.includeDarks) lightSessions.size else 0)) }
                 val result = repo.copy(plan, destination, deletable) { p ->
                     _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = p)) }

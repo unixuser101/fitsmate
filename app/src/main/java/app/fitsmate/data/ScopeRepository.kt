@@ -92,10 +92,10 @@ class ScopeRepository(private val context: Context) {
     }
 
     private fun requireClient(): FtpScopeClient =
-        client?.takeIf { it.isConnected } ?: throw IOException("Lost the connection to the telescope. Reconnect and try again.")
+        client ?: throw IOException("Not connected to the telescope. Go back and tap Connect.")
 
     suspend fun scan(): List<Session> = withContext(Dispatchers.IO) {
-        lock.withLock { SessionScanner(requireClient()).scan("/") }
+        lock.withLock { SessionScanner(requireClient().also { it.ensureAlive() }).scan("/") }
     }
 
     /** Local copy of a remote file, downloaded once per path and size. */
@@ -113,7 +113,11 @@ class ScopeRepository(private val context: Context) {
     suspend fun copy(plan: CopyPlan, destination: suspend () -> Destination, deleteAfterCopy: Set<String>, onProgress: (CopyProgress) -> Unit): CopyResult =
         withContext(Dispatchers.IO) {
             val dest = destination()
-            lock.withLock { Copier(requireClient()).copy(plan, dest, deleteAfterCopy, onProgress) }
+            lock.withLock {
+                val c = requireClient()
+                c.ensureAlive()
+                Copier(c).copy(plan, dest, deleteAfterCopy, onProgress)
+            }
         }
 
     suspend fun shotsInfo(session: Session): ShotsInfo? {

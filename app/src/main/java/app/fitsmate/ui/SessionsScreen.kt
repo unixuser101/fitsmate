@@ -98,7 +98,7 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
         AlertDialog(
             onDismissRequest = { confirmDriveMove = false },
             title = { Text("Move ${state.selected.size} folders to Google Drive?") },
-            text = { Text("Each file is uploaded, checked, then deleted from the telescope. Matched darks are never deleted. This uses mobile data.") },
+            text = { Text("Each file is uploaded, checked, then deleted from the telescope. Darks are never deleted. This uses mobile data.") },
             confirmButton = { TextButton(onClick = { vm.copyToDrive(move = true); confirmDriveMove = false }) { Text("Move") } },
             dismissButton = { TextButton(onClick = { confirmDriveMove = false }) { Text("Cancel") } },
         )
@@ -110,7 +110,7 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
             text = {
                 Text(
                     "FitsMate copies each file to ${vm.destinationName(dest)}, checks its size, then deletes it from the telescope. " +
-                        "Matched darks are copied but never deleted. If the telescope does not allow deleting over WiFi, " +
+                        "Darks (matched ones and anything in DWARF_DARK) are copied but never deleted. If the telescope does not allow deleting over WiFi, " +
                         "the files are only copied and nothing is deleted.",
                 )
             },

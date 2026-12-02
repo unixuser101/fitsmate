@@ -99,4 +99,19 @@ class FtpScannerTest {
             }
         } finally { ro.stop() }
     }
+
+    @Test
+    fun reconnectsAfterTheServerDropsTheConnection() {
+        client().use { c ->
+            c.list(m31)
+            // Restart the server: the client's sockets die, like the scope dropping an idle session.
+            val port = server.serverControlPort
+            server.stop()
+            server.serverControlPort = port
+            server.start()
+            assertEquals(6, c.list(m31).size)
+            c.ensureAlive()
+            assertEquals(4000, c.read("$m42/stacked.jpg") { it.readBytes() }.size)
+        }
+    }
 }

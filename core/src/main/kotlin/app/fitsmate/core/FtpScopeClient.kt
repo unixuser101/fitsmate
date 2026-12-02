@@ -43,11 +43,44 @@ class FtpScopeClient(
         ftp.enterLocalPassiveMode()
         ftp.setFileType(FTP.BINARY_FILE_TYPE)
         ftp.soTimeout = timeoutMillis
+        // Keep the control connection alive during long transfers.
+        ftp.setControlKeepAliveTimeout(java.time.Duration.ofSeconds(30))
     }
 
     val isConnected: Boolean get() = ftp.isConnected
 
-    override fun list(path: String): List<RemoteEntry> {
+    /**
+     * The scope drops idle FTP sessions (for example while a Google sign-in screen is open), and the
+     * phone only notices on the next write ("Broken pipe"). Check with NOOP and reconnect if needed.
+     */
+    fun ensureAlive() {
+        val alive = ftp.isConnected && runCatching { ftp.sendNoOp() }.getOrDefault(false)
+        if (!alive) reconnect()
+    }
+
+    private fun reconnect() {
+        runCatching { ftp.disconnect() }
+        connect()
+    }
+
+    /** Runs [op]; if the connection turns out to be dead, reconnects and runs it once more. */
+    private fun <T> withRetry(op: () -> T): T = try {
+        op()
+    } catch (e: IOException) {
+        if (!isConnectionLoss(e)) throw e
+        reconnect()
+        op()
+    }
+
+    private fun isConnectionLoss(e: Throwable): Boolean =
+        e is org.apache.commons.net.ftp.FTPConnectionClosedException || e is java.net.SocketException ||
+            e is java.net.SocketTimeoutException || e.message?.contains("Broken pipe", ignoreCase = true) == true ||
+            e.message?.contains("Connection reset", ignoreCase = true) == true ||
+            (e.cause?.let { it !== e && isConnectionLoss(it) } ?: false)
+
+    override fun list(path: String): List<RemoteEntry> = withRetry { listOnce(path) }
+
+    private fun listOnce(path: String): List<RemoteEntry> {
         val files = ftp.listFiles(path) ?: throw IOException("Could not list $path")
         return files.filter { it.name != "." && it.name != ".." }.map {
             RemoteEntry(
@@ -59,7 +92,9 @@ class FtpScopeClient(
         }
     }
 
-    override fun <T> read(path: String, block: (InputStream) -> T): T {
+    override fun <T> read(path: String, block: (InputStream) -> T): T = withRetry { readOnce(path, block) }
+
+    private fun <T> readOnce(path: String, block: (InputStream) -> T): T {
         val stream = ftp.retrieveFileStream(path)
             ?: throw IOException("Could not open $path (${ftp.replyString.trim()})")
         try {
@@ -75,7 +110,7 @@ class FtpScopeClient(
     }
 
     override fun delete(path: String) {
-        if (!ftp.deleteFile(path)) {
+        if (!withRetry { ftp.deleteFile(path) }) {
             val code = ftp.replyCode
             val msg = "The telescope refused to delete $path (${ftp.replyString.trim()})"
             // 5xx = permanent refusal, typically a read-only server; anything else is a one-off failure.
@@ -83,7 +118,7 @@ class FtpScopeClient(
         }
     }
 
-    override fun removeDirectory(path: String): Boolean = ftp.removeDirectory(path)
+    override fun removeDirectory(path: String): Boolean = withRetry { ftp.removeDirectory(path) }
 
     override fun close() {
         if (ftp.isConnected) {
