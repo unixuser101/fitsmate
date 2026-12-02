@@ -22,7 +22,8 @@ fun isThumbnail(path: String): Boolean {
     return isThumbnailName(name) || path.lowercase().contains("/thumbnail")
 }
 
-private fun isThumbnailName(baseName: String) = baseName.endsWith("_thumbnail") || baseName.endsWith("_thumb")
+private fun isThumbnailName(baseName: String) =
+    baseName.endsWith("_thumbnail") || baseName.endsWith("_thumb") || baseName.endsWith("_thn")
 
 /** DWARF's stacking outputs: stacked.jpg, stacked.png, stacked.fits, stacked_thumbnail.jpg, … */
 fun isStackedResult(path: String): Boolean = path.substringAfterLast('/').lowercase().startsWith("stacked")
@@ -61,14 +62,14 @@ data class CalibrationInfo(
 data class FrameInfo(
     val target: String,
     val exposureSeconds: Double,
-    val gain: Int,
+    val gain: Int?,
     val filter: String,
     val takenAt: LocalDateTime?,
     val temperatureC: Int?,
 ) {
     fun describe(): String = listOfNotNull(
         if (exposureSeconds == Math.floor(exposureSeconds)) "${exposureSeconds.toInt()}s" else "${exposureSeconds}s",
-        "gain $gain",
+        gain?.let { "gain $it" },
         filter,
         temperatureC?.let { "$it°C" },
         takenAt?.let { "%02d:%02d:%02d".format(it.hour, it.minute, it.second) },
@@ -78,9 +79,21 @@ data class FrameInfo(
 object DwarfNames {
     private val FRAME = Regex("""^(.+?)_([0-9.]+)s(\d+)_([A-Za-z0-9-]+)_(\d{8})-(\d{6})(\d{0,3})(?:_(-?\d+)C)?$""")
 
-    /** Parses a raw light frame name; returns null for stacked results and anything else. */
+    // Seestar: Light_M 45_10.0s_IRCUT_20241230-203015.fit
+    private val SEESTAR_FRAME = Regex("""^Light_(.+)_([0-9.]+)s_([A-Za-z0-9]+)_(\d{8})-(\d{6})$""")
+
+    /** Parses a raw light frame name (DWARF or Seestar); returns null for stacked results and anything else. */
     fun parseFrame(fileName: String): FrameInfo? {
-        val m = FRAME.find(fileName.substringBeforeLast('.')) ?: return null
+        val base = fileName.substringBeforeLast('.')
+        SEESTAR_FRAME.find(base)?.let { m ->
+            val g = m.groupValues
+            return FrameInfo(
+                target = g[1], exposureSeconds = g[2].toDoubleOrNull() ?: return null, gain = null, filter = g[3],
+                takenAt = runCatching { LocalDateTime.parse(g[4] + g[5], DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) }.getOrNull(),
+                temperatureC = null,
+            )
+        }
+        val m = FRAME.find(base) ?: return null
         val g = m.groupValues
         val time = runCatching {
             LocalDateTime.parse(g[5] + g[6], DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))

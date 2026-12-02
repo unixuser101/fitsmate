@@ -53,7 +53,9 @@ class FtpScopeClient(
      * The scope drops idle FTP sessions (for example while a Google sign-in screen is open), and the
      * phone only notices on the next write ("Broken pipe"). Check with NOOP and reconnect if needed.
      */
-    fun ensureAlive() {
+    override val brand: String get() = "DWARF"
+
+    override fun ensureAlive() {
         val alive = ftp.isConnected && runCatching { ftp.sendNoOp() }.getOrDefault(false)
         if (!alive) reconnect()
     }

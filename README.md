@@ -1,6 +1,6 @@
 # FitsMate
 
-An Android app for travelling with a DWARF mini smart telescope: browse its files, preview
+An Android app for travelling with a DWARF mini or ZWO Seestar S50 smart telescope: browse its files, preview
 JPG and FITS images, and (coming next) copy or move them to phone storage or a USB-C NVMe drive.
 
 ## Status

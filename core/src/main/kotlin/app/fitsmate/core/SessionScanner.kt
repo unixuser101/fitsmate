@@ -11,7 +11,15 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
 
     fun scan(root: String = "/"): List<Session> {
         val sessions = ArrayList<Session>()
-        walk(root, depth = 0, sessions)
+        val top = client.list(root)
+        val myWorks = top.firstOrNull { it.isDirectory && it.name.equals("MyWorks", ignoreCase = true) }
+        if (myWorks != null) {
+            sessions += seestarSessions(myWorks.path)
+            // Anything else on the Seestar (videos, solar system captures) is walked as usual.
+            top.filter { it.isDirectory && it !== myWorks }.forEach { walk(it.path, 1, sessions) }
+        } else {
+            walk(root, depth = 0, sessions)
+        }
         return sessions.sortedWith(
             compareByDescending<Session> { it.info.takenAt }.thenByDescending { s -> s.files.maxOfOrNull { it.modifiedMillis ?: 0 } }
         )
@@ -39,6 +47,30 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
         }
     }
 
+    /**
+     * Seestar layout: `MyWorks/<target>/` holds the stacked results and `MyWorks/<target>_sub/` the
+     * light frames. Both become one session per target so they are selected and copied together.
+     */
+    private fun seestarSessions(myWorks: String): List<Session> {
+        val dirs = client.list(myWorks).filter { it.isDirectory }
+        val byTarget = dirs.groupBy { it.name.removeSuffix("_sub") }
+        return byTarget.mapNotNull { (target, folders) ->
+            val main = folders.firstOrNull { !it.name.endsWith("_sub") } ?: folders.first()
+            val files = folders.flatMap { collectFiles(it.path, 1) }
+            if (files.isEmpty()) return@mapNotNull null
+            val frames = files.mapNotNull { DwarfNames.parseFrame(it.name) }
+            val stackedTimes = files.filter { isStackedResult(it.path) }.mapNotNull { SEESTAR_TIME.find(it.name)?.let { m ->
+                runCatching { java.time.LocalDateTime.parse(m.groupValues[1] + m.groupValues[2], java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) }.getOrNull()
+            } }
+            val info = FolderInfo(
+                target = target,
+                exposureSeconds = frames.firstOrNull()?.exposureSeconds,
+                takenAt = (stackedTimes + frames.mapNotNull { it.takenAt }).maxOrNull(),
+            )
+            Session(main.path, SessionKind.ASTRO, info, files)
+        }
+    }
+
     private fun collectFiles(dir: String, depth: Int): List<RemoteEntry> {
         val result = ArrayList<RemoteEntry>()
         for (e in client.list(dir)) {
@@ -49,6 +81,8 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
     }
 
     companion object {
+        private val SEESTAR_TIME = Regex("""_(\d{8})-(\d{6})""")
+
         fun isCaptureFolder(name: String): Boolean =
             name.startsWith("DWARF_", ignoreCase = true) && !name.equals("DWARF_DARK", ignoreCase = true) &&
                 !name.equals("DWARF_RAW", ignoreCase = true)

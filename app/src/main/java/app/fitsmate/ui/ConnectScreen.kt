@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.fitsmate.core.FtpScopeClient
 
 @Composable
 fun ConnectScreen(state: UiState, vm: ScopeViewModel) {
@@ -33,12 +34,12 @@ fun ConnectScreen(state: UiState, vm: ScopeViewModel) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("FitsMate", style = MaterialTheme.typography.headlineLarge)
-        Text("Browse and preview your DWARF mini's files over WiFi.", style = MaterialTheme.typography.bodyLarge)
+        Text("Browse, copy and move files from your DWARF mini or ZWO Seestar.", style = MaterialTheme.typography.bodyLarge)
         DriveQueueCard(vm)
         Text(
-            "Turn on the telescope and wait for it to start up, and close the DWARFLAB app.\n\n" +
+            "Turn on the telescope, wait for it to start up, and close its own app (DWARFLAB or Seestar).\n\n" +
                 "Station mode: stay on the WiFi the scope joined, or turn on your hotspot if the scope uses it, and tap Find my telescope.\n\n" +
-                "Telescope's own WiFi: join the DWARF… network (password DWARF_12345678 unless you changed it), then tap Connect.",
+                "Telescope's own WiFi: join its network (DWARF… password DWARF_12345678, Seestar S50_… password 12345678, unless you changed them), pick the telescope below and tap Connect.",
             style = MaterialTheme.typography.bodyMedium,
         )
         Button(onClick = vm::findScopes, enabled = state.scanProgress == null && !state.busy, modifier = Modifier.fillMaxWidth()) {
@@ -52,7 +53,7 @@ fun ConnectScreen(state: UiState, vm: ScopeViewModel) {
             }
             results.forEach { f ->
                 OutlinedButton(onClick = { vm.connectTo(f.host) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (f.looksLikeDwarf) "DWARF telescope at ${f.host}" else "File server at ${f.host} (not sure it's a DWARF)")
+                    Text(if (f.brand != null) "${f.brand} at ${f.host}" else "File server at ${f.host} (not sure it's a telescope)")
                 }
             }
         }
@@ -60,6 +61,18 @@ fun ConnectScreen(state: UiState, vm: ScopeViewModel) {
             Text("Open WiFi settings")
         }
         Text("Or connect by address:", style = MaterialTheme.typography.labelLarge)
+        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.FilterChip(
+                selected = state.host == FtpScopeClient.DEFAULT_HOST,
+                onClick = { vm.setHost(FtpScopeClient.DEFAULT_HOST) },
+                label = { Text("DWARF") },
+            )
+            androidx.compose.material3.FilterChip(
+                selected = state.host == app.fitsmate.core.SmbScopeClient.DEFAULT_HOST,
+                onClick = { vm.setHost(app.fitsmate.core.SmbScopeClient.DEFAULT_HOST) },
+                label = { Text("Seestar") },
+            )
+        }
         OutlinedTextField(
             value = state.host,
             onValueChange = vm::setHost,

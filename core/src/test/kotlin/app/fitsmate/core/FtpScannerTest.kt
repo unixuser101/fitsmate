@@ -117,7 +117,7 @@ class FtpScannerTest {
 
     @Test
     fun finderRecognisesTheScope() {
-        val found = ScopeFinder(port = server.serverControlPort).scan(listOf("127.0.0.1", "192.0.2.1"))
+        val found = ScopeFinder(port = server.serverControlPort, smbPort = 1).scan(listOf("127.0.0.1", "192.0.2.1"))
         assertEquals(1, found.size)
         assertEquals(true, found[0].looksLikeDwarf)
         assertEquals("127.0.0.1", found[0].host)

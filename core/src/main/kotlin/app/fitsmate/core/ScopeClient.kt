@@ -27,6 +27,12 @@ interface ScopeClient : AutoCloseable {
 
     /** Removes an empty folder; returns false if it could not (not empty, or not allowed). */
     fun removeDirectory(path: String): Boolean
+
+    /** Reconnects if the telescope dropped the connection while idle. */
+    fun ensureAlive() {}
+
+    /** "DWARF" or "Seestar", for display. */
+    val brand: String get() = "Telescope"
 }
 
 class DeleteRefusedException(message: String) : java.io.IOException(message)

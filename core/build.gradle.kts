@@ -12,6 +12,8 @@ kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 dependencies {
     api("commons-net:commons-net:3.11.1")
+    // SMB2/3 client for the Seestar's "EMMC Images" share.
+    api("com.hierynomus:smbj:0.13.0")
     // org.json ships inside Android itself, so the core only compiles against it.
     compileOnly("org.json:json:20240303")
     testImplementation("org.json:json:20240303")

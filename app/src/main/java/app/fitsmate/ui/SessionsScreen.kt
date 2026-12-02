@@ -130,7 +130,7 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
                 )
             } else {
                 TopAppBar(
-                    title = { Text("Telescope · ${formatBytes(state.sessions.sumOf { it.totalBytes })}") },
+                    title = { Text("${vm.repo.brand} · ${formatBytes(state.sessions.sumOf { it.totalBytes })}") },
                     navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Disconnect") } },
                     actions = {
                         TextButton(onClick = vm::startSelecting) { Text("Select") }
@@ -159,7 +159,7 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = state.includeDarks, onCheckedChange = vm::setIncludeDarks)
-                            Text("Add matching darks from DWARF_DARK", style = MaterialTheme.typography.bodyMedium)
+                            Text("Add matching darks from DWARF_DARK (DWARF only)", style = MaterialTheme.typography.bodyMedium)
                         }
                         val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
                         Row(verticalAlignment = Alignment.CenterVertically) {

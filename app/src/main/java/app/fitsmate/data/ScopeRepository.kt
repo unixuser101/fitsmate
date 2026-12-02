@@ -9,6 +9,8 @@ import app.fitsmate.core.CopyPlan
 import app.fitsmate.core.Fits
 import app.fitsmate.core.FitsHeader
 import app.fitsmate.core.FtpScopeClient
+import app.fitsmate.core.ScopeClient
+import app.fitsmate.core.SmbScopeClient
 import app.fitsmate.core.RemoteEntry
 import app.fitsmate.core.Session
 import app.fitsmate.core.SessionScanner
@@ -34,7 +36,8 @@ class ScopeRepository(private val context: Context) {
     }
 
     private val lock = Mutex()
-    private var client: FtpScopeClient? = null
+    private var client: ScopeClient? = null
+    val brand: String get() = client?.brand ?: "Telescope"
     private val cacheRoot = File(context.cacheDir, "scope").apply { mkdirs() }
 
     /** The phone's WiFi network, used so FTP reaches the scope even when mobile data is on. */
@@ -137,22 +140,33 @@ class ScopeRepository(private val context: Context) {
         }.sortedByDescending { it.looksLikeDwarf }
     }
 
+    /** Connects to a DWARF (FTP) or, if there is no FTP server, a Seestar (SMB share). */
     suspend fun connect(host: String) = withContext(Dispatchers.IO) {
         lock.withLock {
             client?.close()
             client = null
             val factory = socketFactoryFor(host)
             if (factory == null && localSubnets().isEmpty()) {
-                throw IOException("This phone is not on WiFi. Join the DWARF WiFi network, or turn on your hotspot if the telescope uses it.")
+                throw IOException("This phone is not on WiFi. Join the telescope's WiFi network, or turn on your hotspot if the telescope uses it.")
             }
-            val c = FtpScopeClient(host = host, socketFactory = factory)
-            try {
-                c.connect()
+            val ftp = FtpScopeClient(host = host, socketFactory = factory, timeoutMillis = 5000)
+            val ftpError = try {
+                ftp.connect(); client = ftp; null
             } catch (e: IOException) {
-                c.close()
-                throw IOException("Could not reach the telescope at $host. Check you are on the DWARF WiFi. (${e.message})", e)
+                ftp.close(); e
             }
-            client = c
+            if (client == null) {
+                val smb = SmbScopeClient(host, socketFactory = factory, timeoutSeconds = 8)
+                try {
+                    smb.connect(); client = smb
+                } catch (e: Exception) {
+                    smb.close()
+                    throw IOException(
+                        "Could not reach a telescope at $host. Check you are on the telescope's WiFi (or the same network in station mode). " +
+                            "(DWARF: ${ftpError?.message}; Seestar: ${e.message})", e,
+                    )
+                }
+            }
         }
     }
 
@@ -160,7 +174,7 @@ class ScopeRepository(private val context: Context) {
         lock.withLock { client?.close(); client = null }
     }
 
-    private fun requireClient(): FtpScopeClient =
+    private fun requireClient(): ScopeClient =
         client ?: throw IOException("Not connected to the telescope. Go back and tap Connect.")
 
     suspend fun scan(): List<Session> = withContext(Dispatchers.IO) {

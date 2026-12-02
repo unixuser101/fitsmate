@@ -15,7 +15,7 @@ object DarkMatcher {
     fun target(session: Session, shots: ShotsInfo?): Target? {
         val frames = session.lightFrames.mapNotNull { DwarfNames.parseFrame(it.name) }
         val exp = session.info.exposureSeconds ?: frames.firstOrNull()?.exposureSeconds ?: shots?.exposure?.toDoubleOrNull() ?: return null
-        val gain = session.info.gain ?: frames.firstOrNull()?.gain ?: shots?.gain?.toDoubleOrNull()?.toInt() ?: return null
+        val gain = session.info.gain ?: frames.firstNotNullOfOrNull { it.gain } ?: shots?.gain?.toDoubleOrNull()?.toInt() ?: return null
         val temps = frames.mapNotNull { it.temperatureC }.sorted()
         val temp = if (temps.isNotEmpty()) temps[temps.size / 2].toDouble() else shots?.temperature?.toDoubleOrNull()
         return Target(exp, gain, shots?.binning, temp, session.info.lens)
