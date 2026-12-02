@@ -1,0 +1,105 @@
+package app.fitsmate.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.fitsmate.core.FileKind
+import app.fitsmate.core.Session
+import app.fitsmate.core.ShotsInfo
+import app.fitsmate.core.fileKindOf
+import app.fitsmate.core.isThumbnail
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
+    val info by produceState<ShotsInfo?>(null, session.path) { value = runCatching { vm.shotsInfo(session) }.getOrNull() }
+    // Main results first, per-frame thumbnails last.
+    val files = session.files.sortedWith(compareBy({ isThumbnail(it.path) }, { fileKindOf(it.name).ordinal }, { it.name }))
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(session.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+        )
+    }) { pad ->
+        LazyColumn(Modifier.padding(pad).fillMaxSize()) {
+            item {
+                RemoteImage(
+                    session.mainImage?.takeIf { fileKindOf(it.name) != FileKind.FITS } ?: session.thumbnail,
+                    vm,
+                    Modifier.fillMaxWidth().aspectRatio(4f / 3f).clickable { session.mainImage?.let { vm.open(Screen.Preview(session, it)) } },
+                    contentScale = ContentScale.Fit,
+                )
+            }
+            item { Summary(session, info) }
+            item { HorizontalDivider() }
+            items(files, key = { it.path }) { f ->
+                val kind = fileKindOf(f.name)
+                ListItem(
+                    headlineContent = { Text(f.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(listOfNotNull(kind.name, formatBytes(f.size), if (isThumbnail(f.path)) "thumbnail" else null).joinToString(" · ")) },
+                    leadingContent = {
+                        Icon(
+                            when (kind) {
+                                FileKind.FITS -> Icons.Outlined.Science
+                                FileKind.JPG, FileKind.PNG, FileKind.TIFF -> Icons.Outlined.Image
+                                FileKind.VIDEO -> Icons.Outlined.Movie
+                                FileKind.JSON -> Icons.Outlined.Code
+                                FileKind.OTHER -> Icons.Outlined.InsertDriveFile
+                            },
+                            contentDescription = null,
+                        )
+                    },
+                    modifier = Modifier.clickable { vm.open(Screen.Preview(session, f)) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Summary(s: Session, info: ShotsInfo?) {
+    Column(Modifier.padding(16.dp)) {
+        val lines = listOfNotNull(
+            s.info.takenAt?.let { "Taken ${dateFormat.format(it)}" },
+            s.info.lens?.let { "Lens: ${if (it.name == "TELE") "telephoto" else "wide angle"}" },
+            (s.info.exposureSeconds?.let(::formatExposure) ?: info?.exposure)?.let { "Exposure: $it" },
+            (s.info.gain?.toString() ?: info?.gain)?.let { "Gain: $it" },
+            info?.framesStacked?.let { n -> "Frames stacked: $n" + (info.framesTotal?.let { " of $it" } ?: "") },
+            info?.temperature?.let { "Sensor temperature: $it" },
+            listOfNotNull(info?.ra?.let { "RA $it" }, info?.dec?.let { "Dec $it" }).joinToString(", ").ifEmpty { null },
+            "${s.files.size} files, ${formatBytes(s.totalBytes)}: " +
+                listOf(FileKind.FITS, FileKind.JPG, FileKind.PNG, FileKind.TIFF, FileKind.VIDEO)
+                    .mapNotNull { k -> s.count(k).takeIf { it > 0 }?.let { "$it ${k.name}" } }.joinToString(", "),
+        )
+        lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        Text(s.path, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+    }
+}
