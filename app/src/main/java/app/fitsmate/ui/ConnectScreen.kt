@@ -34,6 +34,7 @@ fun ConnectScreen(state: UiState, vm: ScopeViewModel) {
     ) {
         Text("FitsMate", style = MaterialTheme.typography.headlineLarge)
         Text("Browse and preview your DWARF mini's files over WiFi.", style = MaterialTheme.typography.bodyLarge)
+        DriveQueueCard(vm)
         Text(
             "Turn on the telescope and wait for it to start up, and close the DWARFLAB app.\n\n" +
                 "Station mode: stay on the WiFi the scope joined, or turn on your hotspot if the scope uses it, and tap Find my telescope.\n\n" +

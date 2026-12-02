@@ -14,6 +14,10 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.fitsmate.core.RemoteEntry
 import coil.compose.AsyncImage
 import java.io.File
@@ -51,3 +55,24 @@ val dateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:
 
 fun formatExposure(seconds: Double): String =
     if (seconds >= 1 && seconds == Math.floor(seconds)) "${seconds.toInt()}s" else "${seconds}s"
+
+/** Folders waiting to go to Google Drive, with the upload's status. Hidden when there are none. */
+@Composable
+fun DriveQueueCard(vm: ScopeViewModel, modifier: Modifier = Modifier) {
+    val count by vm.queueCount.collectAsStateWithLifecycle()
+    val status by vm.uploadStatus.collectAsStateWithLifecycle()
+    if (count == 0 && status == null) return
+    androidx.compose.material3.Card(modifier.fillMaxWidth()) {
+        androidx.compose.foundation.layout.Column(Modifier.padding(12.dp)) {
+            Text(
+                if (count > 0) "Waiting for Google Drive: $count folder${if (count == 1) "" else "s"}" else "Google Drive",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (count > 0) androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Button(onClick = vm::uploadNow) { Text("Upload now") }
+                androidx.compose.material3.TextButton(onClick = vm::cancelQueue) { Text("Cancel") }
+            }
+        }
+    }
+}

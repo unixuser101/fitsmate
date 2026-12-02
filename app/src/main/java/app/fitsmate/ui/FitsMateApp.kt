@@ -1,6 +1,10 @@
 package app.fitsmate.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
@@ -16,6 +20,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 @Composable
 fun FitsMateApp(vm: ScopeViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    // Google's consent screen, for Drive copies and for "Upload now".
+    val consent by vm.driveConsent.collectAsStateWithLifecycle()
+    val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        vm.onDriveConsent(r.data)
+    }
+    LaunchedEffect(consent) {
+        consent?.let { consentLauncher.launch(IntentSenderRequest.Builder(it.intentSender).build()) }
+    }
     FitsMateTheme(night = state.nightMode) {
         Surface(Modifier.fillMaxSize()) {
             BackHandler(enabled = state.screen != Screen.Connect) { vm.back() }

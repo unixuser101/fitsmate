@@ -19,6 +19,13 @@ import app.fitsmate.data.CopyProgress
 import app.fitsmate.data.Destination
 import app.fitsmate.data.DriveAuth
 import app.fitsmate.data.DriveDestination
+import app.fitsmate.data.DriveQueue
+import app.fitsmate.data.DriveUploadWorker
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import app.fitsmate.data.FolderDestination
 import app.fitsmate.core.isStackedResult
 import app.fitsmate.core.isThumbnail
@@ -69,6 +76,7 @@ data class UiState(
     val includeThumbnails: Boolean = true,
     val stackedOnly: Boolean = false,
     val includeDarks: Boolean = true,
+    val uploadLater: Boolean = false,
     val transfer: CopyState? = null,
 ) {
     val selectedSessions: List<Session> get() = sessions.filter { it.path in selected }
@@ -80,7 +88,7 @@ data class UiState(
 class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     val repo = ScopeRepository(app)
     private val prefs = app.getSharedPreferences("fitsmate", Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true)))
+    private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true), uploadLater = prefs.getBoolean("uploadLater", false)))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var copyJob: Job? = null
 
@@ -160,13 +168,58 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         }
         prefs.edit().putString("dest", destination.toString()).apply()
         val name = destinationName(destination)
-        transfer(name, move) { FolderDestination(app, destination, name) }
+        transfer(name, move, queueTree = destination.takeIf { _state.value.uploadLater }) { FolderDestination(app, destination, name) }
     }
 
     /** Google sign-in result the screen must act on: a consent screen to show. */
     private val _driveConsent = MutableStateFlow<PendingIntent?>(null)
     val driveConsent: StateFlow<PendingIntent?> = _driveConsent.asStateFlow()
     private var pendingDriveMove = false
+    private var consentForUploadNow = false
+
+    private val _queueCount = MutableStateFlow(DriveQueue.entries(app).size)
+    val queueCount: StateFlow<Int> = _queueCount.asStateFlow()
+    fun refreshQueue() { _queueCount.value = DriveQueue.entries(getApplication()).size }
+
+    /** Status of the background Drive upload, for the screen. */
+    val uploadStatus = WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(DriveQueue.WORK)
+        .map { infos ->
+            refreshQueue()
+            val w = infos.firstOrNull() ?: return@map null
+            when (w.state) {
+                WorkInfo.State.RUNNING -> w.progress.getString(DriveUploadWorker.KEY_MESSAGE) ?: "Uploading to Google Drive…"
+                WorkInfo.State.ENQUEUED -> if (_queueCount.value > 0) "Waiting for an internet connection." else null
+                WorkInfo.State.FAILED -> w.outputData.getString(DriveUploadWorker.KEY_MESSAGE) ?: "Upload failed. Tap Upload now to retry."
+                WorkInfo.State.SUCCEEDED -> if (_queueCount.value == 0) "All folders are on Google Drive." else "Some folders are waiting for their USB drive to be plugged in."
+                else -> null
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun setUploadLater(on: Boolean) {
+        prefs.edit().putBoolean("uploadLater", on).apply()
+        _state.update { it.copy(uploadLater = on) }
+    }
+
+    /** Signs in if needed (shows Google's screen), then starts the queued upload right away. */
+    fun uploadNow() {
+        viewModelScope.launch {
+            try {
+                when (val o = DriveAuth.authorize(getApplication())) {
+                    is DriveAuth.Outcome.Token -> DriveQueue.schedule(getApplication(), expedite = true)
+                    is DriveAuth.Outcome.NeedsConsent -> { consentForUploadNow = true; _driveConsent.value = o.intent }
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(error = "Google sign-in failed: ${e.message}") }
+            }
+        }
+    }
+
+    fun cancelQueue() {
+        DriveQueue.cancel(getApplication())
+        DriveQueue.clear(getApplication())
+        refreshQueue()
+    }
 
     fun copyToDrive(move: Boolean) {
         pendingDriveMove = move
@@ -185,7 +238,14 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     fun onDriveConsent(data: Intent?) {
         _driveConsent.value = null
         try {
-            startDrive(DriveAuth.tokenFromConsent(getApplication(), data))
+            val token = DriveAuth.tokenFromConsent(getApplication(), data)
+            if (consentForUploadNow) {
+                consentForUploadNow = false
+                DriveAuth.setLinked(getApplication(), true)
+                DriveQueue.schedule(getApplication(), expedite = true)
+                return
+            }
+            startDrive(token)
         } catch (e: Exception) {
             _state.update { it.copy(error = "Google sign-in failed: ${e.message}") }
         }
@@ -199,7 +259,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     val lastWasDrive: Boolean get() = prefs.getString("destKind", null) == "drive"
 
-    private fun transfer(label: String, move: Boolean, destination: suspend () -> Destination) {
+    private fun transfer(label: String, move: Boolean, queueTree: Uri? = null, destination: suspend () -> Destination) {
         if (!label.startsWith("Google Drive")) prefs.edit().putString("destKind", "folder").apply()
         val st = _state.value
         val sessions = st.selectedSessions
@@ -220,6 +280,11 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(transfer = it.transfer?.copy(darksFound = darks.size, darksWanted = if (st.includeDarks) lightSessions.size else 0)) }
                 val result = repo.copy(plan, destination, deletable) { p ->
                     _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = p)) }
+                }
+                if (queueTree != null && result.copied + result.skipped > 0) {
+                    DriveQueue.add(getApplication(), sessions.map { DriveQueue.Entry(queueTree, it.path.trim('/').split('/').filter { p -> p.isNotEmpty() }) })
+                    DriveQueue.schedule(getApplication())
+                    refreshQueue()
                 }
                 if (move && result.deleted > 0) {
                     val sessionsNow = runCatching { repo.scan() }.getOrNull()

@@ -86,13 +86,6 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
         if (uri != null) { if (moveMode) confirmMove = uri else vm.copySelected(uri) }
     }
     val context = LocalContext.current
-    val consent by vm.driveConsent.collectAsStateWithLifecycle()
-    val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        vm.onDriveConsent(r.data)
-    }
-    LaunchedEffect(consent) {
-        consent?.let { consentLauncher.launch(IntentSenderRequest.Builder(it.intentSender).build()) }
-    }
     var confirmDriveMove by remember { mutableStateOf(false) }
     if (confirmDriveMove) {
         AlertDialog(
@@ -168,6 +161,14 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
                             Checkbox(checked = state.includeDarks, onCheckedChange = vm::setIncludeDarks)
                             Text("Add matching darks from DWARF_DARK", style = MaterialTheme.typography.bodyMedium)
                         }
+                        val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = state.uploadLater, onCheckedChange = { on ->
+                                vm.setUploadLater(on)
+                                if (on && android.os.Build.VERSION.SDK_INT >= 33) notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                            })
+                            Text("Phone/USB copies: also upload to Google Drive when online", style = MaterialTheme.typography.bodyMedium)
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             FilterChip(selected = !moveMode, onClick = { moveMode = false }, label = { Text("Copy") })
                             FilterChip(selected = moveMode, onClick = { moveMode = true }, label = { Text("Move") })
@@ -209,6 +210,7 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            DriveQueueCard(vm, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FILTERS.forEach { (name, match) ->
                     val n = state.sessions.count(match)
