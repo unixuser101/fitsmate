@@ -20,93 +20,122 @@ import kotlin.test.assertTrue
 class StackerTest {
     private val w = 220
     private val h = 170
-    private val bg = 1000.0
     private val noise = 20.0
-    private val rnd = Random(3)
-    private val stars = List(55) { Triple(rnd.nextDouble(8.0, w - 8.0), rnd.nextDouble(8.0, h - 8.0), rnd.nextDouble(1500.0, 20000.0)) }
 
-    private data class Pose(val dx: Double, val dy: Double, val theta: Double)
+    private data class Pose(
+        val dx: Double, val dy: Double, val theta: Double, val bg: Double = 1000.0, val trail: Boolean = false,
+        val night: Int = 0, val hot: Boolean = true,
+        /** Another telescope: frame pixels per sky unit, flipped sensor, frame size, brightness. */
+        val scale: Double = 1.0, val mirror: Boolean = false, val fw: Int = 220, val fh: Int = 170, val gain: Double = 1.0,
+    )
 
-    /** Frame position of a sky point (field rotation about the centre plus drift). */
+    /** A synthetic sky (stars spread wider than one frame) and frames looking at it. */
+    private class Sky(seed: Int, x0: Double, y0: Double, x1: Double, y1: Double, count: Int) {
+        val rnd = Random(seed)
+        val stars = List(count) { Triple(rnd.nextDouble(x0, x1), rnd.nextDouble(y0, y1), rnd.nextDouble(1500.0, 20000.0)) }
+    }
+
+    private val sky = Sky(3, 8.0, 8.0, 212.0, 162.0, 55)
+    private val bigSky = Sky(4, -10.0, -10.0, 390.0, 300.0, 200)
+    private val hotPixels = Random(9).let { r -> List(30) { r.nextInt(2 * w) to r.nextInt(2 * h) }.toSet() }
+
+    /** Frame position of a sky point: rotation about the frame centre, then a shift. */
     private fun toFrame(p: Pose, x: Double, y: Double): Pair<Double, Double> {
         val cx = w / 2.0; val cy = h / 2.0
-        val c = cos(p.theta); val s = sin(p.theta)
-        return (c * (x - cx) - s * (y - cy) + cx + p.dx) to (s * (x - cx) + c * (y - cy) + cy + p.dy)
+        val c = cos(p.theta) * p.scale; val s = sin(p.theta) * p.scale
+        var u = c * (x - cx) - s * (y - cy)
+        val v = s * (x - cx) + c * (y - cy)
+        if (p.mirror) u = -u
+        return (u + p.fw / 2.0 + p.dx) to (v + p.fh / 2.0 + p.dy)
     }
 
     private fun toSky(p: Pose, x: Double, y: Double): Pair<Double, Double> {
         val cx = w / 2.0; val cy = h / 2.0
-        val c = cos(-p.theta); val s = sin(-p.theta)
-        val ux = x - cx - p.dx; val uy = y - cy - p.dy
+        var ux = x - p.fw / 2.0 - p.dx; val uy = y - p.fh / 2.0 - p.dy
+        if (p.mirror) ux = -ux
+        val c = cos(-p.theta) / p.scale; val s = sin(-p.theta) / p.scale
         return (c * ux - s * uy + cx) to (s * ux + c * uy + cy)
     }
 
-    private fun model(p: Pose, x: Double, y: Double): Double {
-        val (sx, sy) = toSky(p, x, y)
-        var v = bg
-        for ((a, b, f) in stars) {
+    private fun skyValue(sky: Sky, sx: Double, sy: Double): Double {
+        var v = 0.0
+        for ((a, b, f) in sky.stars) {
             val d2 = (sx - a) * (sx - a) + (sy - b) * (sy - b)
             if (d2 < 100) v += f / (2 * Math.PI * 1.4 * 1.4) * exp(-d2 / (2 * 1.4 * 1.4))
         }
         return v
     }
 
-    private val poses = List(20) { i -> Pose(rnd.nextDouble(-6.0, 6.0), rnd.nextDouble(-6.0, 6.0), Math.toRadians(i * 0.15)) }
-    private val hotPixels = List(30) { rnd.nextInt(2 * w) to rnd.nextInt(2 * h) }
+    /** Dark current pattern per night (fixed in sensor coordinates). */
+    private fun darkLevel(night: Int, x: Int, y: Int) = if (night == 0) 0.0 else 150.0 + ((x * 7 + y * 13 * night) % 50)
 
-    /** RGGB raw frame at twice the resolution; frame 5 carries a satellite trail. */
-    private fun frame(i: Int): ByteArray {
-        val p = poses[i]
-        val r = Random(100 + i)
-        val cells = Array(h) { y -> DoubleArray(w) { x -> model(p, x.toDouble(), y.toDouble()) } }
-        return fitsBytes(2 * w, 2 * h, extraCards = listOf("BAYERPAT= 'RGGB'", "EXPTIME =                 15.0", "OBJECT  = 'M45'")) { _, x, y ->
-            var v = cells[y / 2][x / 2] + r.nextDouble(-1.0, 1.0) * noise * sqrt(3.0)
-            if (i == 5 && abs(y / 2 - (0.6 * (x / 2) + 20)) < 1.2) v += 600
-            if ((x to y) in hotPixels) v += 8000
+    /** RGGB raw frame at twice the resolution. */
+    private fun frame(sky: Sky, p: Pose, seed: Int): ByteArray {
+        val r = Random(seed)
+        // Flux per frame pixel: sky density times pixel area, times the telescope's throughput.
+        val cells = Array(p.fh) { y -> DoubleArray(p.fw) { x -> val (sx, sy) = toSky(p, x.toDouble(), y.toDouble()); p.bg + p.gain * skyValue(sky, sx, sy) / (p.scale * p.scale) } }
+        return fitsBytes(2 * p.fw, 2 * p.fh, extraCards = listOf("BAYERPAT= 'RGGB'", "EXPTIME =                 15.0", "OBJECT  = 'M45'")) { _, x, y ->
+            var v = cells[y / 2][x / 2] + r.nextDouble(-1.0, 1.0) * noise * sqrt(3.0) + darkLevel(p.night, x, y)
+            if (p.trail && abs(y / 2 - (0.6 * (x / 2) + 20)) < 1.2) v += 600
+            if (p.hot && (x to y) in hotPixels) v += 8000
             v.roundToInt().coerceIn(0, 65535)
         }
     }
 
-    private val frames by lazy { List(poses.size) { i -> frame(i) } }
+    private fun darkFrame(night: Int, fw: Int, fh: Int) = fitsBytes(2 * fw, 2 * fh, extraCards = listOf("BAYERPAT= 'RGGB'")) { _, x, y -> darkLevel(night, x, y).roundToInt() }
 
-    private fun inputs() = frames.mapIndexed { i, b -> Stacker.Input("f$i") { block -> block(b.inputStream()) } }
+    private fun inputs(sky: Sky, poses: List<Pose>): List<Stacker.Input> {
+        val darks = poses.distinctBy { it.night }.associate { p -> p.night to darkFrame(p.night, p.fw, p.fh).let { b -> Stacker.Input("dark${p.night}") { it(b.inputStream()) } } }
+        return poses.mapIndexed { i, p -> val b = frame(sky, p, 100 + i); Stacker.Input("f$i", darks[p.night]) { it(b.inputStream()) } }
+    }
 
-    private fun check(result: Stacker.Result) {
-        val refIdx = result.reference.removePrefix("f").toInt()
-        val ref = poses[refIdx]
+    /**
+     * Checks the stack against the noise-free sky: residual noise away from stars, worst
+     * residual (trails, hot pixels, darks) and where the stars landed.
+     */
+    private fun check(result: Stacker.Result, sky: Sky, poses: List<Pose>, maxRms: Double, label: String, minCoverage: Int = 1) {
+        val ref = poses[result.reference.removePrefix("f").toInt()]
         val g = result.channels[1]
-        // Residual against the noise-free sky, away from stars and the edges.
         val res = ArrayList<Double>()
         var worst = 0.0
-        for (y in 15 until h - 15) for (x in 15 until w - 15) {
-            val (sx, sy) = toSky(ref, x.toDouble(), y.toDouble())
-            if (stars.any { hypot(it.first - sx, it.second - sy) < 6 }) continue
-            val d = g[y * w + x] - model(ref, x.toDouble(), y.toDouble())
+        for (y in 10 until result.height - 10) for (x in 10 until result.width - 10) {
+            val v = g[y * result.width + x]
+            if (!v.isFinite() || result.coverage[y * result.width + x] < minCoverage) continue
+            val (sx, sy) = toSky(ref, (x + result.originX) / result.scale, (y + result.originY) / result.scale)
+            if (sky.stars.any { hypot(it.first - sx, it.second - sy) < 6 }) continue
+            val d = v - (ref.bg + ref.gain * skyValue(sky, sx, sy) / (ref.scale * ref.scale))
             res += d
             worst = maxOf(worst, abs(d))
         }
         val rms = sqrt(res.sumOf { it * it } / res.size)
-        val single = noise / sqrt(2.0)
-        println("${result.method}: rms=%.2f worst=%.1f single=%.1f rejected=%.2f%%".format(rms, worst, single, result.rejectedPercent) + " reason=" + result.reason)
-        assertTrue(rms < single / sqrt(20.0) * 1.6, "noise should drop by about sqrt(N): $rms")
-        assertTrue(worst < 25, "trail and hot pixels should be rejected, worst residual $worst")
-        // Stars land where they should.
-        val found = FrameAnalyzer().findStars(g, w, h, 1e9)
-        val errs = found.take(20).map { s ->
-            stars.minOf { (a, b, _) -> val (fx, fy) = toFrame(ref, a, b); hypot(fx - s.x, fy - s.y) }
+        println("$label ${result.method}: ${result.width}x${result.height} panels=${result.panels} rms=%.2f worst=%.1f rejected=%.2f%%".format(rms, worst, result.rejectedPercent) + " reason=" + result.reason)
+        assertTrue(rms < maxRms, "$label residual noise $rms")
+        // About 6 sigma of the expected stack noise: anything bigger is an artefact.
+        assertTrue(worst < maxOf(30.0, 6 * maxRms / 1.6), "$label: trail, hot pixels and darks should be gone, worst residual $worst")
+        // The brightest detections in deep (overlapping) areas grow into blends, so use many stars.
+        val found = FrameAnalyzer().findStars(g.map { if (it.isFinite()) it else ref.bg.toFloat() }.toFloatArray(), result.width, result.height, 1e9, max = 80)
+        val errs = found.map { s ->
+            sky.stars.minOf { (a, b, _) -> val (fx, fy) = toFrame(ref, a, b); hypot(fx * result.scale - result.originX - s.x, fy * result.scale - result.originY - s.y) }
         }
         // Median, since a few close pairs blend into one detection.
         val med = errs.sorted()[errs.size / 2]
-        assertTrue(med < 0.1, "star positions off by $med")
+        assertTrue(med < 0.1, "$label star positions off by $med")
+    }
+
+    private val singlePoses = List(20) { i ->
+        val r = Random(50 + i)
+        Pose(r.nextDouble(-6.0, 6.0), r.nextDouble(-6.0, 6.0), Math.toRadians(i * 0.15), trail = i == 5)
     }
 
     @Test fun stacksWithEachMethod() {
         val dir = Files.createTempDirectory("stack").toFile()
+        val frames = inputs(sky, singlePoses)
         for (m in listOf(RejectMethod.WINSORIZED, RejectMethod.GESDT, RejectMethod.AUTO)) {
-            val r = Stacker(dir).stack(inputs(), Stacker.Options(method = m))
+            val r = Stacker(dir).stack(frames, Stacker.Options(method = m))
             assertEquals(20, r.stacked)
             assertEquals(300.0, r.totalExposure)
-            check(r)
+            assertTrue(!r.isMosaic)
+            check(r, sky, singlePoses, noise / sqrt(2.0) / sqrt(20.0) * 1.6, "single")
             if (m == RejectMethod.AUTO) {
                 assertEquals(2, r.trials.size)
                 assertTrue(r.method != RejectMethod.AUTO && r.reason.isNotBlank())
@@ -115,20 +144,83 @@ class StackerTest {
         assertTrue(dir.listFiles()!!.isEmpty(), "work files cleaned up")
     }
 
+    private fun mosaicPoses(): List<Pose> {
+        val poses = ArrayList<Pose>()
+        for ((pi, off) in listOf(0.0 to 0.0, 150.0 to 0.0, 0.0 to 115.0, 150.0 to 115.0).withIndex()) for (k in 0 until 5) {
+            val r = Random(pi * 10 + k)
+            poses += Pose(-off.first + r.nextDouble(-4.0, 4.0), -off.second + r.nextDouble(-4.0, 4.0), Math.toRadians(r.nextDouble(-0.5, 0.5)), hot = false)
+        }
+        return poses
+    }
+
+    @Test fun stacksAMosaic() {
+        // 2x2 panels with about a third overlap, 5 frames each, small drift and rotation.
+        val poses = mosaicPoses()
+        val r = Stacker(Files.createTempDirectory("mosaic").toFile()).stack(inputs(bigSky, poses))
+        assertEquals(20, r.stacked, r.skipped.toString())
+        assertTrue(r.isMosaic)
+        assertTrue(r.width > 340 && r.height > 260, "canvas ${r.width}x${r.height}")
+        check(r, bigSky, poses, noise / sqrt(2.0) / sqrt(5.0) * 1.6, "mosaic", minCoverage = 5)
+    }
+
+    @Test fun combinesNightsWithTheirOwnDarks() {
+        // Night 2: framed 40 px off, rotated 25 degrees, brighter sky and its own dark current.
+        val poses = List(16) { i ->
+            val r = Random(200 + i)
+            if (i < 8) Pose(r.nextDouble(-3.0, 3.0), r.nextDouble(-3.0, 3.0), 0.0, trail = i == 2, hot = false)
+            else Pose(40 + r.nextDouble(-3.0, 3.0), 10 + r.nextDouble(-3.0, 3.0), Math.toRadians(25.0), bg = 1300.0, night = 1, hot = false)
+        }
+        val r = Stacker(Files.createTempDirectory("nights").toFile()).stack(inputs(sky, poses))
+        assertEquals(16, r.stacked, r.skipped.toString())
+        // Background is normalised to the reference night, so compare against its level.
+        val ref = poses[r.reference.removePrefix("f").toInt()]
+        check(r, sky, poses.map { it.copy(bg = ref.bg) }, noise / sqrt(2.0) / sqrt(8.0) * 1.6, "nights", minCoverage = 8)
+    }
+
+    @Test fun combinesTwoTelescopes() {
+        // Scope A: 10 frames. Scope B: coarser pixels (0.7x), turned 90 degrees, flipped sensor,
+        // portrait frame, 2.5x brighter, different sky level and its own dark.
+        val poses = List(10) { i -> val r = Random(300 + i); Pose(r.nextDouble(-3.0, 3.0), r.nextDouble(-3.0, 3.0), 0.0, hot = false) } +
+            List(10) { i ->
+                val r = Random(400 + i)
+                Pose(r.nextDouble(-2.0, 2.0), r.nextDouble(-2.0, 2.0), Math.toRadians(90.0 + r.nextDouble(-0.3, 0.3)),
+                    bg = 400.0, night = 2, hot = false, scale = 0.7, mirror = true, fw = 140, fh = 180, gain = 2.5)
+            }
+        val r = Stacker(Files.createTempDirectory("scopes").toFile()).stack(inputs(sky, poses))
+        assertEquals(20, r.stacked, r.skipped.toString())
+        assertEquals(2, r.scopes)
+        val ref = poses[r.reference.removePrefix("f").toInt()]
+        assertEquals(1.0 / ref.scale, r.scale, 0.02) // canvas at scope A's finer scale
+        // Where both scopes overlap, noise drops below either alone; check against scope A's model.
+        check(r, sky, poses.map { it.copy(bg = ref.bg) }, noise / sqrt(2.0) / sqrt(10.0) * 1.6, "scopes", minCoverage = 20)
+    }
+
     @Test fun writesReadableFits() {
         val dir = Files.createTempDirectory("stack").toFile()
-        val r = Stacker(dir).stack(inputs().take(6), Stacker.Options(method = RejectMethod.AUTO))
+        val r = Stacker(dir).stack(inputs(sky, singlePoses.take(6)), Stacker.Options(method = RejectMethod.AUTO))
         assertEquals(RejectMethod.WINSORIZED, r.method) // too few frames for GESD
         val out = ByteArrayOutputStream()
         r.writeFits(out)
         assertEquals(0, out.size() % 2880)
         val img = Fits.readImage(out.toByteArray().inputStream())
         assertEquals(3, img.planes.size)
-        assertEquals(w, img.width)
+        assertEquals(r.width, img.width)
         assertEquals(6, img.header.int("STACKCNT"))
         assertEquals("M45", img.header.string("OBJECT"))
-        assertEquals(r.channels[1][w * 80 + 100], img.planes[1][w * 80 + 100])
-        assertEquals(w * h, r.preview().size)
+        val i = r.width * (r.height / 2) + r.width / 2
+        assertEquals(r.channels[1][i], img.planes[1][i])
+        assertEquals(r.width * r.height, r.preview().size)
+    }
+
+    @Test fun transformsComposeAndInvert() {
+        val a = Transform.similarity(cos(0.3), sin(0.3), 12.0, -4.0)
+        val b = Transform.similarity(0.99 * cos(-1.1), 0.99 * sin(-1.1), -30.0, 7.5).then(Transform.MIRROR_X)
+        val ab = a.then(b)
+        assertEquals(b.x(a.x(5.0, 9.0), a.y(5.0, 9.0)), ab.x(5.0, 9.0), 1e-9)
+        assertEquals(b.y(a.x(5.0, 9.0), a.y(5.0, 9.0)), ab.y(5.0, 9.0), 1e-9)
+        val id = a.then(a.inverse())
+        assertEquals(5.0, id.x(5.0, 9.0), 1e-9)
+        assertEquals(9.0, id.y(5.0, 9.0), 1e-9)
     }
 
     @Test fun gesdCriticalValuesMatchRosnerTable() {

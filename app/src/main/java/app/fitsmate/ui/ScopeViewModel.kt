@@ -57,11 +57,14 @@ sealed interface Screen {
     data class Stack(val session: Session) : Screen
 }
 
+data class StackFolderInfo(val id: String, val name: String, val frames: Int, val sessions: Int, val darks: Int)
+
 data class StackState(
     val running: Boolean = false,
     val progress: app.fitsmate.core.stack.Stacker.Progress? = null,
     val frames: Int = 0,
     val darkName: String? = null,
+    val nights: Int = 1,
     val result: app.fitsmate.core.stack.Stacker.Result? = null,
     val preview: android.graphics.Bitmap? = null,
     val error: String? = null,
@@ -106,6 +109,10 @@ data class UiState(
     val transfer: CopyState? = null,
     val stack: StackState = StackState(),
     val stackMethod: app.fitsmate.core.stack.RejectMethod = app.fitsmate.core.stack.RejectMethod.AUTO,
+    /** Other sessions (nights) of the same target to stack together with the open one. */
+    val stackExtra: Set<String> = emptySet(),
+    /** Phone or USB folders added to the stack, e.g. another telescope's frames. */
+    val stackFolders: List<StackFolderInfo> = emptyList(),
 ) {
     val selectedSessions: List<Session> get() = sessions.filter { it.path in selected }
     val plan: CopyPlan get() = CopyPlan.of(selectedSessions, includeThumbnails = includeThumbnails, skipLightFrames = stackedOnly)
@@ -273,27 +280,101 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     /** Frames that go into a stack: every light frame not marked bad. */
     fun stackFrames(session: Session) = session.lightFrames.filter { it.path !in _state.value.badFrames }.sortedBy { it.name }
 
-    fun openStack(session: Session) {
-        if (_state.value.stack.running) { open(Screen.Stack(session)); return }
-        _state.update { it.copy(screen = Screen.Stack(session), stack = StackState(frames = stackFrames(session).size)) }
+    private fun targetKey(s: Session) = s.title.uppercase().replace(Regex("[^A-Z0-9]"), "")
+
+    /** Other light sessions of the same target, e.g. other nights, newest first. */
+    fun otherNights(session: Session): List<Session> = _state.value.sessions.filter {
+        it.kind == SessionKind.ASTRO && it.path != session.path && it.lightFrames.isNotEmpty() &&
+            targetKey(it) == targetKey(session) && (it.info.lens == null || session.info.lens == null || it.info.lens == session.info.lens)
+    }.sortedByDescending { it.info.takenAt }
+
+    fun toggleStackExtra(s: Session) = _state.update {
+        val extra = if (s.path in it.stackExtra) it.stackExtra - s.path else it.stackExtra + s.path
+        it.copy(stackExtra = extra, stack = it.stack.copy(frames = 0))
     }
 
-    /** Aligns and stacks the session's good frames with the matching dark, on a background thread. */
+    private fun stackSessions(session: Session): List<Session> =
+        listOf(session) + otherNights(session).filter { it.path in _state.value.stackExtra }
+
+    fun stackFrameCount(session: Session) = stackSessions(session).sumOf { stackFrames(it).size } + _state.value.stackFolders.sumOf { it.frames }
+
+    /** Frames (with their dark) from a phone or USB folder, read through its own client. */
+    private class FolderSource(val client: app.fitsmate.data.DocumentScopeClient, val frames: List<Pair<RemoteEntry, RemoteEntry?>>)
+    private val folderSources = HashMap<String, FolderSource>()
+
+    /**
+     * Adds the light frames in a phone or USB folder: another telescope's copied session, or
+     * another night. Sessions of the same target are used if there are any, else all of them.
+     */
+    fun addStackFolder(session: Session, uri: Uri) = task {
+        val ctx = getApplication<Application>()
+        runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val (info, source) = withContext(Dispatchers.IO) {
+            val client = app.fitsmate.data.DocumentScopeClient(ctx, uri)
+            val all = app.fitsmate.core.SessionScanner(client).scan("/")
+            val lights = all.filter { it.kind == SessionKind.ASTRO && it.lightFrames.isNotEmpty() }
+            val chosen = lights.filter { targetKey(it) == targetKey(session) }.ifEmpty { lights }
+            if (chosen.isEmpty()) throw java.io.IOException("No light frames (FITS) found in that folder.")
+            val darkLib = DarkMatcher.darkFiles(all) + all.flatMap { it.files }.filter { it.path.contains("/darks/") }
+                .mapNotNull { e -> app.fitsmate.core.DwarfNames.parseCalibration(e.name)?.takeIf { it.type == "dark" }?.let { e to it } }
+            var darks = 0
+            val frames = chosen.flatMap { s ->
+                val dark = DarkMatcher.target(s, null)?.let { DarkMatcher.match(it, darkLib.distinctBy { d -> d.first.path }) }?.dark
+                if (dark != null) darks++
+                s.lightFrames.sortedBy { it.name }.map { it to dark }
+            }
+            StackFolderInfo(uri.toString(), client.brand, frames.size, chosen.size, darks) to FolderSource(client, frames)
+        }
+        folderSources[info.id] = source
+        _state.update { st -> st.copy(stackFolders = st.stackFolders.filter { it.id != info.id } + info) }
+    }
+
+    fun removeStackFolder(id: String) {
+        folderSources.remove(id)
+        _state.update { st -> st.copy(stackFolders = st.stackFolders.filter { it.id != id }) }
+    }
+
+    private fun folderInputs(): List<app.fitsmate.core.stack.Stacker.Input> = _state.value.stackFolders.flatMap { f ->
+        val src = folderSources[f.id] ?: return@flatMap emptyList()
+        val darkInputs = HashMap<String, app.fitsmate.core.stack.Stacker.Input>()
+        src.frames.map { (e, dark) ->
+            val d = dark?.let { dk -> darkInputs.getOrPut(dk.path) { app.fitsmate.core.stack.Stacker.Input(dk.name) { block -> src.client.read(dk.path) { block(it) } } } }
+            app.fitsmate.core.stack.Stacker.Input(e.name, d) { block -> src.client.read(e.path) { block(it) } }
+        }
+    }
+
+    fun openStack(session: Session) {
+        if (_state.value.stack.running) { open(Screen.Stack(session)); return }
+        folderSources.clear()
+        _state.update { it.copy(screen = Screen.Stack(session), stack = StackState(), stackExtra = emptySet(), stackFolders = emptyList()) }
+    }
+
+    /**
+     * Aligns and stacks the good frames of the session (plus any other nights picked), each night
+     * with its own matching dark. Mosaic panels are found from the stars and joined automatically.
+     */
     fun startStack(session: Session) {
-        val frames = stackFrames(session)
+        val sessions = stackSessions(session)
         val method = _state.value.stackMethod
         stackCancelled = false
         stackJob = viewModelScope.launch {
-            _state.update { it.copy(stack = StackState(running = true, frames = frames.size)) }
+            _state.update { it.copy(stack = StackState(running = true, frames = stackFrameCount(session), nights = sessions.size + it.stackFolders.sumOf { f -> f.sessions })) }
             try {
-                val dark = runCatching { matchDark(session) }.getOrNull()
-                _state.update { it.copy(stack = it.stack.copy(darkName = dark?.dark?.name)) }
-                val inputs = frames.map { repo.stackInput(it) }
+                val inputs = ArrayList<app.fitsmate.core.stack.Stacker.Input>()
+                val darkNames = ArrayList<String>()
+                for (s in sessions) {
+                    val dark = runCatching { matchDark(s) }.getOrNull()
+                    dark?.let { darkNames += it.dark.name }
+                    val darkInput = dark?.dark?.let { repo.stackInput(it) }
+                    inputs += stackFrames(s).map { repo.stackInput(it, darkInput) }
+                }
+                inputs += folderInputs()
+                _state.update { it.copy(stack = it.stack.copy(darkName = darkNames.distinct().joinToString(", ").ifEmpty { null })) }
                 val result = withContext(Dispatchers.Default) {
                     val work = File(getApplication<Application>().cacheDir, "stackwork")
                     app.fitsmate.core.stack.Stacker(work).stack(
                         inputs,
-                        app.fitsmate.core.stack.Stacker.Options(method, dark?.dark?.let { repo.stackInput(it) }),
+                        app.fitsmate.core.stack.Stacker.Options(method),
                         onProgress = { p -> _state.update { it.copy(stack = it.stack.copy(progress = p)) } },
                         isCancelled = { stackCancelled },
                     )
@@ -307,6 +388,8 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 stackCancelled = true
                 throw e
+            } catch (e: OutOfMemoryError) {
+                _state.update { it.copy(stack = it.stack.copy(running = false, error = "The phone ran out of memory. Try fewer panels or nights at a time.")) }
             } catch (e: Throwable) {
                 _state.update { it.copy(stack = it.stack.copy(running = false, error = e.message ?: e.toString())) }
             }
@@ -318,7 +401,8 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     private fun stackBaseName(session: Session): String {
         val r = _state.value.stack.result
         val safe = session.title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
-        return "FitsMate_${safe}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: "stack"}"
+        val kind = if (r?.isMosaic == true) "_mosaic" else ""
+        return "FitsMate_${safe}${kind}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: "stack"}"
     }
 
     /** Writes the stacked FITS and a JPG preview into [dir]. */

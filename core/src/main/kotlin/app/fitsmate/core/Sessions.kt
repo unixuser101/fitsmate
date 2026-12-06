@@ -174,7 +174,11 @@ data class Session(
 
     /** Raw light frames: FITS files that are not stacking results. */
     val lightFrames: List<RemoteEntry> get() =
-        files.filter { fileKindOf(it.name) == FileKind.FITS && !isStackedResult(it.path) && !isThumbnail(it.path) }
+        files.filter {
+            fileKindOf(it.name) == FileKind.FITS && !isStackedResult(it.path) && !isThumbnail(it.path) &&
+                // Darks FitsMate copied alongside, and stacks FitsMate saved here, are not lights.
+                !it.path.contains("/darks/") && DwarfNames.parseCalibration(it.name) == null && !it.name.startsWith("FitsMate_")
+        }
 
     fun count(kind: FileKind): Int = files.count { !isThumbnail(it.path) && fileKindOf(it.name) == kind }
 }

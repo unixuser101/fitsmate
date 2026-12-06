@@ -140,6 +140,7 @@ class FrameAnalyzer(
             var area = 0
             var sum = 0.0; var sx = 0.0; var sy = 0.0
             var saturated = false
+            var edge = false
             while (sp > 0) {
                 val p = stack[--sp]
                 area++
@@ -147,6 +148,7 @@ class FrameAnalyzer(
                 val v = sub[p].toDouble()
                 sum += v; sx += v * px; sy += v * py
                 if (img[p] >= 0.9 * saturation) saturated = true
+                if (px <= 1 || py <= 1 || px >= w - 2 || py >= h - 2) edge = true
                 for (dy in -1..1) for (dx in -1..1) {
                     val nx = px + dx; val ny = py + dy
                     if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
@@ -154,7 +156,9 @@ class FrameAnalyzer(
                     if (!seen[q] && sub[q] > thr) { seen[q] = true; stack[sp++] = q }
                 }
             }
-            if (area < minArea || area > maxArea || sum <= 0) continue
+            // Stars cut off by the frame edge have biased centroids, which matters most when
+            // only a strip of the field overlaps (mosaic panels).
+            if (area < minArea || area > maxArea || sum <= 0 || edge) continue
             // Saturated stars still align well, so keep them here.
             out += Star(sx / sum, sy / sum, sum)
         }

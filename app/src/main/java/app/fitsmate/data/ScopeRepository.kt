@@ -232,7 +232,7 @@ class ScopeRepository(private val context: Context) {
      * A frame for the stacker: read from the cache when Review already fetched it, otherwise
      * streamed straight from the telescope so a long session doesn't fill the phone's cache.
      */
-    fun stackInput(entry: RemoteEntry) = app.fitsmate.core.stack.Stacker.Input(entry.name) { block ->
+    fun stackInput(entry: RemoteEntry, dark: app.fitsmate.core.stack.Stacker.Input? = null) = app.fitsmate.core.stack.Stacker.Input(entry.name, dark) { block ->
         val f = cacheFile(entry)
         if (f.exists() && f.length() == entry.size) f.inputStream().buffered(1 shl 16).use(block)
         else kotlinx.coroutines.runBlocking {

@@ -24,11 +24,15 @@ import kotlin.math.sqrt
  */
 class Stacker(private val workDir: File) {
 
-    class Input(val name: String, val read: ((InputStream) -> Unit) -> Unit)
+    /** A frame to stack, with the dark that suits it (frames from different nights can differ). */
+    class Input(val name: String, val dark: Input? = null, val read: ((InputStream) -> Unit) -> Unit)
 
     data class Options(
         val method: RejectMethod = RejectMethod.AUTO,
+        /** Dark for frames that don't name their own. */
         val dark: Input? = null,
+        /** Largest output canvas, in pixels, so a runaway mosaic can't exhaust memory. */
+        val maxCanvasPixels: Long = 40_000_000,
     )
 
     data class Progress(val stage: String, val done: Int, val total: Int)
@@ -38,6 +42,7 @@ class Stacker(private val workDir: File) {
     data class Result(
         val width: Int,
         val height: Int,
+        /** Pixels no frame covered are NaN (written to FITS as 0). */
         val channels: List<FloatArray>,
         val header: FitsHeader?,
         val method: RejectMethod,
@@ -48,7 +53,23 @@ class Stacker(private val workDir: File) {
         val rejectedPercent: Double,
         val totalExposure: Double,
         val reference: String,
+        /** Single-frame size, to tell a mosaic from a single field. */
+        val frameWidth: Int = width,
+        val frameHeight: Int = height,
+        /** Groups of frames that matched each other directly (mosaic panels or separate pointings). */
+        val panels: Int = 1,
+        /** Where the output's top-left pixel sits in the reference frame's pixel coordinates. */
+        val originX: Int = 0,
+        val originY: Int = 0,
+        /** Frames that contributed to each output pixel. */
+        val coverage: IntArray = IntArray(0),
+        /** Output pixels per reference-frame pixel (above 1 when a finer-scale telescope is included). */
+        val scale: Double = 1.0,
+        /** Groups that came at a different pixel scale or orientation: other telescopes. */
+        val scopes: Int = 1,
     ) {
+        val isMosaic: Boolean get() = width.toLong() * height > 1.3 * frameWidth * frameHeight
+
         /** Display preview as ARGB, stretched per channel so the sky comes out neutral. */
         fun preview(): IntArray {
             val s = channels.map { Fits.autoStretch(it) }
@@ -63,13 +84,21 @@ class Stacker(private val workDir: File) {
             add("EXPTIME" to totalExposure)
             add("REJECT" to "'${method.name}'")
             add("STACKREF" to "'${reference.take(60).replace("'", "")}'")
+            if (isMosaic) add("MOSAIC" to "T")
             for (k in listOf("OBJECT", "TELESCOP", "INSTRUME", "DATE-OBS", "GAIN", "FOCALLEN", "XPIXSZ", "RA", "DEC")) {
                 header?.string(k)?.let { v -> add(k to (v.toDoubleOrNull() ?: "'${v.take(60).replace("'", "")}'")) }
             }
         })
     }
 
-    private class Prepared(val name: String, val file: File, val stars: List<FrameAnalyzer.Star>, val header: FitsHeader, val noise: Double)
+    private class Prepared(val index: Int, val name: String, val file: File, val w: Int, val h: Int, val stars: List<FrameAnalyzer.Star>, val header: FitsHeader, val noise: Double)
+
+    /** An aligned frame's footprint on the canvas; its file holds only that box. */
+    private class Placed(val file: File, val x0: Int, val y0: Int, val w: Int, val h: Int)
+
+    private class Group(val ref: Prepared) {
+        val members = ArrayList<Pair<Prepared, Transform>>()
+    }
 
     fun stack(
         frames: List<Input>,
@@ -80,15 +109,18 @@ class Stacker(private val workDir: File) {
         require(frames.size >= 2) { "Need at least 2 frames to stack" }
         workDir.mkdirs()
         workDir.listFiles()?.forEach { it.delete() }
-        normStats.clear()
         val skipped = ArrayList<String>()
         fun checkCancel() { if (isCancelled()) { workDir.listFiles()?.forEach { it.delete() }; throw InterruptedException("Stacking cancelled") } }
 
-        var dark: Fits.Image? = null
-        options.dark?.read { dark = Fits.readImage(it) }
+        val darks = HashMap<Input, Fits.Image?>()
+        fun darkFor(f: Input): Fits.Image? {
+            val d = f.dark ?: options.dark ?: return null
+            return darks.getOrPut(d) { runCatching { var img: Fits.Image? = null; d.read { img = Fits.readImage(it) }; img }.getOrNull() }
+        }
 
-        // Pass 1: calibrate, debayer, find stars, spill to disk.
-        var w = 0; var h = 0; var channels = 0
+        // Pass 1: calibrate, debayer, find stars, spill to disk. Frames can differ in size when
+        // they come from different telescopes.
+        var channels = 0
         val prepared = ArrayList<Prepared>()
         val analyzer = FrameAnalyzer()
         frames.forEachIndexed { idx, f ->
@@ -98,19 +130,19 @@ class Stacker(private val workDir: File) {
                 var img: Fits.Image? = null
                 f.read { img = Fits.readImage(it) }
                 val im = img ?: throw IOException("unreadable")
-                val d = dark
+                val d = darkFor(f)
                 if (d != null && d.width == im.width && d.height == im.height && d.planes.size == im.planes.size) {
                     for (c in im.planes.indices) { val p = im.planes[c]; val q = d.planes[c]; for (i in p.indices) p[i] -= q[i] }
                 }
-                val (cw, ch, planes) = debayer(im)
-                if (prepared.isEmpty()) { w = cw; h = ch; channels = planes.size }
-                if (cw != w || ch != h || planes.size != channels) { skipped += "${f.name} (different size)"; return@forEachIndexed }
+                val (fw, fh, planes) = debayer(im)
+                if (prepared.isEmpty()) channels = planes.size
+                if (planes.size != channels) { skipped += "${f.name} (${if (planes.size == 1) "mono" else "colour"}, the rest are not)"; return@forEachIndexed }
                 val lum = planes[if (planes.size == 3) 1 else 0]
-                val stars = analyzer.findStars(lum, w, h, im.saturation * (if (im.bayer != null) 1.0 else 1.0))
+                val stars = analyzer.findStars(lum, fw, fh, im.saturation, max = 80)
                 if (stars.size < 4) { skipped += "${f.name} (too few stars)"; return@forEachIndexed }
                 val file = File(workDir, "raw_$idx.f32")
                 writePlanes(file, planes)
-                prepared += Prepared(f.name, file, stars, im.header, diffNoise(lum, w, h))
+                prepared += Prepared(idx, f.name, file, fw, fh, stars, im.header, diffNoise(lum, fw, fh))
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: Exception) {
@@ -119,48 +151,128 @@ class Stacker(private val workDir: File) {
         }
         if (prepared.size < 2) throw IOException("Not enough usable frames to stack (${prepared.size}). " + skipped.joinToString("; "))
 
-        // Reference: the frame with the most stars, ties broken by lower noise.
-        val ref = prepared.maxWith(compareBy<Prepared> { it.stars.size }.thenBy { -it.noise })
-
-        // Pass 2: align, normalise, weight.
-        val aligned = ArrayList<File>()
-        val weights = ArrayList<DoubleArray>()
-        var refStats: List<Pair<Double, Double>>? = null
-        var totalExposure = 0.0
-        val plane = w * h
-        prepared.forEachIndexed { idx, p ->
+        // Group frames that match each other directly. Best frames first, so each group's
+        // reference is a good one. A mosaic panel, another night's framing or another telescope
+        // makes a new group.
+        val groups = ArrayList<Group>()
+        prepared.sortedWith(compareBy<Prepared> { -it.stars.size }.thenBy { it.noise }).forEachIndexed { i, p ->
             checkCancel()
-            onProgress(Progress("Aligning", idx, prepared.size))
-            val t = if (p === ref) Transform.IDENTITY to p.stars.size else Registration.align(ref.stars, p.stars)
-            if (t == null) { skipped += "${p.name} (could not align)"; p.file.delete(); return@forEachIndexed }
-            val src = readPlanes(p.file, channels, plane)
+            onProgress(Progress("Matching stars", i, prepared.size))
+            var joined = false
+            for (g in groups.sortedByDescending { it.members.size }) {
+                if (g.ref.w != p.w || g.ref.h != p.h) continue
+                val t = if (g.ref === p) Transform.IDENTITY to p.stars.size else Registration.align(g.ref.stars, p.stars)
+                if (t != null && t.second >= 6) { g.members += p to t.first; joined = true; break }
+            }
+            if (!joined) groups += Group(p).also { it.members += p to Transform.IDENTITY }
+        }
+        // Link groups through their overlaps (more stars, since only part of the field may be
+        // shared), keeping the strongest links: a maximum spanning tree on matched stars. Any
+        // pixel scale and a flipped sensor are allowed, so other telescopes join too.
+        val main = groups.maxBy { it.members.size }
+        val linkable = groups.filter { it === main || it.members.size >= 2 || groups.size <= 20 }
+        val links = HashMap<Pair<Group, Group>, Pair<Transform, Int>>()
+        for (i in linkable.indices) for (j in i + 1 until linkable.size) {
+            checkCancel()
+            onProgress(Progress("Joining groups", i, linkable.size))
+            val a = linkable[i]; val b = linkable[j]
+            val l = Registration.align(a.ref.stars, b.ref.stars, maxStars = 60, scales = 0.2..5.0, allowMirror = true)?.takeIf { it.second >= 6 } ?: continue
+            links[a to b] = l
+            links[b to a] = l.first.inverse() to l.second
+        }
+        val toGroup = HashMap<Group, Transform>() // main-reference coords -> group-reference coords
+        toGroup[main] = Transform.IDENTITY
+        while (true) {
+            val best = links.entries.filter { (k, _) -> k.first in toGroup && k.second !in toGroup }.maxByOrNull { it.value.second } ?: break
+            toGroup[best.key.second] = toGroup[best.key.first]!!.then(best.value.first)
+        }
+        // Canvas at the finest pixel scale among the groups.
+        val canvasScale = toGroup.values.maxOf { it.scale }.coerceAtLeast(1.0)
+        val canvasToMain = Transform.scaling(1 / canvasScale)
+        val scopes = toGroup.values.map { (if (it.mirrored) "m" else "") + "%.2f".format(it.scale) }.distinct().size
+        val placedFrames = ArrayList<Pair<Prepared, Transform>>()
+        for (g in groups) {
+            val base = toGroup[g]
+            if (base == null) {
+                for ((p, _) in g.members) { skipped += "${p.name} (could not align)"; p.file.delete() }
+                continue
+            }
+            for ((p, t) in g.members) placedFrames += p to canvasToMain.then(base).then(t)
+        }
+        if (placedFrames.size < 2) throw IOException("Not enough frames could be aligned (${placedFrames.size}). " + skipped.joinToString("; "))
+        // Reference first, so the others can be matched to its star brightness.
+        val ref = main.ref
+        placedFrames.sortWith(compareBy<Pair<Prepared, Transform>> { it.first !== ref }.thenBy { it.first.index })
+        val linkedGroups = groups.count { it in toGroup }
+
+        // Canvas: the union of every frame's footprint.
+        fun footprint(p: Prepared, t: Transform): DoubleArray {
+            val inv = t.inverse()
+            val xs = listOf(0.0, p.w - 1.0, 0.0, p.w - 1.0); val ys = listOf(0.0, 0.0, p.h - 1.0, p.h - 1.0)
+            val px = xs.indices.map { inv.x(xs[it], ys[it]) }; val py = xs.indices.map { inv.y(xs[it], ys[it]) }
+            return doubleArrayOf(px.min(), py.min(), px.max(), py.max())
+        }
+        val fps = placedFrames.map { footprint(it.first, it.second) }
+        val ox = floor(fps.minOf { it[0] }).toInt(); val oy = floor(fps.minOf { it[1] }).toInt()
+        val cw = kotlin.math.ceil(fps.maxOf { it[2] }).toInt() - ox + 1
+        val chh = kotlin.math.ceil(fps.maxOf { it[3] }).toInt() - oy + 1
+        if (cw.toLong() * chh > options.maxCanvasPixels) throw IOException("The frames spread over ${cw}×${chh} pixels, which is too big to stack on the phone. Stack fewer panels or telescopes at a time.")
+
+        // Reference stars on the canvas, for matching each frame's brightness to the reference.
+        val refStars = ref.stars.take(40).map { (it.x * canvasScale - ox) to (it.y * canvasScale - oy) }
+        val aperture = 5.0 * canvasScale
+
+        // Pass 2: warp onto the canvas, normalise, weight.
+        val placed = ArrayList<Placed>()
+        val noiseOf = ArrayList<Double>()
+        val norm = ArrayList<Array<DoubleArray>>()
+        var refLoc: List<Pair<Double, Double>> = emptyList()
+        var refFlux: List<DoubleArray> = emptyList()
+        var totalExposure = 0.0
+        placedFrames.forEachIndexed { idx, (p, t) ->
+            checkCancel()
+            onProgress(Progress("Aligning", idx, placedFrames.size))
+            val fp = fps[idx]
+            val bx0 = (floor(fp[0]).toInt() - ox).coerceAtLeast(0); val by0 = (floor(fp[1]).toInt() - oy).coerceAtLeast(0)
+            val bx1 = (kotlin.math.ceil(fp[2]).toInt() - ox).coerceAtMost(cw - 1); val by1 = (kotlin.math.ceil(fp[3]).toInt() - oy).coerceAtMost(chh - 1)
+            val bw = bx1 - bx0 + 1; val bh = by1 - by0 + 1
+            val src = readPlanes(p.file, channels, p.w * p.h)
             p.file.delete()
-            val warped = src.map { warp(it, w, h, t.first) }
-            val stats = warped.map { locScale(it) }
-            if (p === ref) refStats = stats
-            val out = File(workDir, "al_${aligned.size}.f32")
+            val warped = src.map { warp(it, p.w, p.h, t, bx0 + ox, by0 + oy, bw, bh) }
+            val loc = warped.map { locScale(it) }
+            val flux = warped.map { pl -> DoubleArray(refStars.size) { i -> starFlux(pl, bw, bh, refStars[i].first - bx0, refStars[i].second - by0, aperture) } }
+            val k = DoubleArray(channels) { 1.0 }
+            if (idx == 0) {
+                refLoc = loc; refFlux = flux
+            } else {
+                for (c in 0 until channels) {
+                    // Brightness ratio from the stars both frames see (photometric normalisation,
+                    // which also matches colour between different sensors); else from the spread.
+                    val ratios = refFlux[c].indices.mapNotNull { i ->
+                        val a = refFlux[c][i]; val b = flux[c][i]
+                        if (a.isFinite() && b.isFinite() && a > 0 && b > 0) a / b else null
+                    }.sorted()
+                    k[c] = if (ratios.size >= 5) ratios[ratios.size / 2]
+                    else if (loc[c].second > 0) refLoc[c].second / loc[c].second else 1.0
+                }
+            }
+            norm += Array(channels) { c -> doubleArrayOf(k[c], refLoc[c].first - loc[c].first * k[c]) }
+            val out = File(workDir, "al_${placed.size}.f32")
             writePlanes(out, warped)
-            aligned += out
-            weights += DoubleArray(channels) { 0.0 }.also { arr -> arr[0] = p.noise } // placeholder, filled below
-            normStats += stats
+            placed += Placed(out, bx0, by0, bw, bh)
+            noiseOf += p.noise
             totalExposure += exposureOf(p.header)
         }
-        if (aligned.size < 2) throw IOException("Not enough frames could be aligned (${aligned.size}). " + skipped.joinToString("; "))
 
-        // Normalisation (additive with scaling against the reference) and noise weights.
-        val rs = refStats ?: normStats.first()
-        val norm = normStats.map { st -> Array(channels) { c -> val (loc, sc) = st[c]; val k = if (sc > 0) rs[c].second / sc else 1.0; doubleArrayOf(k, rs[c].first - loc * k) } }
-        val frameWeights = DoubleArray(aligned.size) { i ->
-            val n = weights[i][0] * norm[i][if (channels == 3) 1 else 0][0]
+        val frameWeights = DoubleArray(placed.size) { i ->
+            val n = noiseOf[i] * norm[i][if (channels == 3) 1 else 0][0]
             if (n > 0) 1.0 / (n * n) else 1.0
         }
-        normStats.clear()
 
-        val n = aligned.size
-        val files = aligned.map { RandomAccessFile(it, "r") }
+        val n = placed.size
+        val files = placed.map { RandomAccessFile(it.file, "r") }
         try {
             val gesd = GesdTable()
-            // Decide the rejection method.
             var method = options.method
             var reason: String
             val trials = ArrayList<MethodTrial>()
@@ -171,7 +283,7 @@ class Stacker(private val workDir: File) {
                     reason = "$n frames is too few for Generalized ESD to be reliable, so Winsorized sigma clipping was used."
                 } else {
                     val c = if (channels == 3) 1 else 0
-                    for (m in listOf(RejectMethod.WINSORIZED, RejectMethod.GESDT)) trials += trial(files, norm, frameWeights, w, h, c, m, gesd)
+                    for (m in listOf(RejectMethod.WINSORIZED, RejectMethod.GESDT)) trials += trial(files, placed, norm, frameWeights, cw, chh, c, m, gesd)
                     val ws = trials[0]; val gs = trials[1]
                     val gain = (ws.noise - gs.noise) / ws.noise
                     when {
@@ -194,31 +306,45 @@ class Stacker(private val workDir: File) {
             }
 
             // Full combine, strip by strip.
+            val plane = cw * chh
             val result = List(channels) { FloatArray(plane) }
+            val coverage = IntArray(plane)
             val rejected = AtomicLong(); val total = AtomicLong()
-            val stripRows = (4_000_000 / (n.toLong() * w)).toInt().coerceIn(1, 64)
-            val strips = (h + stripRows - 1) / stripRows
+            val stripRows = (4_000_000 / (n.toLong() * cw)).toInt().coerceIn(1, 64)
+            val strips = (chh + stripRows - 1) / stripRows
             for (c in 0 until channels) for (s in 0 until strips) {
                 checkCancel()
                 onProgress(Progress("Stacking", c * strips + s, channels * strips))
-                val y0 = s * stripRows; val y1 = minOf(h, y0 + stripRows)
-                val buf = readStrip(files, norm, c, w, h, y0, y1)
-                combineRows(buf, n, w, y0, y1, frameWeights, method, gesd, result[c], rejected, total)
+                val y0 = s * stripRows; val y1 = minOf(chh, y0 + stripRows)
+                val buf = readStrip(files, placed, norm, c, cw, y0, y1)
+                combineRows(buf, n, cw, y0, y1, frameWeights, method, gesd, result[c], rejected, total, if (c == 0) coverage else null)
             }
-            for (p in result) for (i in p.indices) if (!p[i].isFinite()) p[i] = 0f
+            // Trim the thin, noisy wedges that only a few frames reach (rotation, dithering).
+            val covered = coverage.filter { it > 0 }.sorted()
+            val minCover = maxOf(1, (0.25 * (covered.getOrNull(covered.size / 2) ?: 1)).toInt())
+            var x0 = cw; var x1 = -1; var y0 = chh; var y1 = -1
+            for (y in 0 until chh) for (x in 0 until cw) {
+                val i = y * cw + x
+                if (coverage[i] < minCover) { for (p in result) p[i] = Float.NaN; continue }
+                if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
+            }
+            if (x1 < x0) throw IOException("Nothing left after stacking")
+            val ow = x1 - x0 + 1; val oh = y1 - y0 + 1
+            val cropped = result.map { p -> FloatArray(ow * oh) { i -> p[(y0 + i / ow) * cw + x0 + i % ow] } }
+            val cov = IntArray(ow * oh) { i -> coverage[(y0 + i / ow) * cw + x0 + i % ow] }
             onProgress(Progress("Done", 1, 1))
-            return Result(w, h, result, ref.header, method, reason, trials, n, skipped,
-                if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0, totalExposure, ref.name)
+            return Result(ow, oh, cropped, ref.header, method, reason, trials, n, skipped,
+                if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0, totalExposure, ref.name,
+                frameWidth = (ref.w * canvasScale).toInt(), frameHeight = (ref.h * canvasScale).toInt(), panels = linkedGroups,
+                originX = ox + x0, originY = oy + y0, coverage = cov, scale = canvasScale, scopes = scopes)
         } finally {
             files.forEach { it.close() }
             workDir.listFiles()?.forEach { it.delete() }
         }
     }
 
-    private val normStats = ArrayList<List<Pair<Double, Double>>>()
-
-    private fun trial(files: List<RandomAccessFile>, norm: List<Array<DoubleArray>>, weights: DoubleArray, w: Int, h: Int, c: Int, method: RejectMethod, gesd: GesdTable): MethodTrial {
-        // Eight 16-row strips spread down the frame, away from the edges.
+    private fun trial(files: List<RandomAccessFile>, placed: List<Placed>, norm: List<Array<DoubleArray>>, weights: DoubleArray, w: Int, h: Int, c: Int, method: RejectMethod, gesd: GesdTable): MethodTrial {
+        // Eight 16-row strips spread down the canvas, away from the edges.
         val n = files.size
         val rows = minOf(16, h / 10).coerceAtLeast(1)
         val noises = ArrayList<Double>()
@@ -226,11 +352,10 @@ class Stacker(private val workDir: File) {
         for (k in 1..8) {
             val y0 = (h * k / 9 - rows / 2).coerceIn(0, h - rows)
             val out = FloatArray(w * h)
-            val buf = readStrip(files, norm, c, w, h, y0, y0 + rows)
-            combineRows(buf, n, w, y0, y0 + rows, weights, method, gesd, out, rejected, total)
-            val x0 = w / 10; val x1 = w - w / 10
+            val buf = readStrip(files, placed, norm, c, w, y0, y0 + rows)
+            combineRows(buf, n, w, y0, y0 + rows, weights, method, gesd, out, rejected, total, null)
             val d = ArrayList<Double>()
-            for (y in y0 until y0 + rows) for (x in x0 until x1 - 1) {
+            for (y in y0 until y0 + rows) for (x in 0 until w - 1) {
                 val a = out[y * w + x]; val b = out[y * w + x + 1]
                 if (a.isFinite() && b.isFinite()) d += (a - b).toDouble()
             }
@@ -240,36 +365,44 @@ class Stacker(private val workDir: File) {
         return MethodTrial(method, noise, if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0)
     }
 
-    /** Reads rows [y0, y1) of channel [c] from every frame, normalised; layout [row][x][frame]. */
-    private fun readStrip(files: List<RandomAccessFile>, norm: List<Array<DoubleArray>>, c: Int, w: Int, h: Int, y0: Int, y1: Int): FloatArray {
+    /** Rows [y0, y1) of channel [c] across the canvas from every frame, normalised; layout [row][x][frame]. */
+    private fun readStrip(files: List<RandomAccessFile>, placed: List<Placed>, norm: List<Array<DoubleArray>>, c: Int, cw: Int, y0: Int, y1: Int): FloatArray {
         val n = files.size
         val rows = y1 - y0
-        val buf = FloatArray(rows * w * n)
-        val bytes = ByteArray(rows * w * 4)
-        val fb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        val buf = FloatArray(rows * cw * n) { Float.NaN }
         for ((i, f) in files.withIndex()) {
-            f.seek((c.toLong() * w * h + y0.toLong() * w) * 4)
+            val pl = placed[i]
+            val a = maxOf(y0, pl.y0); val b = minOf(y1, pl.y0 + pl.h)
+            if (a >= b) continue
+            val bytes = ByteArray((b - a) * pl.w * 4)
+            f.seek((c.toLong() * pl.w * pl.h + (a - pl.y0).toLong() * pl.w) * 4)
             f.readFully(bytes)
-            fb.rewind()
+            val fb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
             val k = norm[i][c][0]; val add = norm[i][c][1]
-            for (p in 0 until rows * w) {
-                val v = fb.get(p)
-                buf[p * n + i] = if (v.isFinite()) (v * k + add).toFloat() else Float.NaN
+            for (y in a until b) {
+                val rowOff = (y - a) * pl.w
+                val dst = (y - y0) * cw + pl.x0
+                for (x in 0 until pl.w) {
+                    val v = fb.get(rowOff + x)
+                    if (v.isFinite()) buf[(dst + x) * n + i] = (v * k + add).toFloat()
+                }
             }
         }
         return buf
     }
 
-    private fun combineRows(buf: FloatArray, n: Int, w: Int, y0: Int, y1: Int, weights: DoubleArray, method: RejectMethod, gesd: GesdTable, out: FloatArray, rejected: AtomicLong, total: AtomicLong) {
+    private fun combineRows(buf: FloatArray, n: Int, w: Int, y0: Int, y1: Int, weights: DoubleArray, method: RejectMethod, gesd: GesdTable, out: FloatArray, rejected: AtomicLong, total: AtomicLong, coverage: IntArray?) {
         IntStream.range(0, y1 - y0).parallel().forEach { r ->
             val comb = Combiner(n, gesd)
             val vals = FloatArray(n)
             var rej = 0L; var tot = 0L
             for (x in 0 until w) {
                 System.arraycopy(buf, (r * w + x) * n, vals, 0, n)
-                out[(y0 + r) * w + x] = comb.combine(vals, weights, n, method)
+                val i = (y0 + r) * w + x
+                out[i] = comb.combine(vals, weights, n, method)
                 rej += comb.lastRejected
-                tot += n
+                tot += comb.lastCount
+                if (coverage != null) coverage[i] = comb.lastCount
             }
             rejected.addAndGet(rej); total.addAndGet(tot)
         }
@@ -294,20 +427,38 @@ class Stacker(private val workDir: File) {
         }
 
         /** Bilinear resample of [src] onto the reference grid; outside pixels become NaN. */
-        fun warp(src: FloatArray, w: Int, h: Int, t: Transform): FloatArray {
-            if (t == Transform.IDENTITY) return src.copyOf()
-            val out = FloatArray(w * h)
-            for (y in 0 until h) for (x in 0 until w) {
-                val sx = t.x(x.toDouble(), y.toDouble()); val sy = t.y(x.toDouble(), y.toDouble())
+        fun warp(src: FloatArray, w: Int, h: Int, t: Transform, ox: Int = 0, oy: Int = 0, ow: Int = w, oh: Int = h): FloatArray {
+            if (t == Transform.IDENTITY && ox == 0 && oy == 0 && ow == w && oh == h) return src.copyOf()
+            val out = FloatArray(ow * oh)
+            for (y in 0 until oh) for (x in 0 until ow) {
+                val rx = (x + ox).toDouble(); val ry = (y + oy).toDouble()
+                val sx = t.x(rx, ry); val sy = t.y(rx, ry)
                 val x0 = floor(sx).toInt(); val y0 = floor(sy).toInt()
-                if (x0 < 0 || y0 < 0 || x0 >= w - 1 || y0 >= h - 1) { out[y * w + x] = Float.NaN; continue }
+                if (x0 < 0 || y0 < 0 || x0 >= w - 1 || y0 >= h - 1) { out[y * ow + x] = Float.NaN; continue }
                 val fx = (sx - x0).toFloat(); val fy = (sy - y0).toFloat()
                 val i = y0 * w + x0
                 val top = src[i] + (src[i + 1] - src[i]) * fx
                 val bot = src[i + w] + (src[i + w + 1] - src[i + w]) * fx
-                out[y * w + x] = top + (bot - top) * fy
+                out[y * ow + x] = top + (bot - top) * fy
             }
             return out
+        }
+
+        /** Background-subtracted flux in a circular aperture, or NaN if it runs off the data. */
+        fun starFlux(p: FloatArray, w: Int, h: Int, cx: Double, cy: Double, r: Double): Double {
+            val ro = r + 4
+            if (cx - ro < 0 || cy - ro < 0 || cx + ro >= w - 1 || cy + ro >= h - 1) return Double.NaN
+            var sum = 0.0; var n = 0
+            val bg = ArrayList<Double>()
+            for (y in floor(cy - ro).toInt()..kotlin.math.ceil(cy + ro).toInt()) for (x in floor(cx - ro).toInt()..kotlin.math.ceil(cx + ro).toInt()) {
+                val d = kotlin.math.hypot(x - cx, y - cy)
+                val v = p[y * w + x]
+                if (d <= r) { if (!v.isFinite()) return Double.NaN; sum += v; n++ }
+                else if (d in r + 1.5..ro && v.isFinite()) bg += v.toDouble()
+            }
+            if (bg.size < 8) return Double.NaN
+            bg.sort()
+            return sum - n * bg[bg.size / 2]
         }
 
         /** Robust location (median) and scale (MAD) from a sample of the finite pixels. */
@@ -379,7 +530,7 @@ object FitsWriter {
         val header = cards.joinToString("").let { it.padEnd((it.length + 2879) / 2880 * 2880) }
         out.write(header.toByteArray(Charsets.US_ASCII))
         val data = DataOutputStream(out.buffered(1 shl 16))
-        for (p in planes) for (v in p) data.writeFloat(v)
+        for (p in planes) for (v in p) data.writeFloat(if (v.isFinite()) v else 0f)
         val written = planes.size.toLong() * w * h * 4
         val pad = ((2880 - written % 2880) % 2880).toInt()
         data.write(ByteArray(pad))

@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -25,9 +26,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -48,6 +51,9 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
         view.keepScreenOn = st.running
         onDispose { view.keepScreenOn = false }
     }
+    val addFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.addStackFolder(session, uri)
+    }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) vm.saveStack(session, uri)
     }
@@ -65,7 +71,31 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
         ) {
             val r = st.result
             if (r == null) {
-                Text("${st.frames} frames (frames marked bad are left out). FitsMate subtracts the matching dark, debayers, aligns on the stars (field rotation included), normalises and weights each frame by its noise, then rejects outliers such as satellite trails, planes and hot pixels.")
+                val total = vm.stackFrameCount(session)
+                Text("$total frames (frames marked bad are left out). FitsMate subtracts the matching dark, debayers, aligns on the stars (field rotation included), normalises and weights each frame by its noise, then rejects outliers such as satellite trails, planes and hot pixels. Mosaic panels are found from the stars and joined into one image.")
+                val others = vm.otherNights(session)
+                if (others.isNotEmpty()) {
+                    Text("Add other nights of ${session.title}", style = MaterialTheme.typography.titleSmall)
+                    for (o in others) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = o.path in state.stackExtra, onCheckedChange = { vm.toggleStackExtra(o) }, enabled = !st.running)
+                        Text(
+                            (o.info.takenAt?.format(dateFormat) ?: o.name) + " · ${vm.stackFrames(o).size} frames" +
+                                (o.info.exposureSeconds?.let { " · ${"%.0f".format(it)} s" } ?: ""),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    Text("Each night gets its own matching dark. Different framing or rotation between nights is fine.", style = MaterialTheme.typography.bodySmall)
+                }
+                Text("Other telescopes or folders", style = MaterialTheme.typography.titleSmall)
+                for (f in state.stackFolders) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${f.name}: ${f.frames} frames from ${f.sessions} session${if (f.sessions == 1) "" else "s"}" + if (f.darks > 0) ", darks matched" else "",
+                        Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                    )
+                    TextButton(onClick = { vm.removeStackFolder(f.id) }, enabled = !st.running) { Text("Remove") }
+                }
+                OutlinedButton(onClick = { addFolder.launch(null) }, enabled = !st.running && !state.busy) { Text("Add frames from a phone or USB folder…") }
+                Text("To combine telescopes (Seestar, DWARF), copy the other scope's session to your phone or USB drive with FitsMate first, then add that folder here. Pixel scale, rotation and flipped sensors are matched from the stars, and each scope's brightness and colour are matched to this one.", style = MaterialTheme.typography.bodySmall)
                 Text("Rejection method", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (m in RejectMethod.entries) {
@@ -87,7 +117,7 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 )
                 if (st.running) {
                     val p = st.progress
-                    Text(p?.let { "${it.stage} ${if (it.total > 1) "${it.done + 1} of ${it.total}" else ""}" } ?: "Starting…")
+                    Text((if (st.nights > 1) "${st.nights} nights, ${st.frames} frames. " else "") + (p?.let { "${it.stage} ${if (it.total > 1) "${it.done + 1} of ${it.total}" else ""}" } ?: "Starting…"))
                     if (p != null && p.total > 0) LinearProgressIndicator(progress = { (p.done.toFloat() / p.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
                     st.darkName?.let { Text("Dark: $it", style = MaterialTheme.typography.bodySmall) }
@@ -95,7 +125,7 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                     OutlinedButton(onClick = { vm.cancelStack() }) { Text("Cancel") }
                 } else {
                     st.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Button(onClick = { vm.startStack(session) }, enabled = st.frames >= 2) { Text("Start stacking") }
+                    Button(onClick = { vm.startStack(session) }, enabled = total >= 2) { Text("Start stacking") }
                 }
             } else {
                 st.preview?.let { bmp ->
@@ -103,12 +133,14 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                         Image(bmp.asImageBitmap(), "Stacked image", Modifier.fillMaxWidth().aspectRatio(bmp.width.toFloat() / bmp.height), contentScale = ContentScale.Fit)
                     }
                 }
-                Text("Stacked ${r.stacked} frames, %.0f s total exposure, ${r.width}×${r.height}.".format(r.totalExposure))
+                Text("Stacked ${r.stacked} frames" + (if (st.nights > 1) " from ${st.nights} nights" else "") + ", %.0f s total exposure, ${r.width}×${r.height}.".format(r.totalExposure))
+                if (r.scopes > 1) Text("Combined ${r.scopes} telescopes or setups, at the finest pixel scale.", style = MaterialTheme.typography.titleSmall)
+                if (r.isMosaic) Text("Mosaic: ${r.panels} panel group${if (r.panels == 1) "" else "s"} joined, %.1f× the area of one frame.".format(r.width.toDouble() * r.height / (r.frameWidth * r.frameHeight)), style = MaterialTheme.typography.titleSmall)
                 Text("Method: ${r.method.label}", style = MaterialTheme.typography.titleSmall)
                 Text(r.reason)
                 for (t in r.trials) Text("• ${t.method.label}: noise %.2f, rejected %.2f%%".format(t.noise, t.rejectedPercent), style = MaterialTheme.typography.bodySmall)
                 Text("Pixels rejected overall: %.2f%%".format(r.rejectedPercent), style = MaterialTheme.typography.bodySmall)
-                Text(st.darkName?.let { "Dark subtracted: $it" } ?: "No matching dark was found, so none was subtracted.", style = MaterialTheme.typography.bodySmall)
+                Text(st.darkName?.let { "Darks subtracted: $it" } ?: "No matching dark was found, so none was subtracted.", style = MaterialTheme.typography.bodySmall)
                 if (r.skipped.isNotEmpty()) Text("Left out: " + r.skipped.joinToString("; "), style = MaterialTheme.typography.bodySmall)
                 Text("Saved as a 32-bit FITS (for Siril, PixInsight, etc.) and a stretched JPG.", style = MaterialTheme.typography.bodySmall)
                 st.savedTo?.let { Text("Saved to $it.", color = MaterialTheme.colorScheme.primary) }
