@@ -226,8 +226,22 @@ class ScopeRepository(private val context: Context) {
     }
 
     /** Local copy of a remote file, downloaded once per path and size. */
+    private fun cacheFile(entry: RemoteEntry) = File(cacheRoot, key(entry) + "." + entry.name.substringAfterLast('.', "bin"))
+
+    /**
+     * A frame for the stacker: read from the cache when Review already fetched it, otherwise
+     * streamed straight from the telescope so a long session doesn't fill the phone's cache.
+     */
+    fun stackInput(entry: RemoteEntry) = app.fitsmate.core.stack.Stacker.Input(entry.name) { block ->
+        val f = cacheFile(entry)
+        if (f.exists() && f.length() == entry.size) f.inputStream().buffered(1 shl 16).use(block)
+        else kotlinx.coroutines.runBlocking {
+            lock.withLock { requireClient().also { it.ensureAlive() }.read(entry.path) { block(it) } }
+        }
+    }
+
     suspend fun cached(entry: RemoteEntry): File = withContext(Dispatchers.IO) {
-        val target = File(cacheRoot, key(entry) + "." + entry.name.substringAfterLast('.', "bin"))
+        val target = cacheFile(entry)
         if (target.exists() && target.length() == entry.size) return@withContext target
         lock.withLock {
             val tmp = File(target.path + ".part")

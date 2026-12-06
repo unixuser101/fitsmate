@@ -122,8 +122,47 @@ class FrameAnalyzer(
         return Triple(2.3548 * sigma, sqrt(l2 / l1), sum)
     }
 
+    data class Star(val x: Double, val y: Double, val flux: Double)
+
+    /** Star centroids (brightest first) for alignment; same detection as [analyze]. */
+    fun findStars(img: FloatArray, w: Int, h: Int, saturation: Double, max: Int = 60): List<Star> {
+        val (bgMap, noise) = background(img, w, h)
+        val sub = FloatArray(w * h) { img[it] - bgMap[it] }
+        val thr = (thresholdSigma * noise).toFloat()
+        val seen = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        val out = ArrayList<Star>()
+        for (start in 0 until w * h) {
+            if (seen[start] || !(sub[start] > thr)) continue
+            var sp = 0
+            stack[sp++] = start
+            seen[start] = true
+            var area = 0
+            var sum = 0.0; var sx = 0.0; var sy = 0.0
+            var saturated = false
+            while (sp > 0) {
+                val p = stack[--sp]
+                area++
+                val px = p % w; val py = p / w
+                val v = sub[p].toDouble()
+                sum += v; sx += v * px; sy += v * py
+                if (img[p] >= 0.9 * saturation) saturated = true
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = px + dx; val ny = py + dy
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+                    val q = ny * w + nx
+                    if (!seen[q] && sub[q] > thr) { seen[q] = true; stack[sp++] = q }
+                }
+            }
+            if (area < minArea || area > maxArea || sum <= 0) continue
+            // Saturated stars still align well, so keep them here.
+            out += Star(sx / sum, sy / sum, sum)
+        }
+        return out.sortedByDescending { it.flux }.take(max)
+    }
+
     /** Background map and global sky noise from sigma-clipped box statistics. */
-    private fun background(img: FloatArray, w: Int, h: Int): Pair<FloatArray, Double> {
+    fun background(img: FloatArray, w: Int, h: Int): Pair<FloatArray, Double> {
         val nx = max(1, w / box)
         val ny = max(1, h / box)
         val med = DoubleArray(nx * ny)

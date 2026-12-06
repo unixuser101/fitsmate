@@ -209,6 +209,43 @@ object Fits {
         return Luminance(ow, oh, out, 2, sat, header)
     }
 
+    /** Raw pixel planes (1 for mono or Bayer, 3 for an RGB cube), scaled with BZERO/BSCALE. */
+    class Image(val width: Int, val height: Int, val planes: List<FloatArray>, val saturation: Double, val header: FitsHeader) {
+        /** Bayer pattern such as RGGB, or null for mono or already-colour data. */
+        val bayer: String? get() {
+            if (planes.size != 1) return null
+            val p = (header.string("BAYERPAT") ?: header.string("COLORTYP"))?.trim()?.uppercase() ?: return null
+            return p.takeIf { it.length == 4 && it.all { c -> c in "RGB" } }
+        }
+    }
+
+    fun readImage(input: InputStream): Image {
+        val header = readHeader(input)
+        if (header.naxis < 2) throw IOException("FITS file holds no image (NAXIS=${header.naxis})")
+        val w = header.axis(1)
+        val h = header.axis(2)
+        val planes = if (header.naxis >= 3) header.axis(3).coerceIn(1, 3) else 1
+        val bytesPer = when (header.bitpix) { 8 -> 1; 16 -> 2; 32 -> 4; -32 -> 4; -64 -> 8; else -> throw IOException("Unsupported BITPIX ${header.bitpix}") }
+        val data = DataInputStream(input.buffered(1 shl 16))
+        val row = ByteArray(w * bytesPer)
+        val bzero = header.bzero
+        val bscale = header.bscale
+        val out = List(planes) {
+            val p = FloatArray(w * h)
+            for (y in 0 until h) {
+                data.readFully(row)
+                for (x in 0 until w) p[y * w + x] = (bzero + bscale * decode(row, x * bytesPer, header.bitpix)).toFloat()
+            }
+            p
+        }
+        val saturation = when (header.bitpix) {
+            8 -> 255.0
+            16 -> if (bzero >= 32768) 65535.0 else 32767.0
+            else -> out.maxOf { p -> p.max().toDouble() }
+        }
+        return Image(w, h, out, saturation, header)
+    }
+
     private fun decode(b: ByteArray, o: Int, bitpix: Int): Double = when (bitpix) {
         8 -> (b[o].toInt() and 0xFF).toDouble()
         16 -> ((b[o].toInt() shl 8) or (b[o + 1].toInt() and 0xFF)).toShort().toDouble()

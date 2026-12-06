@@ -44,6 +44,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import java.io.File
 
 sealed interface Screen {
@@ -52,7 +54,19 @@ sealed interface Screen {
     data class SessionDetail(val session: Session) : Screen
     data class Preview(val session: Session, val entry: RemoteEntry) : Screen
     data class Review(val session: Session, val index: Int) : Screen
+    data class Stack(val session: Session) : Screen
 }
+
+data class StackState(
+    val running: Boolean = false,
+    val progress: app.fitsmate.core.stack.Stacker.Progress? = null,
+    val frames: Int = 0,
+    val darkName: String? = null,
+    val result: app.fitsmate.core.stack.Stacker.Result? = null,
+    val preview: android.graphics.Bitmap? = null,
+    val error: String? = null,
+    val savedTo: String? = null,
+)
 
 data class CopyState(
     val progress: CopyProgress? = null,
@@ -90,6 +104,8 @@ data class UiState(
     val analysing: Pair<Int, Int>? = null,
     val notice: String? = null,
     val transfer: CopyState? = null,
+    val stack: StackState = StackState(),
+    val stackMethod: app.fitsmate.core.stack.RejectMethod = app.fitsmate.core.stack.RejectMethod.AUTO,
 ) {
     val selectedSessions: List<Session> get() = sessions.filter { it.path in selected }
     val plan: CopyPlan get() = CopyPlan.of(selectedSessions, includeThumbnails = includeThumbnails, skipLightFrames = stackedOnly)
@@ -248,6 +264,92 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopAnalysing() { analyseJob?.cancel() }
+
+    private var stackJob: Job? = null
+    @Volatile private var stackCancelled = false
+
+    fun setStackMethod(m: app.fitsmate.core.stack.RejectMethod) = _state.update { it.copy(stackMethod = m) }
+
+    /** Frames that go into a stack: every light frame not marked bad. */
+    fun stackFrames(session: Session) = session.lightFrames.filter { it.path !in _state.value.badFrames }.sortedBy { it.name }
+
+    fun openStack(session: Session) {
+        if (_state.value.stack.running) { open(Screen.Stack(session)); return }
+        _state.update { it.copy(screen = Screen.Stack(session), stack = StackState(frames = stackFrames(session).size)) }
+    }
+
+    /** Aligns and stacks the session's good frames with the matching dark, on a background thread. */
+    fun startStack(session: Session) {
+        val frames = stackFrames(session)
+        val method = _state.value.stackMethod
+        stackCancelled = false
+        stackJob = viewModelScope.launch {
+            _state.update { it.copy(stack = StackState(running = true, frames = frames.size)) }
+            try {
+                val dark = runCatching { matchDark(session) }.getOrNull()
+                _state.update { it.copy(stack = it.stack.copy(darkName = dark?.dark?.name)) }
+                val inputs = frames.map { repo.stackInput(it) }
+                val result = withContext(Dispatchers.Default) {
+                    val work = File(getApplication<Application>().cacheDir, "stackwork")
+                    app.fitsmate.core.stack.Stacker(work).stack(
+                        inputs,
+                        app.fitsmate.core.stack.Stacker.Options(method, dark?.dark?.let { repo.stackInput(it) }),
+                        onProgress = { p -> _state.update { it.copy(stack = it.stack.copy(progress = p)) } },
+                        isCancelled = { stackCancelled },
+                    )
+                }
+                val bmp = withContext(Dispatchers.Default) {
+                    android.graphics.Bitmap.createBitmap(result.preview(), result.width, result.height, android.graphics.Bitmap.Config.ARGB_8888)
+                }
+                _state.update { it.copy(stack = it.stack.copy(running = false, result = result, preview = bmp)) }
+            } catch (e: InterruptedException) {
+                _state.update { it.copy(stack = it.stack.copy(running = false, progress = null, error = "Stacking cancelled.")) }
+            } catch (e: CancellationException) {
+                stackCancelled = true
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(stack = it.stack.copy(running = false, error = e.message ?: e.toString())) }
+            }
+        }
+    }
+
+    fun cancelStack() { stackCancelled = true }
+
+    private fun stackBaseName(session: Session): String {
+        val r = _state.value.stack.result
+        val safe = session.title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
+        return "FitsMate_${safe}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: "stack"}"
+    }
+
+    /** Writes the stacked FITS and a JPG preview into [dir]. */
+    private suspend fun writeStack(session: Session, write: (name: String, mime: String, body: (java.io.OutputStream) -> Unit) -> Unit) {
+        val st = _state.value.stack
+        val r = st.result ?: return
+        val bmp = st.preview ?: return
+        val base = stackBaseName(session)
+        withContext(Dispatchers.IO) {
+            write("$base.fits", "application/octet-stream") { r.writeFits(it) }
+            write("$base.jpg", "image/jpeg") { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+        }
+    }
+
+    fun saveStack(session: Session, folder: Uri) = task {
+        val app = getApplication<Application>()
+        val tree = DocumentFile.fromTreeUri(app, folder) ?: throw java.io.IOException("Can't open that folder")
+        writeStack(session) { name, mime, body ->
+            tree.findFile(name)?.delete()
+            val doc = tree.createFile(mime, name) ?: throw java.io.IOException("Can't create $name")
+            app.contentResolver.openOutputStream(doc.uri)?.use { out -> body(out) } ?: throw java.io.IOException("Can't write $name")
+        }
+        _state.update { it.copy(stack = it.stack.copy(savedTo = destinationName(folder))) }
+    }
+
+    fun shareStack(session: Session, onReady: (List<File>) -> Unit) = task {
+        val dir = File(getApplication<Application>().cacheDir, "share").apply { deleteRecursively(); mkdirs() }
+        val files = ArrayList<File>()
+        writeStack(session) { name, _, body -> File(dir, name).also { f -> f.outputStream().buffered().use(body); files += f } }
+        onReady(files)
+    }
 
     private fun sequence(session: Session): List<Pair<String, FrameMetrics>> {
         val m = _state.value.metrics
@@ -476,6 +578,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         val next = when (val sc = s.screen) {
             is Screen.Preview -> Screen.SessionDetail(sc.session)
             is Screen.Review -> { stopAnalysing(); Screen.SessionDetail(sc.session) }
+            is Screen.Stack -> { if (s.stack.running) return true; Screen.SessionDetail(sc.session) }
             is Screen.SessionDetail -> Screen.Sessions
             Screen.Sessions -> {
                 if (s.copying) return true

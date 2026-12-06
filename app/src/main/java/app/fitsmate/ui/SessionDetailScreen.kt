@@ -79,6 +79,14 @@ fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 ) { Text("Review ${session.lightFrames.size} light frames" + if (marked > 0) " ($marked marked bad)" else "") }
             }
+            if (session.lightFrames.size >= 2) item {
+                val good = vm.stackFrames(session).size
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { vm.openStack(session) },
+                    enabled = good >= 2,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                ) { Text("Stack $good good frames") }
+            }
             if (session.kind == SessionKind.ASTRO) item {
                 val d = dark
                 Text(

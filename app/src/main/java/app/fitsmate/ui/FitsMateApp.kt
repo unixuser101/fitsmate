@@ -38,6 +38,7 @@ fun FitsMateApp(vm: ScopeViewModel = viewModel()) {
                     is Screen.SessionDetail -> SessionDetailScreen(s.session, state, vm)
                     is Screen.Preview -> PreviewScreen(s.session, s.entry, vm)
                     is Screen.Review -> ReviewScreen(s.session, s.index, state, vm)
+                    is Screen.Stack -> StackScreen(s.session, state, vm)
                 }
             }
             state.notice?.let { msg ->
