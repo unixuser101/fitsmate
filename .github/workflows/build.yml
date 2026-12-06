@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,18 +25,87 @@ jobs:
         run: cp app/build/outputs/apk/debug/app-debug.apk fitsmate-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: fitsmate-debug-apk
+          name: android
           path: fitsmate-debug.apk
-      # Every push to main replaces the "latest" pre-release, so the newest APK is always at
-      # https://github.com/<owner>/fitsmate/releases/latest/download/fitsmate-debug.apk
-      - name: Publish to the "latest" release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+  windows:
+    runs-on: windows-latest
+    env:
+      FITSMATE_DESKTOP_ONLY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the Windows app (with its own Java runtime)
+        shell: bash
+        run: ./gradlew :desktop:createDistributable --stacktrace
+      - name: Zip it
+        shell: pwsh
+        run: Compress-Archive -Path desktop/build/compose/binaries/main/app/FitsMate -DestinationPath FitsMate-windows.zip
+      - name: Build the installer
+        continue-on-error: true
+        shell: bash
+        run: ./gradlew :desktop:packageMsi && cp desktop/build/compose/binaries/main/msi/*.msi FitsMate-windows.msi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            FitsMate-windows.zip
+            FitsMate-windows.msi
+          if-no-files-found: warn
+
+  # Opens synthetic DWARF data in the real desktop window, reviews, analyses and stacks it, and
+  # keeps screenshots, so each build is checked end to end.
+  desktop-check:
+    runs-on: ubuntu-latest
+    env:
+      FITSMATE_DESKTOP_ONLY: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run the desktop app on demo data
+        run: xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demo --stacktrace | tee demo.log
+      - name: Collect screenshots
+        run: |
+          mkdir shots
+          for f in desktop/build/screenshots/*.png; do cp "$f" "shots/screenshot-$(basename "$f")"; done
+          cp demo.log shots/demo-log.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
+
+  # Every push to main replaces the "latest" release, so the newest builds are always at
+  # https://github.com/<owner>/fitsmate/releases/latest
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [android, windows, desktop-check]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest fitsmate-debug.apk \
+          files="out/android/fitsmate-debug.apk out/windows/FitsMate-windows.zip"
+          [ -f out/windows/FitsMate-windows.msi ] && files="$files out/windows/FitsMate-windows.msi"
+          gh release create latest $files \
             --title "Build ${GITHUB_RUN_NUMBER} ($(git rev-parse --short HEAD))" \
             --notes "build: ${GITHUB_RUN_NUMBER}
-          Debug build of ${GITHUB_SHA}. Download fitsmate-debug.apk on your phone and open it to install, or use Check for update in the app." \
+          Android: download fitsmate-debug.apk on your phone, or use Check for update in the app.
+          Windows: download FitsMate-windows.msi to install, or FitsMate-windows.zip, unzip it and run FitsMate.exe (no install needed)." \
             --latest
+          # Screenshots from the desktop check, kept apart from the downloads.
+          gh release delete ci-screenshots --yes --cleanup-tag || true
+          gh release create ci-screenshots out/screenshots/* --title "Desktop check, build ${GITHUB_RUN_NUMBER}" --notes "Automatic screenshots" --prerelease

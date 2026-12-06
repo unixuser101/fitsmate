@@ -1,0 +1,499 @@
+package app.fitsmate.desktop
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import app.fitsmate.core.CopyPlan
+import app.fitsmate.core.DarkMatcher
+import app.fitsmate.core.DwarfNames
+import app.fitsmate.core.FileScopeClient
+import app.fitsmate.core.Fits
+import app.fitsmate.core.FitsHeader
+import app.fitsmate.core.FrameAnalyzer
+import app.fitsmate.core.FrameMetrics
+import app.fitsmate.core.FtpScopeClient
+import app.fitsmate.core.RemoteEntry
+import app.fitsmate.core.ScopeClient
+import app.fitsmate.core.ScopeFinder
+import app.fitsmate.core.SequenceFlagger
+import app.fitsmate.core.Session
+import app.fitsmate.core.SessionKind
+import app.fitsmate.core.SessionScanner
+import app.fitsmate.core.ShotsInfo
+import app.fitsmate.core.SmbScopeClient
+import app.fitsmate.core.stack.RejectMethod
+import app.fitsmate.core.stack.Stacker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.ImageInfo
+import java.io.File
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.URI
+import java.security.MessageDigest
+
+sealed interface Screen {
+    data object Connect : Screen
+    data object Sessions : Screen
+    data class Detail(val session: Session) : Screen
+    data class Review(val session: Session, val index: Int) : Screen
+    data class Stack(val session: Session) : Screen
+}
+
+class FitsView(val image: ImageBitmap, val header: FitsHeader, val width: Int, val height: Int)
+
+data class StackFolder(val id: String, val name: String, val client: ScopeClient, val frames: List<Pair<RemoteEntry, RemoteEntry?>>, val sessions: Int, val darks: Int)
+
+data class CopyJob(val progress: CopyProgress? = null, val result: CopyResult? = null, val error: String? = null, val destination: String = "", val move: Boolean = false)
+
+data class StackJob(
+    val running: Boolean = false,
+    val progress: Stacker.Progress? = null,
+    val result: Stacker.Result? = null,
+    val preview: ImageBitmap? = null,
+    val previewArgb: IntArray? = null,
+    val darks: String? = null,
+    val nights: Int = 1,
+    val error: String? = null,
+    val savedTo: String? = null,
+)
+
+/** Everything the window shows, and the work behind it. Runs work off the UI thread. */
+class AppState {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val lock = Mutex()
+    private var client: ScopeClient? = null
+    private val home = File(System.getProperty("user.home"), ".fitsmate").apply { mkdirs() }
+    private val cacheDir = File(home, "cache").apply { mkdirs() }
+    private val prefsFile = File(home, "settings.properties")
+    private val prefs = java.util.Properties().apply { runCatching { prefsFile.inputStream().use { load(it) } } }
+    private fun savePrefs() { runCatching { prefsFile.outputStream().use { prefs.store(it, "FitsMate") } } }
+
+    var screen by mutableStateOf<Screen>(Screen.Connect)
+    var busy by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var notice by mutableStateOf<String?>(null)
+    var host by mutableStateOf(prefs.getProperty("host", FtpScopeClient.DEFAULT_HOST))
+    var sourceName by mutableStateOf("")
+    var sessions by mutableStateOf<List<Session>>(emptyList())
+    var filter by mutableStateOf("Lights")
+    var selected by mutableStateOf<Set<String>>(emptySet())
+    var includeDarks by mutableStateOf(true)
+    var stackedOnly by mutableStateOf(false)
+    var scanProgress by mutableStateOf<Float?>(null)
+    var scanResults by mutableStateOf<List<ScopeFinder.Found>?>(null)
+    var update by mutableStateOf<Int?>(null)
+    var copyJob by mutableStateOf<CopyJob?>(null)
+    var badFrames by mutableStateOf(prefs.getProperty("badFrames", "").split('\n').filter { it.isNotBlank() }.toSet())
+    val metrics = mutableStateMapOf<String, FrameMetrics>()
+    val flagReasons = mutableStateMapOf<String, List<String>>()
+    var analysing by mutableStateOf<Pair<Int, Int>?>(null)
+    var stackMethod by mutableStateOf(RejectMethod.AUTO)
+    var stackExtra by mutableStateOf<Set<String>>(emptySet())
+    var stackFolders by mutableStateOf<List<StackFolder>>(emptyList())
+    var stack by mutableStateOf(StackJob())
+    @Volatile private var cancelFlag = false
+    private var analyseJob: Job? = null
+
+    val isLocal get() = client is FileScopeClient
+    val brand get() = client?.brand ?: ""
+
+    init { checkForUpdate() }
+
+    private fun task(block: suspend () -> Unit) {
+        scope.launch {
+            busy = true; error = null
+            try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { error = e.message ?: e.toString() } finally { busy = false }
+        }
+    }
+
+    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+    private suspend fun <T> scoped(block: (ScopeClient) -> T): T = withContext(Dispatchers.IO) {
+        lock.withLock { val c = client ?: throw IOException("Not connected"); c.ensureAlive(); block(c) }
+    }
+
+    // ---- Connecting ----
+
+    fun checkForUpdate() {
+        scope.launch {
+            val latest = io {
+                runCatching {
+                    val c = URI("https://api.github.com/repos/${BuildInfo.REPO}/releases/tags/latest").toURL().openConnection() as java.net.HttpURLConnection
+                    c.setRequestProperty("Accept", "application/vnd.github+json")
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    val body = c.inputStream.bufferedReader().readText()
+                    Regex("build: ?(\\d+)").find(org.json.JSONObject(body).optString("body"))?.groupValues?.get(1)?.toInt()
+                }.getOrNull()
+            }
+            if (latest != null && latest > BuildInfo.BUILD) update = latest
+        }
+    }
+
+    fun openDownloadPage() = browse("https://github.com/${BuildInfo.REPO}/releases/latest")
+
+    fun browse(url: String) { runCatching { java.awt.Desktop.getDesktop().browse(URI(url)) } }
+    fun openFolder(f: File) { runCatching { java.awt.Desktop.getDesktop().open(f) } }
+
+    /** This computer's IPv4 networks (WiFi, Ethernet, a phone hotspot), for the scope search. */
+    private fun localSubnets(): List<Pair<Inet4Address, Int>> = NetworkInterface.getNetworkInterfaces().toList()
+        .filter { runCatching { it.isUp && !it.isLoopback && !it.isVirtual }.getOrDefault(false) }
+        .flatMap { it.interfaceAddresses }
+        .mapNotNull { a -> (a.address as? Inet4Address)?.takeIf { !it.isLinkLocalAddress }?.let { it to a.networkPrefixLength.toInt() } }
+
+    fun findScopes() {
+        scope.launch {
+            scanProgress = 0f; scanResults = null; error = null
+            try {
+                val subnets = localSubnets()
+                if (subnets.isEmpty()) throw IOException("This computer is not on a network. Join the telescope's WiFi, or the network it uses in station mode.")
+                val jobs = subnets.map { it to ScopeFinder.candidates(it.first, it.second) }
+                val total = jobs.sumOf { it.second.size }.coerceAtLeast(1)
+                var offset = 0
+                val found = io {
+                    jobs.flatMap { (_, hosts) ->
+                        val base = offset; offset += hosts.size
+                        ScopeFinder().scan(hosts) { done, _ -> scope.launch { scanProgress = (base + done).toFloat() / total } }
+                    }.sortedByDescending { it.looksLikeDwarf }
+                }
+                scanResults = found
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                scanProgress = null
+            }
+        }
+    }
+
+    fun connect(to: String = host) = task {
+        host = to.trim()
+        io {
+            runBlocking { lock.withLock { client?.close(); client = null } }
+            val ftp = FtpScopeClient(host = host, timeoutMillis = 5000)
+            val ftpError = try { ftp.connect(); client = ftp; null } catch (e: IOException) { ftp.close(); e }
+            if (client == null) {
+                val smb = SmbScopeClient(host, timeoutSeconds = 8)
+                try { smb.connect(); client = smb } catch (e: Exception) {
+                    smb.close()
+                    throw IOException("Could not reach a telescope at $host. Check this computer is on the telescope's WiFi (or the same network in station mode). (DWARF: ${ftpError?.message}; Seestar: ${e.message})", e)
+                }
+            }
+        }
+        prefs.setProperty("host", host); savePrefs()
+        sourceName = "${brand} at $host"
+        rescan(Screen.Sessions)
+    }
+
+    fun openLocal(dir: File) = task {
+        io { runBlocking { lock.withLock { client?.close(); client = FileScopeClient(dir) } } }
+        prefs.setProperty("lastFolder", dir.path); savePrefs()
+        sourceName = dir.path
+        rescan(Screen.Sessions)
+    }
+
+    val lastFolder: File? get() = prefs.getProperty("lastFolder")?.let(::File)?.takeIf { it.isDirectory }
+
+    private suspend fun rescan(next: Screen? = null) {
+        val s = scoped { SessionScanner(it).scan("/") }
+        sessions = s
+        selected = selected.filter { p -> s.any { it.path == p } }.toSet()
+        if (next != null) screen = next
+    }
+
+    fun refresh() = task { rescan() }
+
+    fun disconnect() {
+        scope.launch { io { runBlocking { lock.withLock { client?.close(); client = null } } } }
+        sessions = emptyList(); selected = emptySet(); screen = Screen.Connect
+    }
+
+    // ---- Files ----
+
+    private fun key(e: RemoteEntry): String {
+        val d = MessageDigest.getInstance("SHA-1").digest("$sourceName|${e.path}|${e.size}|${e.modifiedMillis}".toByteArray())
+        return d.joinToString("") { "%02x".format(it) }.take(24)
+    }
+
+    private fun cacheFile(e: RemoteEntry) = File(cacheDir, key(e) + "." + e.name.substringAfterLast('.', "bin"))
+
+    /** The file on disk: the original for a local folder, else a cached download. */
+    suspend fun local(e: RemoteEntry): File {
+        (client as? FileScopeClient)?.let { c -> return c.fileOf(e.path) }
+        val f = cacheFile(e)
+        if (f.isFile && f.length() == e.size) return f
+        scoped { c ->
+            val tmp = File(f.path + ".part")
+            c.read(e.path) { input -> tmp.outputStream().use { input.copyTo(it) } }
+            if (!tmp.renameTo(f)) throw IOException("Could not cache ${e.name}")
+        }
+        return f
+    }
+
+    suspend fun image(e: RemoteEntry): ImageBitmap = withContext(Dispatchers.IO) {
+        val f = local(e)
+        org.jetbrains.skia.Image.makeFromEncoded(f.readBytes()).toComposeImageBitmap()
+    }
+
+    suspend fun fits(e: RemoteEntry, maxSide: Int = 2000): FitsView = withContext(Dispatchers.IO) {
+        val f = local(e)
+        val p = f.inputStream().buffered().use { Fits.readPreview(it, maxSide) }
+        FitsView(argbToImage(p.pixels, p.width, p.height), p.header, p.width, p.height)
+    }
+
+    suspend fun shotsInfo(s: Session): ShotsInfo? = s.files.firstOrNull { it.name.equals("shotsInfo.json", true) }?.let { e ->
+        runCatching { ShotsInfo.parse(local(e).readText()) }.getOrNull()
+    }
+
+    suspend fun matchDark(s: Session): DarkMatcher.Match? {
+        if (s.kind != SessionKind.ASTRO) return null
+        val t = DarkMatcher.target(s, shotsInfo(s)) ?: return null
+        return DarkMatcher.match(t, DarkMatcher.darkFiles(sessions))
+    }
+
+    // ---- Selection and copying ----
+
+    fun toggleSelected(s: Session) { selected = if (s.path in selected) selected - s.path else selected + s.path }
+    val selectedSessions get() = sessions.filter { it.path in selected }
+
+    fun copySelected(dest: File, move: Boolean) {
+        val chosen = selectedSessions
+        cancelFlag = false
+        copyJob = CopyJob(destination = dest.path, move = move)
+        scope.launch {
+            try {
+                val darks = if (includeDarks) chosen.associate { s -> s.path to listOfNotNull(matchDark(s)?.dark) } else emptyMap()
+                val plan = CopyPlan.of(chosen, includeThumbnails = true, skipLightFrames = stackedOnly, darks = darks)
+                    .let { p -> p.copy(items = p.items.filter { it.entry.path !in badFrames }) }
+                val deletable = if (move) chosen.flatMap { it.files }.map { it.path }.toSet() else emptySet()
+                val result = withContext(Dispatchers.IO) {
+                    lock.withLock {
+                        val c = client ?: throw IOException("Not connected"); c.ensureAlive()
+                        Copier(c).copy(plan, dest, deletable, { cancelFlag }) { p -> scope.launch { copyJob = copyJob?.copy(progress = p) } }
+                    }
+                }
+                copyJob = copyJob?.copy(result = result)
+                prefs.setProperty("dest", dest.path); savePrefs()
+                if (move) rescan()
+            } catch (e: InterruptedException) {
+                copyJob = copyJob?.copy(error = "Cancelled. Start again to carry on; files already copied are skipped.")
+            } catch (e: Exception) {
+                copyJob = copyJob?.copy(error = e.message ?: e.toString())
+            }
+        }
+    }
+
+    val lastDestination: File? get() = prefs.getProperty("dest")?.let(::File)?.takeIf { it.isDirectory }
+    fun cancel() { cancelFlag = true }
+
+    // ---- Reviewing ----
+
+    private fun setBad(set: Set<String>) {
+        badFrames = set
+        prefs.setProperty("badFrames", set.joinToString("\n")); savePrefs()
+    }
+
+    fun toggleBad(path: String) = setBad(if (path in badFrames) badFrames - path else badFrames + path)
+
+    fun analyse(session: Session) {
+        analyseJob?.cancel()
+        analyseJob = scope.launch {
+            val frames = session.lightFrames.sortedBy { it.name }
+            try {
+                frames.forEachIndexed { i, f ->
+                    analysing = i to frames.size
+                    if (f.path !in metrics) {
+                        val m = runCatching {
+                            val file = local(f)
+                            withContext(Dispatchers.Default) { FrameAnalyzer().analyze(file.inputStream().buffered().use { Fits.readLuminance(it) }) }
+                        }.getOrNull()
+                        if (m != null) metrics[f.path] = m
+                    }
+                }
+                val seq = sequence(session)
+                if (seq.isNotEmpty()) {
+                    val r = SequenceFlagger.flag(seq)
+                    flagReasons.putAll(r.reasons)
+                    setBad(badFrames + r.reasons.keys)
+                    notice = "Measured ${seq.size} frames. Typical: FWHM %.2f px, b/a %.2f, %.0f stars. Flagged %d as bad (marked in red); check them before deleting."
+                        .format(r.medianFwhm, r.medianRoundness, r.medianStars, r.reasons.size)
+                }
+            } finally {
+                analysing = null
+            }
+        }
+    }
+
+    fun stopAnalysing() { analyseJob?.cancel() }
+
+    private fun sequence(session: Session) = session.lightFrames.sortedBy { it.name }.mapNotNull { f -> metrics[f.path]?.let { f.path to it } }
+
+    fun saveCsv(session: Session, file: File) {
+        val seq = sequence(session)
+        if (seq.isEmpty()) { error = "Analyse the frames first."; return }
+        file.writeText(SequenceFlagger.csv(seq, SequenceFlagger.flag(seq)))
+        notice = "Saved ${file.name}."
+    }
+
+    fun deleteBad(session: Session) = task {
+        val targets = session.lightFrames.map { it.path }.filter { it in badFrames }
+        var n = 0
+        var problem: String? = null
+        scoped { c ->
+            for (p in targets) {
+                try { c.delete(p); n++ } catch (e: app.fitsmate.core.DeleteRefusedException) { problem = "${c.brand} doesn't allow deleting over the network."; break } catch (e: IOException) { problem = e.message; break }
+            }
+        }
+        setBad(badFrames - targets.take(n).toSet())
+        rescan()
+        val updated = sessions.firstOrNull { it.path == session.path }
+        screen = updated?.let { Screen.Detail(it) } ?: Screen.Sessions
+        notice = when {
+            problem == null -> "Deleted $n bad frames."
+            n == 0 -> "$problem The marked frames stay marked and are skipped when copying or stacking."
+            else -> "Deleted $n of ${targets.size}. $problem"
+        }
+    }
+
+    // ---- Stacking ----
+
+    fun stackFrames(s: Session) = s.lightFrames.filter { it.path !in badFrames }.sortedBy { it.name }
+
+    private fun targetKey(s: Session) = s.title.uppercase().replace(Regex("[^A-Z0-9]"), "")
+
+    fun otherNights(s: Session): List<Session> = sessions.filter {
+        it.kind == SessionKind.ASTRO && it.path != s.path && it.lightFrames.isNotEmpty() && targetKey(it) == targetKey(s) &&
+            (it.info.lens == null || s.info.lens == null || it.info.lens == s.info.lens)
+    }.sortedByDescending { it.info.takenAt }
+
+    private fun stackSessions(s: Session) = listOf(s) + otherNights(s).filter { it.path in stackExtra }
+
+    fun stackFrameCount(s: Session) = stackSessions(s).sumOf { stackFrames(it).size } + stackFolders.sumOf { it.frames.size }
+
+    fun openStack(s: Session) {
+        if (!stack.running) { stack = StackJob(); stackExtra = emptySet(); stackFolders = emptyList() }
+        screen = Screen.Stack(s)
+    }
+
+    /** Adds the light frames from another folder: another telescope's copied session, or another night. */
+    fun addStackFolder(session: Session, dir: File) = task {
+        val f = io {
+            val c = FileScopeClient(dir)
+            val all = SessionScanner(c).scan("/")
+            val lights = all.filter { it.kind == SessionKind.ASTRO && it.lightFrames.isNotEmpty() }
+            val chosen = lights.filter { targetKey(it) == targetKey(session) }.ifEmpty { lights }
+            if (chosen.isEmpty()) throw IOException("No light frames (FITS) found in ${dir.path}.")
+            val darkLib = (DarkMatcher.darkFiles(all) + all.flatMap { it.files }.filter { it.path.contains("/darks/") }
+                .mapNotNull { e -> DwarfNames.parseCalibration(e.name)?.takeIf { it.type == "dark" }?.let { e to it } }).distinctBy { it.first.path }
+            var darks = 0
+            val frames = chosen.flatMap { s ->
+                val d = DarkMatcher.target(s, null)?.let { DarkMatcher.match(it, darkLib) }?.dark
+                if (d != null) darks++
+                s.lightFrames.sortedBy { it.name }.map { it to d }
+            }
+            StackFolder(dir.path, dir.name, c, frames, chosen.size, darks)
+        }
+        stackFolders = stackFolders.filter { it.id != f.id } + f
+    }
+
+    fun removeStackFolder(id: String) { stackFolders = stackFolders.filter { it.id != id } }
+
+    private fun input(e: RemoteEntry, dark: Stacker.Input?): Stacker.Input = Stacker.Input(e.name, dark) { block ->
+        val f = (client as? FileScopeClient)?.fileOf(e.path) ?: cacheFile(e).takeIf { it.isFile && it.length() == e.size }
+        if (f != null) f.inputStream().buffered(1 shl 16).use(block)
+        else runBlocking { lock.withLock { client!!.also { it.ensureAlive() }.read(e.path) { block(it) } } }
+    }
+
+    fun startStack(session: Session) {
+        val list = stackSessions(session)
+        cancelFlag = false
+        scope.launch {
+            stack = StackJob(running = true, nights = list.size + stackFolders.sumOf { it.sessions })
+            try {
+                val inputs = ArrayList<Stacker.Input>()
+                val darkNames = ArrayList<String>()
+                for (s in list) {
+                    val d = runCatching { matchDark(s) }.getOrNull()
+                    d?.let { darkNames += it.dark.name }
+                    val di = d?.dark?.let { input(it, null) }
+                    inputs += stackFrames(s).map { input(it, di) }
+                }
+                for (f in stackFolders) {
+                    val darkInputs = HashMap<String, Stacker.Input>()
+                    for ((e, d) in f.frames) {
+                        val di = d?.let { dk -> darkNames += dk.name; darkInputs.getOrPut(dk.path) { Stacker.Input(dk.name) { b -> f.client.read(dk.path) { b(it) } } } }
+                        inputs += Stacker.Input(e.name, di) { b -> f.client.read(e.path) { b(it) } }
+                    }
+                }
+                stack = stack.copy(darks = darkNames.distinct().joinToString(", ").ifEmpty { null })
+                val result = withContext(Dispatchers.Default) {
+                    Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod),
+                        onProgress = { p -> scope.launch { stack = stack.copy(progress = p) } },
+                        isCancelled = { cancelFlag })
+                }
+                val argb = withContext(Dispatchers.Default) { result.preview() }
+                stack = stack.copy(running = false, result = result, previewArgb = argb, preview = argbToImage(argb, result.width, result.height))
+            } catch (e: InterruptedException) {
+                stack = stack.copy(running = false, error = "Stacking cancelled.")
+            } catch (e: OutOfMemoryError) {
+                stack = stack.copy(running = false, error = "Ran out of memory. Try fewer panels or nights at a time.")
+            } catch (e: Throwable) {
+                stack = stack.copy(running = false, error = e.message ?: e.toString())
+            }
+        }
+    }
+
+    fun saveStack(session: Session, dir: File) = task {
+        val st = stack
+        val r = st.result ?: return@task
+        val safe = session.title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
+        val base = "FitsMate_${safe}${if (r.isMosaic) "_mosaic" else ""}_${r.stacked}x_${r.method.name.lowercase()}"
+        io {
+            File(dir, "$base.fits").outputStream().buffered().use { r.writeFits(it) }
+            val img = java.awt.image.BufferedImage(r.width, r.height, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            img.setRGB(0, 0, r.width, r.height, st.previewArgb, 0, r.width)
+            javax.imageio.ImageIO.write(img, "jpg", File(dir, "$base.jpg"))
+        }
+        prefs.setProperty("stackDest", dir.path); savePrefs()
+        stack = stack.copy(savedTo = dir.path)
+    }
+
+    val lastStackFolder: File? get() = (prefs.getProperty("stackDest") ?: prefs.getProperty("dest"))?.let(::File)?.takeIf { it.isDirectory }
+
+    fun back() {
+        screen = when (val s = screen) {
+            is Screen.Review -> { stopAnalysing(); Screen.Detail(s.session) }
+            is Screen.Stack -> if (stack.running) s else Screen.Detail(s.session)
+            is Screen.Detail -> Screen.Sessions
+            Screen.Sessions -> { disconnect(); Screen.Connect }
+            Screen.Connect -> Screen.Connect
+        }
+    }
+}
+
+fun argbToImage(argb: IntArray, w: Int, h: Int): ImageBitmap {
+    val bytes = ByteArray(w * h * 4)
+    for (i in argb.indices) {
+        val p = argb[i]
+        bytes[i * 4] = (p and 0xFF).toByte()
+        bytes[i * 4 + 1] = (p shr 8 and 0xFF).toByte()
+        bytes[i * 4 + 2] = (p shr 16 and 0xFF).toByte()
+        bytes[i * 4 + 3] = (p ushr 24).toByte()
+    }
+    val bmp = org.jetbrains.skia.Bitmap()
+    bmp.allocPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))
+    bmp.installPixels(bytes)
+    return bmp.asComposeImageBitmap()
+}

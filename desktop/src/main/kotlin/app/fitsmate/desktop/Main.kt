@@ -1,0 +1,456 @@
+package app.fitsmate.desktop
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import app.fitsmate.core.DwarfNames
+import app.fitsmate.core.RemoteEntry
+import app.fitsmate.core.Session
+import app.fitsmate.core.SessionKind
+import app.fitsmate.core.stack.RejectMethod
+import java.io.File
+import java.time.format.DateTimeFormatter
+import javax.swing.JFileChooser
+
+private val dateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm")
+
+fun main() = application {
+    val state = remember { AppState() }
+    Window(
+        onCloseRequest = ::exitApplication,
+        title = "FitsMate",
+        state = rememberWindowState(size = DpSize(1280.dp, 860.dp)),
+        icon = runCatching { painterResource("icon.png") }.getOrNull(),
+    ) {
+        MaterialTheme(colorScheme = darkColorScheme()) {
+            Surface(Modifier.fillMaxSize()) { App(state) }
+        }
+    }
+}
+
+/** Swing folder picker; returns null if cancelled. */
+fun pickFolder(title: String, start: File? = null): File? {
+    val c = JFileChooser(start ?: File(System.getProperty("user.home")))
+    c.dialogTitle = title
+    c.fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+    return if (c.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) c.selectedFile else null
+}
+
+fun pickSaveFile(title: String, name: String): File? {
+    val c = JFileChooser(File(System.getProperty("user.home")))
+    c.dialogTitle = title
+    c.selectedFile = File(name)
+    return if (c.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) c.selectedFile else null
+}
+
+fun formatBytes(b: Long): String = when {
+    b >= 1L shl 30 -> "%.1f GB".format(b / (1L shl 30).toDouble())
+    b >= 1L shl 20 -> "%.1f MB".format(b / (1L shl 20).toDouble())
+    b >= 1L shl 10 -> "%.0f KB".format(b / 1024.0)
+    else -> "$b B"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun App(state: AppState) {
+    Column(Modifier.fillMaxSize()) {
+        state.update?.let { n ->
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("FitsMate build $n is available (you have ${BuildInfo.BUILD}).", Modifier.weight(1f))
+                TextButton(onClick = { state.openDownloadPage() }) { Text("Download") }
+            }
+        }
+        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Box(Modifier.weight(1f)) {
+            when (val s = state.screen) {
+                Screen.Connect -> ConnectScreen(state)
+                Screen.Sessions -> SessionsScreen(state)
+                is Screen.Detail -> DetailScreen(state, s.session)
+                is Screen.Review -> ReviewScreen(state, s.session, s.index)
+                is Screen.Stack -> StackScreen(state, s.session)
+            }
+        }
+    }
+    state.error?.let { e ->
+        AlertDialog(onDismissRequest = { state.error = null }, confirmButton = { TextButton(onClick = { state.error = null }) { Text("OK") } }, title = { Text("Something went wrong") }, text = { Text(e) })
+    }
+    state.notice?.let { n ->
+        AlertDialog(onDismissRequest = { state.notice = null }, confirmButton = { TextButton(onClick = { state.notice = null }) { Text("OK") } }, text = { Text(n) })
+    }
+    state.copyJob?.let { CopyDialog(state, it) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Page(title: String, state: AppState, back: Boolean = true, actions: @Composable () -> Unit = {}, content: @Composable (Modifier) -> Unit) {
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = { if (back) IconButton(onClick = { state.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            actions = { actions() },
+        )
+    }) { pad -> content(Modifier.padding(pad)) }
+}
+
+@Composable
+fun ConnectScreen(state: AppState) {
+    Page("FitsMate", state, back = false) { mod ->
+        Column(mod.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp).width(640.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Copy, review and stack your DWARF and Seestar images.", style = MaterialTheme.typography.titleMedium)
+            Text("Join the telescope's WiFi on this computer (or the network it uses in station mode), then find it or type its address.", style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { state.findScopes() }, enabled = state.scanProgress == null && !state.busy) { Text("Find my telescope") }
+                state.scanProgress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.width(200.dp)) }
+            }
+            state.scanResults?.let { found ->
+                if (found.isEmpty()) Text("No telescope found on this network.", color = MaterialTheme.colorScheme.error)
+                for (f in found) OutlinedButton(onClick = { state.connect(f.host) }) { Text("${f.brand ?: "FTP server"} at ${f.host}") }
+            }
+            HorizontalDivider()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(state.host, { state.host = it }, label = { Text("Telescope address") }, singleLine = true, modifier = Modifier.width(260.dp))
+                Button(onClick = { state.connect() }, enabled = !state.busy) { Text("Connect") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = state.host == "192.168.88.1", onClick = { state.host = "192.168.88.1" }, label = { Text("DWARF hotspot 192.168.88.1") })
+                FilterChip(selected = state.host == "10.0.0.1", onClick = { state.host = "10.0.0.1" }, label = { Text("Seestar hotspot 10.0.0.1") })
+            }
+            HorizontalDivider()
+            Text("Or work on copies already on this computer or a USB drive:", style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { pickFolder("Open a folder of telescope files", state.lastFolder)?.let { state.openLocal(it) } }, enabled = !state.busy) { Text("Open a folder…") }
+            state.lastFolder?.let { f -> TextButton(onClick = { state.openLocal(f) }) { Text("Reopen ${f.path}") } }
+            Spacer(Modifier.height(16.dp))
+            Text("Build ${BuildInfo.BUILD}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private val filters = listOf("Lights", "Darks", "Other", "All")
+
+private fun matches(filter: String, s: Session) = when (filter) {
+    "Lights" -> s.kind == SessionKind.ASTRO || s.kind == SessionKind.RESTACK
+    "Darks" -> s.kind == SessionKind.DARK || s.kind == SessionKind.CALIBRATION
+    "Other" -> s.kind != SessionKind.ASTRO && s.kind != SessionKind.RESTACK && s.kind != SessionKind.DARK && s.kind != SessionKind.CALIBRATION
+    else -> true
+}
+
+@Composable
+fun Thumb(state: AppState, entry: RemoteEntry?, modifier: Modifier) {
+    val img by produceState<ImageBitmap?>(null, entry?.path) {
+        value = entry?.let { e ->
+            runCatching {
+                if (DwarfNames.parseFrame(e.name) != null || e.name.endsWith(".fit", true) || e.name.endsWith(".fits", true)) state.fits(e, 400).image else state.image(e)
+            }.getOrNull()
+        }
+    }
+    Box(modifier.background(Color(0xFF0B1020)), contentAlignment = Alignment.Center) {
+        val i = img
+        if (i != null) Image(i, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else if (entry != null) CircularProgressIndicator(Modifier.size(24.dp))
+    }
+}
+
+@Composable
+fun SessionsScreen(state: AppState) {
+    val shown = state.sessions.filter { matches(state.filter, it) }
+    Page(state.sourceName, state, actions = { TextButton(onClick = { state.refresh() }) { Text("Refresh") } }) { mod ->
+        Column(mod.fillMaxSize()) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                for (f in filters) FilterChip(selected = state.filter == f, onClick = { state.filter = f }, label = { Text("$f (${state.sessions.count { matches(f, it) }})") })
+            }
+            LazyVerticalGrid(GridCells.Adaptive(240.dp), Modifier.weight(1f).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(shown, key = { it.path }) { s ->
+                    val sel = s.path in state.selected
+                    Card(Modifier.clickable { state.screen = Screen.Detail(s) }.then(if (sel) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else Modifier)) {
+                        Box {
+                            Thumb(state, s.thumbnail, Modifier.fillMaxWidth().aspectRatio(4f / 3f))
+                            Checkbox(sel, { state.toggleSelected(s) }, Modifier.align(Alignment.TopEnd))
+                        }
+                        Column(Modifier.padding(10.dp)) {
+                            Text(s.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(listOfNotNull(s.info.takenAt?.format(dateFormat), s.info.lens?.name, "${s.lightFrames.size} frames".takeIf { s.lightFrames.isNotEmpty() }, formatBytes(s.totalBytes)).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            if (state.selected.isNotEmpty()) {
+                HorizontalDivider()
+                val chosen = state.selectedSessions
+                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${chosen.size} selected, ${formatBytes(chosen.sumOf { it.totalBytes })}", Modifier.weight(1f))
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(state.includeDarks, { state.includeDarks = it }); Text("Matching darks") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(state.stackedOnly, { state.stackedOnly = it }); Text("Stacked results only") }
+                    Button(onClick = { pickFolder("Copy to…", state.lastDestination)?.let { state.copySelected(it, move = false) } }) { Text("Copy to folder…") }
+                    OutlinedButton(onClick = { pickFolder("Move to…", state.lastDestination)?.let { state.copySelected(it, move = true) } }, enabled = !state.isLocal) { Text("Move to folder…") }
+                    TextButton(onClick = { state.selected = emptySet() }) { Text("Clear") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CopyDialog(state: AppState, job: CopyJob) {
+    val done = job.result != null || job.error != null
+    AlertDialog(
+        onDismissRequest = { if (done) state.copyJob = null },
+        title = { Text(if (job.move) "Moving to ${job.destination}" else "Copying to ${job.destination}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val p = job.progress
+                if (!done && p != null) {
+                    LinearProgressIndicator(progress = { if (p.bytesTotal > 0) p.bytesDone.toFloat() / p.bytesTotal else 0f }, modifier = Modifier.fillMaxWidth())
+                    Text("File ${p.filesDone + 1} of ${p.filesTotal} · ${formatBytes(p.bytesDone)} of ${formatBytes(p.bytesTotal)}")
+                    p.currentFile?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+                job.result?.let { r ->
+                    Text("Copied ${r.copied} files (${formatBytes(r.bytes)}), skipped ${r.skipped} already there." + if (r.deleted > 0) " Deleted ${r.deleted} from the telescope." else "")
+                    r.deleteRefused?.let { Text("Not deleted from the telescope: $it", color = MaterialTheme.colorScheme.error) }
+                    if (r.failed.isNotEmpty()) Text("Failed: " + r.failed.take(5).joinToString("\n"), color = MaterialTheme.colorScheme.error)
+                }
+                job.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            if (done) Row {
+                TextButton(onClick = { state.openFolder(File(job.destination)) }) { Text("Open folder") }
+                TextButton(onClick = { state.copyJob = null }) { Text("Close") }
+            } else TextButton(onClick = { state.cancel() }) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+fun DetailScreen(state: AppState, session: Session) {
+    val dark by produceState<String?>(null, session.path) { value = runCatching { state.matchDark(session) }.getOrNull()?.dark?.name }
+    Page(session.title, state) { mod ->
+        Row(mod.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(Modifier.weight(1.4f).fillMaxHeight()) { Thumb(state, session.mainImage, Modifier.fillMaxSize()) }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(session.path, style = MaterialTheme.typography.bodySmall)
+                Text(listOfNotNull(session.info.takenAt?.format(dateFormat), session.info.lens?.name, session.info.exposureSeconds?.let { "%.0f s".format(it) }, session.info.gain?.let { "gain $it" }).joinToString(" · "))
+                Text("${session.files.size} files, ${formatBytes(session.totalBytes)}")
+                if (session.kind == SessionKind.ASTRO) Text(dark?.let { "Matching dark: $it" } ?: "Matching dark: none found for these settings.", style = MaterialTheme.typography.bodySmall)
+                if (session.lightFrames.isNotEmpty()) {
+                    val marked = session.lightFrames.count { it.path in state.badFrames }
+                    Button(onClick = { state.screen = Screen.Review(session, 0) }) { Text("Review ${session.lightFrames.size} light frames" + if (marked > 0) " ($marked marked bad)" else "") }
+                    OutlinedButton(onClick = { state.openStack(session) }, enabled = state.stackFrames(session).size >= 2) { Text("Stack ${state.stackFrames(session).size} good frames") }
+                }
+                OutlinedButton(onClick = { state.selected = setOf(session.path); pickFolder("Copy to…", state.lastDestination)?.let { state.copySelected(it, false) } }) { Text("Copy this session to a folder…") }
+                HorizontalDivider()
+                for (f in session.files.sortedBy { it.name }.take(400)) Text("${f.name}  ${formatBytes(f.size)}" + if (f.path in state.badFrames) "  ✕ BAD" else "", style = MaterialTheme.typography.bodySmall,
+                    color = if (f.path in state.badFrames) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
+
+@Composable
+fun ReviewScreen(state: AppState, session: Session, index: Int) {
+    val frames = session.lightFrames.sortedBy { it.name }
+    if (frames.isEmpty()) { state.screen = Screen.Detail(session); return }
+    val i = index.coerceIn(0, frames.lastIndex)
+    val frame = frames[i]
+    val bad = frame.path in state.badFrames
+    var confirm by remember { mutableStateOf(false) }
+    fun go(to: Int) { state.screen = Screen.Review(session, to.coerceIn(0, frames.lastIndex)) }
+    val view by produceState<Result<FitsView>?>(null, frame.path) { value = runCatching { state.fits(frame) } }
+    LaunchedEffect(frame.path) { frames.getOrNull(i + 1)?.let { runCatching { state.local(it) } } }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val marked = frames.count { it.path in state.badFrames }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Delete $marked bad frames?") },
+        text = { Text("They are deleted from ${state.brand}. This can't be undone.") },
+        confirmButton = { TextButton(onClick = { confirm = false; state.deleteBad(session) }) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+    )
+    Page("${session.title}: frame ${i + 1} of ${frames.size}", state, actions = {
+        val a = state.analysing
+        if (a != null) { Text("Analysing ${a.first + 1}/${a.second}"); TextButton(onClick = { state.stopAnalysing() }) { Text("Stop") } }
+        else TextButton(onClick = { state.analyse(session) }) { Text("Analyse all") }
+        TextButton(onClick = { pickSaveFile("Save report", "FitsMate frames - ${session.title}.csv")?.let { state.saveCsv(session, it) } }) { Text("Save CSV") }
+        TextButton(onClick = { confirm = true }, enabled = marked > 0) { Text("Delete $marked marked") }
+    }) { mod ->
+        Row(mod.fillMaxSize().onKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) false else when (e.key) {
+                Key.DirectionRight, Key.DirectionDown, Key.Spacebar -> { go(i + 1); true }
+                Key.DirectionLeft, Key.DirectionUp -> { go(i - 1); true }
+                Key.B, Key.Delete -> { state.toggleBad(frame.path); true }
+                else -> false
+            }
+        }.focusRequester(focus).focusable()) {
+            Column(Modifier.weight(1f).fillMaxHeight().padding(12.dp)) {
+                Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).then(if (bad) Modifier.border(3.dp, MaterialTheme.colorScheme.error) else Modifier), contentAlignment = Alignment.Center) {
+                    when (val v = view) {
+                        null -> CircularProgressIndicator()
+                        else -> v.fold({ Image(it.image, frame.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }, { Text(it.message ?: "Can't open this frame", color = MaterialTheme.colorScheme.error) })
+                    }
+                }
+                Text(frame.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+                state.metrics[frame.path]?.let { m -> Text("FWHM %.2f px · b/a %.2f · %d stars · background %.0f · noise %.1f".format(m.fwhm, m.roundness, m.stars, m.background, m.noise), style = MaterialTheme.typography.bodySmall) }
+                state.flagReasons[frame.path]?.let { Text("Flagged: " + it.joinToString("; "), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { go(i - 1) }, enabled = i > 0) { Text("◀ Prev") }
+                    Button(onClick = { state.toggleBad(frame.path) }, colors = if (bad) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors()) { Text(if (bad) "Marked bad (B)" else "Mark bad (B)") }
+                    OutlinedButton(onClick = { go(i + 1) }, enabled = i < frames.lastIndex) { Text("Next ▶") }
+                    Text("Arrow keys step through frames.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.CenterVertically))
+                }
+            }
+            val listState = rememberLazyListState()
+            LaunchedEffect(i) { listState.animateScrollToItem((i - 5).coerceAtLeast(0)) }
+            LazyColumn(Modifier.width(340.dp).fillMaxHeight().padding(8.dp), state = listState) {
+                itemsIndexed(frames, key = { _, f -> f.path }) { k, f ->
+                    val m = state.metrics[f.path]
+                    val isBad = f.path in state.badFrames
+                    Row(Modifier.fillMaxWidth().background(if (k == i) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent).clickable { go(k) }.padding(6.dp)) {
+                        Text("${k + 1}", Modifier.width(36.dp), style = MaterialTheme.typography.bodySmall)
+                        Text(m?.let { "%.2f px  %.2f  %d★".format(it.fwhm, it.roundness, it.stars) } ?: "–", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        if (isBad) Text("✕ BAD", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StackScreen(state: AppState, session: Session) {
+    val st = state.stack
+    Page("Stack ${session.title}", state) { mod ->
+        Row(mod.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.width(440.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val total = state.stackFrameCount(session)
+                Text("$total frames (frames marked bad are left out).", style = MaterialTheme.typography.titleSmall)
+                Text("Subtracts the matching dark, debayers, aligns on the stars (rotation, mosaics, other telescopes), matches brightness and colour, weights by noise and rejects outliers such as satellite trails and hot pixels.", style = MaterialTheme.typography.bodySmall)
+                Text("Rejection method", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (m in RejectMethod.entries) FilterChip(selected = state.stackMethod == m, onClick = { state.stackMethod = m }, enabled = !st.running,
+                        label = { Text(when (m) { RejectMethod.AUTO -> "Auto"; RejectMethod.WINSORIZED -> "Winsorized"; RejectMethod.GESDT -> "Gen. ESD" }) })
+                }
+                val others = state.otherNights(session)
+                if (others.isNotEmpty()) {
+                    Text("Add other nights of ${session.title}", style = MaterialTheme.typography.titleSmall)
+                    for (o in others) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(o.path in state.stackExtra, { state.stackExtra = if (it) state.stackExtra + o.path else state.stackExtra - o.path }, enabled = !st.running)
+                        Text((o.info.takenAt?.format(dateFormat) ?: o.name) + " · ${state.stackFrames(o).size} frames", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Text("Other telescopes or folders", style = MaterialTheme.typography.titleSmall)
+                for (f in state.stackFolders) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${f.name}: ${f.frames.size} frames from ${f.sessions} session(s)" + if (f.darks > 0) ", darks matched" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { state.removeStackFolder(f.id) }, enabled = !st.running) { Text("Remove") }
+                }
+                OutlinedButton(onClick = { pickFolder("Add frames from a folder", state.lastDestination)?.let { state.addStackFolder(session, it) } }, enabled = !st.running && !state.busy) { Text("Add frames from a folder…") }
+                Text("For another telescope, copy its session to this computer first, then add that folder.", style = MaterialTheme.typography.bodySmall)
+                HorizontalDivider()
+                if (st.running) {
+                    val p = st.progress
+                    Text((if (st.nights > 1) "${st.nights} nights/sessions. " else "") + (p?.let { "${it.stage} ${if (it.total > 1) "${it.done + 1} of ${it.total}" else ""}" } ?: "Starting…"))
+                    if (p != null && p.total > 0) LinearProgressIndicator(progress = { (p.done.toFloat() / p.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = { state.cancel() }) { Text("Cancel") }
+                } else {
+                    st.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Button(onClick = { state.startStack(session) }, enabled = total >= 2) { Text(if (st.result == null) "Start stacking" else "Stack again") }
+                }
+                st.result?.let { r ->
+                    HorizontalDivider()
+                    Text("Stacked ${r.stacked} frames" + (if (st.nights > 1) " from ${st.nights} sessions" else "") + ", %.0f s total exposure, ${r.width}×${r.height}.".format(r.totalExposure))
+                    if (r.scopes > 1) Text("Combined ${r.scopes} telescopes or setups, at the finest pixel scale.", fontWeight = FontWeight.SemiBold)
+                    if (r.isMosaic) Text("Mosaic: ${r.panels} panel group(s), %.1f× the area of one frame.".format(r.width.toDouble() * r.height / (r.frameWidth * r.frameHeight)), fontWeight = FontWeight.SemiBold)
+                    Text("Method: ${r.method.label}", fontWeight = FontWeight.SemiBold)
+                    Text(r.reason)
+                    for (t in r.trials) Text("• ${t.method.label}: noise %.2f, rejected %.2f%%".format(t.noise, t.rejectedPercent), style = MaterialTheme.typography.bodySmall)
+                    Text("Pixels rejected overall: %.2f%%".format(r.rejectedPercent), style = MaterialTheme.typography.bodySmall)
+                    Text(st.darks?.let { "Darks subtracted: $it" } ?: "No matching dark was found, so none was subtracted.", style = MaterialTheme.typography.bodySmall)
+                    if (r.skipped.isNotEmpty()) Text("Left out: " + r.skipped.joinToString("; "), style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { pickFolder("Save the stack to…", state.lastStackFolder)?.let { state.saveStack(session, it) } }) { Text("Save FITS + JPG…") }
+                        st.savedTo?.let { d -> OutlinedButton(onClick = { state.openFolder(File(d)) }) { Text("Open folder") } }
+                    }
+                    st.savedTo?.let { Text("Saved to $it.", color = MaterialTheme.colorScheme.primary) }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black), contentAlignment = Alignment.Center) {
+                st.preview?.let { Image(it, "Stacked image", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                    ?: Text("The stacked image appears here.", color = Color.Gray)
+            }
+        }
+    }
+}
