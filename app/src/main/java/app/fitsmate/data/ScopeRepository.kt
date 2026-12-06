@@ -186,6 +186,15 @@ class ScopeRepository(private val context: Context) {
         return withContext(Dispatchers.Default) { file.inputStream().buffered().use { Fits.readPreview(it, 800).stats } }
     }
 
+    /** Full star metrics (FWHM, roundness, stars, background) for one frame. */
+    suspend fun analyzeFrame(entry: RemoteEntry): app.fitsmate.core.FrameMetrics {
+        val file = cached(entry)
+        return withContext(Dispatchers.Default) {
+            val lum = file.inputStream().buffered().use { Fits.readLuminance(it) }
+            app.fitsmate.core.FrameAnalyzer().analyze(lum)
+        }
+    }
+
     /** Deletes files on the telescope (or open folder). Returns how many went, and why the rest didn't. */
     suspend fun deleteFiles(paths: Collection<String>): Pair<Int, String?> = withContext(Dispatchers.IO) {
         lock.withLock {

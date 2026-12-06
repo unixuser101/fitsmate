@@ -86,6 +86,18 @@ fun ReviewScreen(session: Session, index: Int, state: UiState, vm: ScopeViewMode
                 title = { Text("Frame ${i + 1} of ${frames.size}") },
                 navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    if (state.analysing == null && frames.any { it.path in state.metrics }) TextButton(onClick = {
+                        vm.reportCsv(session)?.let { f ->
+                            val uri = androidx.core.content.FileProvider.getUriForFile(context, "app.fitsmate.files", f)
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/csv"
+                                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(android.content.Intent.createChooser(send, "Export frame report"))
+                        }
+                    }) { Text("CSV") }
                     if (state.analysing == null) TextButton(onClick = { vm.analyse(session) }) { Text("Analyse all") }
                     else TextButton(onClick = vm::stopAnalysing) { Text("Stop") }
                 },
@@ -122,11 +134,19 @@ fun ReviewScreen(session: Session, index: Int, state: UiState, vm: ScopeViewMode
                 Text(frame.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val parsed = DwarfNames.parseFrame(frame.name)?.describe()
                 val st = state.frameStats[frame.path]
+                val m = state.metrics[frame.path]
+                parsed?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Text(
-                    listOfNotNull(parsed, st?.let { "${it.stars} stars · sky ${it.background.toInt()} · noise ${"%.0f".format(it.noise)}" })
-                        .joinToString("  ·  "),
+                    when {
+                        m != null -> "FWHM %.2f px · b/a %.2f · %d stars · sky %.0f · noise %.0f".format(m.fwhm, m.roundness, m.stars, m.background, m.noise)
+                        st != null -> "${st.stars} stars · sky ${st.background.toInt()} · noise ${"%.0f".format(st.noise)}  (tap Analyse all for FWHM and roundness)"
+                        else -> "Measuring…"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                state.flagReasons[frame.path]?.takeIf { bad }?.let { reasons ->
+                    Text("Flagged: " + reasons.joinToString("; "), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
             }
             Box(
                 Modifier.weight(1f).fillMaxWidth().padding(8.dp)
@@ -160,7 +180,10 @@ private fun FrameStrip(paths: List<String>, current: Int, state: UiState, onPick
             Surface(color = color, shape = MaterialTheme.shapes.small, modifier = Modifier.clickable { onPick(idx) }) {
                 Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("${idx + 1}", style = MaterialTheme.typography.labelSmall)
-                    Text(state.frameStats[p]?.stars?.toString() ?: "·", style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        state.metrics[p]?.fwhm?.takeIf { it.isFinite() }?.let { "%.1f".format(it) } ?: state.frameStats[p]?.stars?.toString() ?: "·",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
                 }
             }
         }

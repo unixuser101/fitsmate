@@ -37,7 +37,7 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
         val entries = client.list(dir)
         val (dirs, files) = entries.partition { it.isDirectory }
         val thumbDirs = dirs.filter { it.name.lowercase().startsWith("thumbnail") }
-        if (files.isNotEmpty() && dir != "/") {
+        if (files.isNotEmpty()) {
             val collected = files.toMutableList()
             thumbDirs.forEach { td -> collected += client.list(td.path).filter { !it.isDirectory } }
             out += Session(dir, kindOf(dir), DwarfNames.parse(name), collected)

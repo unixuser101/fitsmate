@@ -158,7 +158,7 @@ data class Session(
     val files: List<RemoteEntry>,
 ) {
     val name: String get() = path.substringAfterLast('/')
-    val title: String get() = info.target ?: name
+    val title: String get() = info.target ?: name.ifEmpty { "This folder" }
     val totalBytes: Long get() = files.sumOf { it.size }
 
     /** Best small image for the grid: a `_thumbnail` JPG, else the smallest JPG. */

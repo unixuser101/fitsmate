@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.fitsmate.core.CopyPlan
 import app.fitsmate.core.FrameStats
+import app.fitsmate.core.FrameMetrics
+import app.fitsmate.core.SequenceFlagger
 import app.fitsmate.core.ScopeFinder
 import app.fitsmate.core.DarkMatcher
 import app.fitsmate.core.SessionKind
@@ -82,6 +84,9 @@ data class UiState(
     /** Light frames marked bad in the reviewer: deleted on request, and never copied. */
     val badFrames: Set<String> = emptySet(),
     val frameStats: Map<String, FrameStats> = emptyMap(),
+    /** Full measurements from Analyse all, and why each flagged frame was flagged. */
+    val metrics: Map<String, FrameMetrics> = emptyMap(),
+    val flagReasons: Map<String, List<String>> = emptyMap(),
     val analysing: Pair<Int, Int>? = null,
     val notice: String? = null,
     val transfer: CopyState? = null,
@@ -219,20 +224,23 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     private var analyseJob: Job? = null
 
-    /** Measures every light frame (stars, background), then marks clear outliers as bad. */
+    /**
+     * Measures every light frame of the session (FWHM, roundness, stars, background) and flags
+     * outliers against the rest of the sequence with median/MAD modified z-scores.
+     */
     fun analyse(session: Session) {
         analyseJob?.cancel()
         analyseJob = viewModelScope.launch {
-            val frames = session.lightFrames
+            val frames = session.lightFrames.sortedBy { it.name }
             try {
                 frames.forEachIndexed { i, f ->
                     _state.update { it.copy(analysing = i to frames.size) }
-                    if (f.path !in _state.value.frameStats) {
-                        val st = runCatching { repo.frameStats(f) }.getOrNull()
-                        if (st != null) frameStatsFor(f, st)
+                    if (f.path !in _state.value.metrics) {
+                        val m = runCatching { repo.analyzeFrame(f) }.getOrNull()
+                        if (m != null) _state.update { it.copy(metrics = it.metrics + (f.path to m)) }
                     }
                 }
-                autoMark(session)
+                flagSequence(session)
             } finally {
                 _state.update { it.copy(analysing = null) }
             }
@@ -241,19 +249,33 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopAnalysing() { analyseJob?.cancel() }
 
-    /** Marks frames with under half the typical star count, or a much brighter sky (clouds, dawn). */
-    private fun autoMark(session: Session) {
-        val st = _state.value.frameStats
-        val measured = session.lightFrames.mapNotNull { f -> st[f.path]?.let { f.path to it } }
-        if (measured.size < 5) return
-        val stars = measured.map { it.second.stars }.sorted()
-        val bgs = measured.map { it.second.background }.sorted()
-        val medStars = stars[stars.size / 2]
-        val medBg = bgs[bgs.size / 2]
-        val noise = measured.map { it.second.noise }.sorted()[measured.size / 2]
-        val bad = measured.filter { (_, s) -> s.stars < medStars * 0.5 || s.background > medBg + 10 * noise.coerceAtLeast(1.0) }.map { it.first }
-        setBad(_state.value.badFrames + bad)
-        _state.update { it.copy(notice = "Measured ${measured.size} frames (typical: $medStars stars). Marked ${bad.size} as bad. Check them, then delete.") }
+    private fun sequence(session: Session): List<Pair<String, FrameMetrics>> {
+        val m = _state.value.metrics
+        return session.lightFrames.sortedBy { it.name }.mapNotNull { f -> m[f.path]?.let { f.path to it } }
+    }
+
+    private fun flagSequence(session: Session) {
+        val seq = sequence(session)
+        if (seq.isEmpty()) return
+        val result = SequenceFlagger.flag(seq)
+        setBad(_state.value.badFrames + result.reasons.keys)
+        _state.update {
+            it.copy(
+                flagReasons = it.flagReasons + result.reasons,
+                notice = "Measured ${seq.size} frames. Typical: FWHM %.2f px, b/a %.2f, %.0f stars. Flagged %d as bad (marked in red); check them before deleting."
+                    .format(result.medianFwhm, result.medianRoundness, result.medianStars, result.reasons.size),
+            )
+        }
+    }
+
+    /** The session's measurements as CSV, or null if nothing has been measured. */
+    fun reportCsv(session: Session): File? {
+        val seq = sequence(session)
+        if (seq.isEmpty()) return null
+        val csv = SequenceFlagger.csv(seq, SequenceFlagger.flag(seq))
+        val dir = File(getApplication<Application>().cacheDir, "share").apply { mkdirs() }
+        val safe = session.title.replace(Regex("[^A-Za-z0-9 _-]"), "_")
+        return File(dir, "FitsMate frames - $safe.csv").apply { writeText(csv) }
     }
 
     fun deleteBad(session: Session) = task {

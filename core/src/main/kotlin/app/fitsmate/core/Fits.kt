@@ -154,6 +154,61 @@ object Fits {
         return FitsPreview(header, ow, oh, pixels, frameStats(statsPlane, ow, oh))
     }
 
+    /**
+     * The image as one luminance plane for measuring stars. Colour (Bayer) frames are reduced
+     * 2x2 using the mean of the two green pixels, so the Bayer grid doesn't distort star shapes;
+     * RGB cubes use the green plane; mono frames are used as they are. [scale] is how many
+     * original pixels one output pixel spans (1 or 2).
+     */
+    class Luminance(val width: Int, val height: Int, val data: FloatArray, val scale: Int, val saturation: Double, val header: FitsHeader)
+
+    fun readLuminance(input: InputStream): Luminance {
+        val header = readHeader(input)
+        if (header.naxis < 2) throw IOException("FITS file holds no image (NAXIS=${header.naxis})")
+        val w = header.axis(1)
+        val h = header.axis(2)
+        val planes = if (header.naxis >= 3) header.axis(3) else 1
+        val bytesPer = when (header.bitpix) { 8 -> 1; 16 -> 2; 32 -> 4; -32 -> 4; -64 -> 8; else -> throw IOException("Unsupported BITPIX ${header.bitpix}") }
+        val data = DataInputStream(input.buffered(1 shl 16))
+        val row = ByteArray(w * bytesPer)
+        val bzero = header.bzero
+        val bscale = header.bscale
+        fun readPlane(): FloatArray {
+            val out = FloatArray(w * h)
+            for (y in 0 until h) {
+                data.readFully(row)
+                for (x in 0 until w) out[y * w + x] = (bzero + bscale * decode(row, x * bytesPer, header.bitpix)).toFloat()
+            }
+            return out
+        }
+        val saturation = when (header.bitpix) {
+            8 -> 255.0
+            16 -> if (bzero >= 32768) 65535.0 else 32767.0
+            else -> Double.NaN
+        }
+        if (planes >= 3) {
+            readPlane() // red
+            val g = readPlane()
+            return Luminance(w, h, g, 1, if (saturation.isNaN()) g.max().toDouble() else saturation, header)
+        }
+        val plane = readPlane()
+        val sat = if (saturation.isNaN()) plane.max().toDouble() else saturation
+        val bayer = header.string("BAYERPAT")?.trim()?.uppercase() ?: header.string("COLORTYP")?.trim()?.uppercase()
+        val isColour = bayer != null && bayer.length == 4 && bayer.all { it in "RGB" }
+        if (!isColour) return Luminance(w, h, plane, 1, sat, header)
+        // Positions of the two greens inside each 2x2 cell.
+        val greens = bayer!!.withIndex().filter { it.value == 'G' }.map { it.index % 2 to it.index / 2 }
+        val ow = w / 2
+        val oh = h / 2
+        val out = FloatArray(ow * oh)
+        for (y in 0 until oh) for (x in 0 until ow) {
+            var sum = 0f
+            for ((gx, gy) in greens) sum += plane[(2 * y + gy) * w + 2 * x + gx]
+            out[y * ow + x] = sum / greens.size
+        }
+        return Luminance(ow, oh, out, 2, sat, header)
+    }
+
     private fun decode(b: ByteArray, o: Int, bitpix: Int): Double = when (bitpix) {
         8 -> (b[o].toInt() and 0xFF).toDouble()
         16 -> ((b[o].toInt() shl 8) or (b[o + 1].toInt() and 0xFF)).toShort().toDouble()
