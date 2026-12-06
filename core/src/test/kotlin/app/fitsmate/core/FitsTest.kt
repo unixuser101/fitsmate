@@ -68,4 +68,18 @@ class FitsTest {
         val g = (px shr 8) and 0xFF
         assertTrue(r >= g, "r=$r g=$g")
     }
+
+    @Test
+    fun countsStarsAndSeesClouds() {
+        val rnd = Random(3)
+        fun frame(stars: Int, sky: Int) = fitsBytes(400, 400) { _, x, y ->
+            val starHere = (0 until stars).any { i -> val sx = 20 + (i * 37) % 360; val sy = 20 + (i * 91) % 360; kotlin.math.abs(x - sx) <= 2 && kotlin.math.abs(y - sy) <= 2 }
+            if (starHere) 40000 else sky + rnd.nextInt(-30, 30)
+        }
+        val clear = Fits.readPreview(frame(40, 2000).inputStream()).stats
+        val cloudy = Fits.readPreview(frame(5, 6000).inputStream()).stats
+        assertTrue(clear.stars in 35..45, "clear stars ${clear.stars}")
+        assertTrue(cloudy.stars < clear.stars / 4, "cloudy stars ${cloudy.stars}")
+        assertTrue(cloudy.background > clear.background * 2)
+    }
 }

@@ -86,6 +86,12 @@ fun ConnectScreen(state: UiState, vm: ScopeViewModel) {
         if (state.busy) CircularProgressIndicator()
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = vm::toggleNight) { Text(if (state.nightMode) "Night mode: on" else "Night mode: off") }
+        val openFolder = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+        ) { uri -> if (uri != null) vm.openLocal(uri) }
+        OutlinedButton(onClick = { openFolder.launch(null) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Open a phone or USB folder (review copies)")
+        }
         OutlinedButton(onClick = vm::checkForUpdate) { Text("Check for update") }
         Text("Build ${app.fitsmate.BuildConfig.VERSION_CODE}", style = MaterialTheme.typography.bodySmall)
         state.update?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }

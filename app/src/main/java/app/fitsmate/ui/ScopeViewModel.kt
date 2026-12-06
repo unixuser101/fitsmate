@@ -8,6 +8,7 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.fitsmate.core.CopyPlan
+import app.fitsmate.core.FrameStats
 import app.fitsmate.core.ScopeFinder
 import app.fitsmate.core.DarkMatcher
 import app.fitsmate.core.SessionKind
@@ -48,6 +49,7 @@ sealed interface Screen {
     data object Sessions : Screen
     data class SessionDetail(val session: Session) : Screen
     data class Preview(val session: Session, val entry: RemoteEntry) : Screen
+    data class Review(val session: Session, val index: Int) : Screen
 }
 
 data class CopyState(
@@ -77,6 +79,11 @@ data class UiState(
     val stackedOnly: Boolean = false,
     val includeDarks: Boolean = true,
     val uploadLater: Boolean = false,
+    /** Light frames marked bad in the reviewer: deleted on request, and never copied. */
+    val badFrames: Set<String> = emptySet(),
+    val frameStats: Map<String, FrameStats> = emptyMap(),
+    val analysing: Pair<Int, Int>? = null,
+    val notice: String? = null,
     val transfer: CopyState? = null,
 ) {
     val selectedSessions: List<Session> get() = sessions.filter { it.path in selected }
@@ -88,7 +95,8 @@ data class UiState(
 class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     val repo = ScopeRepository(app)
     private val prefs = app.getSharedPreferences("fitsmate", Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true), uploadLater = prefs.getBoolean("uploadLater", false)))
+    private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true), uploadLater = prefs.getBoolean("uploadLater", false),
+        badFrames = prefs.getStringSet("badFrames", emptySet())!!.toSet()))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var copyJob: Job? = null
 
@@ -196,6 +204,90 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    // ---- Frame review ----
+
+    fun toggleBad(path: String) = setBad(if (path in _state.value.badFrames) _state.value.badFrames - path else _state.value.badFrames + path)
+
+    private fun setBad(set: Set<String>) {
+        prefs.edit().putStringSet("badFrames", set).apply()
+        _state.update { it.copy(badFrames = set) }
+    }
+
+    fun dismissNotice() = _state.update { it.copy(notice = null) }
+
+    fun frameStatsFor(entry: RemoteEntry, stats: FrameStats) = _state.update { it.copy(frameStats = it.frameStats + (entry.path to stats)) }
+
+    private var analyseJob: Job? = null
+
+    /** Measures every light frame (stars, background), then marks clear outliers as bad. */
+    fun analyse(session: Session) {
+        analyseJob?.cancel()
+        analyseJob = viewModelScope.launch {
+            val frames = session.lightFrames
+            try {
+                frames.forEachIndexed { i, f ->
+                    _state.update { it.copy(analysing = i to frames.size) }
+                    if (f.path !in _state.value.frameStats) {
+                        val st = runCatching { repo.frameStats(f) }.getOrNull()
+                        if (st != null) frameStatsFor(f, st)
+                    }
+                }
+                autoMark(session)
+            } finally {
+                _state.update { it.copy(analysing = null) }
+            }
+        }
+    }
+
+    fun stopAnalysing() { analyseJob?.cancel() }
+
+    /** Marks frames with under half the typical star count, or a much brighter sky (clouds, dawn). */
+    private fun autoMark(session: Session) {
+        val st = _state.value.frameStats
+        val measured = session.lightFrames.mapNotNull { f -> st[f.path]?.let { f.path to it } }
+        if (measured.size < 5) return
+        val stars = measured.map { it.second.stars }.sorted()
+        val bgs = measured.map { it.second.background }.sorted()
+        val medStars = stars[stars.size / 2]
+        val medBg = bgs[bgs.size / 2]
+        val noise = measured.map { it.second.noise }.sorted()[measured.size / 2]
+        val bad = measured.filter { (_, s) -> s.stars < medStars * 0.5 || s.background > medBg + 10 * noise.coerceAtLeast(1.0) }.map { it.first }
+        setBad(_state.value.badFrames + bad)
+        _state.update { it.copy(notice = "Measured ${measured.size} frames (typical: $medStars stars). Marked ${bad.size} as bad. Check them, then delete.") }
+    }
+
+    fun deleteBad(session: Session) = task {
+        val targets = session.lightFrames.map { it.path }.filter { it in _state.value.badFrames }
+        if (targets.isEmpty()) return@task
+        val (n, problem) = repo.deleteFiles(targets)
+        val deleted = targets.take(n).toSet()
+        setBad(_state.value.badFrames - deleted)
+        val sessions = repo.scan()
+        val updated = sessions.firstOrNull { it.path == session.path }
+        _state.update {
+            it.copy(
+                sessions = sessions,
+                screen = updated?.let { u -> Screen.SessionDetail(u) } ?: Screen.Sessions,
+                notice = when {
+                    problem == null -> "Deleted $n bad frames."
+                    n == 0 -> "$problem The ${targets.size} marked frames stay marked and will be skipped whenever you copy or move this session."
+                    else -> "Deleted $n of ${targets.size}. $problem"
+                },
+            )
+        }
+    }
+
+    fun openLocal(tree: Uri) = task {
+        runCatching {
+            getApplication<Application>().contentResolver.takePersistableUriPermission(
+                tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }
+        repo.openLocal(tree)
+        val sessions = repo.scan()
+        _state.update { it.copy(sessions = sessions, screen = Screen.Sessions, selected = emptySet(), filter = "All") }
+    }
+
     fun setUploadLater(on: Boolean) {
         prefs.edit().putBoolean("uploadLater", on).apply()
         _state.update { it.copy(uploadLater = on) }
@@ -272,7 +364,9 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                 val darks = if (st.includeDarks) {
                     lightSessions.mapNotNull { s -> matchDark(s)?.let { s.path to listOf(it.dark) } }.toMap()
                 } else emptyMap()
-                val plan = CopyPlan.of(sessions, includeThumbnails = st.includeThumbnails, skipLightFrames = st.stackedOnly, darks = darks)
+                val full = CopyPlan.of(sessions, includeThumbnails = st.includeThumbnails, skipLightFrames = st.stackedOnly, darks = darks)
+                // Frames marked bad in the reviewer are never copied.
+                val plan = CopyPlan(full.items.filter { it.entry.path !in st.badFrames })
                 val darkPaths = darks.values.flatten().map { it.path }.toSet()
                 // Move never deletes the dark library: matched darks and anything under DWARF_DARK stay on the scope.
                 val deletable = if (move) plan.items.map { it.entry.path }
@@ -359,6 +453,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         if (s.screen == Screen.Sessions && (s.selected.isNotEmpty() || s.selectionMode)) { clearSelection(); return true }
         val next = when (val sc = s.screen) {
             is Screen.Preview -> Screen.SessionDetail(sc.session)
+            is Screen.Review -> { stopAnalysing(); Screen.SessionDetail(sc.session) }
             is Screen.SessionDetail -> Screen.Sessions
             Screen.Sessions -> {
                 if (s.copying) return true

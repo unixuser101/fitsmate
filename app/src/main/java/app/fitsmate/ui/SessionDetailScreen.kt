@@ -72,6 +72,13 @@ fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 )
             }
             item { Summary(session, info) }
+            if (session.lightFrames.isNotEmpty()) item {
+                val marked = session.lightFrames.count { it.path in state.badFrames }
+                androidx.compose.material3.Button(
+                    onClick = { vm.open(Screen.Review(session, 0)) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                ) { Text("Review ${session.lightFrames.size} light frames" + if (marked > 0) " ($marked marked bad)" else "") }
+            }
             if (session.kind == SessionKind.ASTRO) item {
                 val d = dark
                 Text(
@@ -88,7 +95,7 @@ fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                     headlineContent = { Text(f.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {
                         Column {
-                            Text(listOfNotNull(kind.name, formatBytes(f.size), if (isThumbnail(f.path)) "thumbnail" else null,
+                            Text(listOfNotNull(if (f.path in state.badFrames) "✕ BAD" else null, kind.name, formatBytes(f.size), if (isThumbnail(f.path)) "thumbnail" else null,
                                 f.path.removePrefix(session.path + "/").substringBeforeLast('/', "").ifEmpty { null }).joinToString(" · "))
                             (DwarfNames.parseFrame(f.name)?.describe() ?: DwarfNames.parseCalibration(f.name)?.describe())?.let { Text(it) }
                         }

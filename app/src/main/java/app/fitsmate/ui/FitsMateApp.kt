@@ -37,7 +37,15 @@ fun FitsMateApp(vm: ScopeViewModel = viewModel()) {
                     Screen.Sessions -> SessionsScreen(state, vm)
                     is Screen.SessionDetail -> SessionDetailScreen(s.session, state, vm)
                     is Screen.Preview -> PreviewScreen(s.session, s.entry, vm)
+                    is Screen.Review -> ReviewScreen(s.session, s.index, state, vm)
                 }
+            }
+            state.notice?.let { msg ->
+                AlertDialog(
+                    onDismissRequest = vm::dismissNotice,
+                    confirmButton = { TextButton(onClick = vm::dismissNotice) { Text("OK") } },
+                    text = { Text(msg) },
+                )
             }
             state.error?.let { msg ->
                 AlertDialog(

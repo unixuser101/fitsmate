@@ -23,7 +23,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 
-class FitsImage(val bitmap: Bitmap, val header: FitsHeader)
+class FitsImage(val bitmap: Bitmap, val header: FitsHeader, val stats: app.fitsmate.core.FrameStats)
 
 /**
  * Talks to the telescope. FTP has one control connection, so every call goes through [lock];
@@ -170,6 +170,41 @@ class ScopeRepository(private val context: Context) {
         }
     }
 
+    /** Opens a phone or USB folder (copies made earlier) in place of a telescope. */
+    suspend fun openLocal(tree: android.net.Uri) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            client?.close()
+            client = DocumentScopeClient(context, tree)
+        }
+    }
+
+    val isLocal: Boolean get() = client is DocumentScopeClient
+
+    /** Only the quality numbers of a frame, decoded small for speed. */
+    suspend fun frameStats(entry: RemoteEntry): app.fitsmate.core.FrameStats {
+        val file = cached(entry)
+        return withContext(Dispatchers.Default) { file.inputStream().buffered().use { Fits.readPreview(it, 800).stats } }
+    }
+
+    /** Deletes files on the telescope (or open folder). Returns how many went, and why the rest didn't. */
+    suspend fun deleteFiles(paths: Collection<String>): Pair<Int, String?> = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val c = requireClient()
+            c.ensureAlive()
+            var n = 0
+            for (p in paths) {
+                try {
+                    c.delete(p); n++
+                } catch (e: app.fitsmate.core.DeleteRefusedException) {
+                    return@withLock n to "The telescope doesn't allow deleting over WiFi."
+                } catch (e: IOException) {
+                    return@withLock n to (e.message ?: "Delete failed")
+                }
+            }
+            n to null
+        }
+    }
+
     suspend fun disconnect() = withContext(Dispatchers.IO) {
         lock.withLock { client?.close(); client = null }
     }
@@ -213,7 +248,7 @@ class ScopeRepository(private val context: Context) {
         return withContext(Dispatchers.Default) {
             val preview = file.inputStream().buffered().use { Fits.readPreview(it, maxSide) }
             val bmp = Bitmap.createBitmap(preview.pixels, preview.width, preview.height, Bitmap.Config.ARGB_8888)
-            FitsImage(bmp, preview.header)
+            FitsImage(bmp, preview.header, preview.stats)
         }
     }
 

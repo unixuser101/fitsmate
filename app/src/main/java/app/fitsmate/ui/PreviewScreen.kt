@@ -122,6 +122,9 @@ private fun Loading(label: String) {
 }
 
 @Composable
+fun ZoomableBox(content: @Composable () -> Unit) = Zoomable(content)
+
+@Composable
 private fun Zoomable(content: @Composable () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }

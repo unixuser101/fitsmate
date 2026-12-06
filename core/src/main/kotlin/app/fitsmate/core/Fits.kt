@@ -32,7 +32,14 @@ data class FitsHeader(val cards: List<FitsCard>) {
  * A preview of a FITS image: [pixels] are ARGB, [width] x [height], already stretched for display.
  * Planar RGB cubes (NAXIS3 = 3) come out in colour; mono images in grey.
  */
-class FitsPreview(val header: FitsHeader, val width: Int, val height: Int, val pixels: IntArray)
+class FitsPreview(val header: FitsHeader, val width: Int, val height: Int, val pixels: IntArray, val stats: FrameStats)
+
+/**
+ * Quick quality numbers for spotting bad frames: clouds raise the background and hide stars,
+ * trailing or bad focus cuts the star count. Measured on the preview grid, binned 2x2 so a
+ * colour (Bayer) sensor's pattern does not count as stars.
+ */
+data class FrameStats(val background: Double, val noise: Double, val stars: Int)
 
 object Fits {
     private const val BLOCK = 2880
@@ -143,7 +150,8 @@ object Fits {
                 pixels[y * ow + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
-        return FitsPreview(header, ow, oh, pixels)
+        val statsPlane = if (colour) values[1] else values[0]
+        return FitsPreview(header, ow, oh, pixels, frameStats(statsPlane, ow, oh))
     }
 
     private fun decode(b: ByteArray, o: Int, bitpix: Int): Double = when (bitpix) {
@@ -185,6 +193,37 @@ object Fits {
                 (mtf(m, n) * 255).roundToInt().coerceIn(0, 255)
             }
         }
+    }
+
+    fun frameStats(v: FloatArray, w: Int, h: Int): FrameStats {
+        val bw = w / 2
+        val bh = h / 2
+        if (bw < 3 || bh < 3) return FrameStats(0.0, 0.0, 0)
+        val b = FloatArray(bw * bh) { i ->
+            val x = (i % bw) * 2
+            val y = (i / bw) * 2
+            (v[y * w + x] + v[y * w + x + 1] + v[(y + 1) * w + x] + v[(y + 1) * w + x + 1]) / 4f
+        }
+        val sorted = b.filter { it.isFinite() }.sorted()
+        if (sorted.isEmpty()) return FrameStats(0.0, 0.0, 0)
+        val median = sorted[sorted.size / 2].toDouble()
+        val dev = sorted.map { kotlin.math.abs(it - median) }.sorted()
+        val noise = dev[dev.size / 2] * 1.4826
+        val threshold = median + 5 * noise.coerceAtLeast(1e-6)
+        var stars = 0
+        for (y in 1 until bh - 1) for (x in 1 until bw - 1) {
+            val c = b[y * bw + x]
+            if (c <= threshold) continue
+            var peak = true
+            loop@ for (dy in -1..1) for (dx in -1..1) {
+                if (dx == 0 && dy == 0) continue
+                val n = b[(y + dy) * bw + x + dx]
+                // Ties go to the first pixel in reading order, so a flat-topped star counts once.
+                if (n > c || (n == c && (dy < 0 || (dy == 0 && dx < 0)))) { peak = false; break@loop }
+            }
+            if (peak) stars++
+        }
+        return FrameStats(median, noise, stars)
     }
 
     /** Midtones transfer function with balance [m]. */
