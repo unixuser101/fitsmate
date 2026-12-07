@@ -95,6 +95,10 @@ jobs:
         run: |
           set -o pipefail
           xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demoPlainFolder --stacktrace | tee -a demo.log
+      - name: Library and clean archive from a messy folder
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demoLibrary --stacktrace | tee -a demo.log
       - name: Collect screenshots
         run: |
           mkdir shots

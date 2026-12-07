@@ -58,6 +58,29 @@ stacked as one.
 - A night is the evening it started, so subs taken after midnight keep that evening's date.
 - Folders you named yourself (such as `M31\night1`) also work.
 
+### Library and clean archive (Windows)
+
+For an archive that grew by hand over many nights. Open the folder, then press **Library**.
+
+- Every object is listed with the telescopes that shot it and the nights under each one. Each
+  night shows its sub count, sub length, filter and integration time.
+- Tick an object, a telescope or single nights, then press **Stack selected**. Each ticked object
+  gets one stack.
+- Stacks from any app (`Stacked_*`, `DSO_Stacked_*`, `stacked-16_*`, `*wizardstack*`,
+  `FitsMate_*`, AstroWizard `_AW` steps), DWARF `failed_` subs, and copies of the same sub in
+  another folder are all left out. Darks kept in a `Darks` folder beside the lights are used.
+- **Build clean archive…** puts every raw sub, dark, flat and bias into
+  `Object\Scope\Date\lights` (with `darks`, `flats` and `bias` beside it) in a new folder. On the
+  same drive it uses hard links, so it needs no extra space. The old archive is only read: nothing
+  in it is moved, renamed or deleted.
+  - Wrong target names are fixed through `target-names.txt` in your `.fitsmate` folder, which
+    starts with `NGC 7032 = NGC 7023`.
+  - The plan is saved as `fitsmate-archive-plan.csv` in the new folder.
+- **Stacks go to** a folder of your choice instead of each object's folder. **Copy for
+  AstroWizard** also puts each finished stack's FITS in a folder AstroWizard can pick up from.
+- Batch stacking over a whole folder makes one stack per object, with broadband (IRCUT, Astro) and
+  dual-band (LP, duo-band) subs stacked apart. Nights, scopes and sub lengths still combine.
+
 ### View FITS files
 
 <img src="docs/images/fits-viewer.png" alt="A single FITS sub, auto-stretched, with Analyse all subs in this folder" width="640">

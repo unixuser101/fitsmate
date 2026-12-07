@@ -21,10 +21,15 @@ object DarkMatcher {
         return Target(exp, gain, shots?.binning, temp, session.info.lens)
     }
 
+    /**
+     * Every master dark in [sessions]: the DWARF_DARK library, and `dark_*` files kept beside the
+     * lights (a `Darks` folder next to them, or inside a copied capture folder).
+     */
     fun darkFiles(sessions: List<Session>): List<Pair<RemoteEntry, CalibrationInfo>> =
-        sessions.filter { it.kind == SessionKind.DARK }.flatMap { it.files }
+        sessions.flatMap { it.files }
             .filter { fileKindOf(it.name) == FileKind.FITS }
             .mapNotNull { e -> DwarfNames.parseCalibration(e.name)?.takeIf { it.type == "dark" }?.let { e to it } }
+            .distinctBy { it.first.path }
 
     fun match(target: Target, darks: List<Pair<RemoteEntry, CalibrationInfo>>): Match? {
         var candidates = darks.filter { (_, d) ->

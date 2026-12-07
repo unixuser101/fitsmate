@@ -1,0 +1,169 @@
+package app.fitsmate.desktop
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.fitsmate.core.LibraryTree
+import app.fitsmate.core.ScopeIdentity
+import java.io.File
+
+private fun tri(ids: List<String>, chosen: Set<String>) = when (ids.count { it in chosen }) {
+    0 -> ToggleableState.Off
+    ids.size -> ToggleableState.On
+    else -> ToggleableState.Indeterminate
+}
+
+/**
+ * The archive as object → telescope → night. Tick an object, a telescope or single nights, then
+ * Stack selected: one stack per object from everything ticked under it.
+ */
+@Composable
+fun LibraryScreen(state: AppState) {
+    val tree = state.libraryTree
+    val picked = state.librarySelection()
+    Page("Library: ${state.sourceName}", state, actions = {
+        TextButton(onClick = { state.openLibrary() }) { Text("Refresh") }
+    }) { mod ->
+        Column(mod.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${tree.size} objects · ${tree.sumOf { it.nights }} nights · ${tree.sumOf { it.subs }} subs · ${LibraryTree.minutes(tree.sumOf { it.seconds })}. " +
+                "Stacks, failed subs and copies of the same sub are left out.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { state.stackLibrarySelection() }, enabled = picked.isNotEmpty() && !state.batchRunning) {
+                    Text(when (picked.size) {
+                        0 -> "Stack selected"
+                        1 -> "Stack ${picked.first().first} (${picked.first().second.sumOf { it.lightFrames.size }} subs)"
+                        else -> "Stack ${picked.size} objects"
+                    })
+                }
+                if (state.librarySelected.isNotEmpty()) TextButton(onClick = { state.librarySelected = emptySet() }) { Text("Clear") }
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(onClick = { pickFolder("Folder for the clean archive (outside this one)")?.let(state::planArchive) }, enabled = state.isLocal) { Text("Build clean archive…") }
+            }
+            OutputFolders(state)
+            HorizontalDivider()
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (t in tree) {
+                    val ids = t.scopes.flatMap { s -> s.nights.map { state.libraryId(t, s, it) } }
+                    val open = t.name in state.libraryOpen
+                    item(key = "t|" + t.name) {
+                        Row(Modifier.fillMaxWidth().clickable { state.libraryOpen = if (open) state.libraryOpen - t.name else state.libraryOpen + t.name },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            TriStateCheckbox(tri(ids, state.librarySelected), onClick = {
+                                state.librarySelected = if (ids.all { it in state.librarySelected }) state.librarySelected - ids.toSet() else state.librarySelected + ids
+                            })
+                            Text(if (open) "▾" else "▸", Modifier.width(18.dp))
+                            for (s in t.scopes.distinctBy { it.kind }) ScopeIcon(s.kind, 20.dp, Modifier.padding(end = 4.dp))
+                            Text(t.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text("${t.nights} night(s) · ${t.subs} subs · ${LibraryTree.minutes(t.seconds)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (open) for (s in t.scopes) {
+                        val sIds = s.nights.map { state.libraryId(t, s, it) }
+                        item(key = "s|${t.name}|${s.name}") {
+                            Row(Modifier.padding(start = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+                                TriStateCheckbox(tri(sIds, state.librarySelected), onClick = {
+                                    state.librarySelected = if (sIds.all { it in state.librarySelected }) state.librarySelected - sIds.toSet() else state.librarySelected + sIds
+                                })
+                                ScopeIcon(s.kind, 20.dp, Modifier.padding(end = 6.dp))
+                                Text(s.name, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                Text("${s.nights.size} night(s) · ${s.subs} subs · ${LibraryTree.minutes(s.seconds)}", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        for (n in s.nights) {
+                            val id = state.libraryId(t, s, n)
+                            item(key = "n|$id") {
+                                Row(Modifier.padding(start = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(id in state.librarySelected, onCheckedChange = { on ->
+                                        state.librarySelected = if (on) state.librarySelected + id else state.librarySelected - id
+                                    })
+                                    Text(n.night?.toString() ?: "No date", Modifier.width(110.dp))
+                                    Text(n.describe, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    if (n.filters.size > 1 || n.exposures.size > 1) Text("mixed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ArchiveDialog(state)
+}
+
+/** Where stacks are saved, and the folder AstroWizard picks them up from. */
+@Composable
+fun OutputFolders(state: AppState) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Stacks go to: " + state.batchOutput.ifBlank { "each object's own folder" }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = { pickFolder("Folder for stacks", state.batchOutput.takeIf { it.isNotBlank() }?.let(::File))?.let(state::chooseBatchOutput) }) { Text("Choose…") }
+            if (state.batchOutput.isNotBlank()) TextButton(onClick = { state.chooseBatchOutput(null) }) { Text("Reset") }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Also copy each stack's FITS for AstroWizard to: " + state.astroWizardFolder.ifBlank { "off" }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = { pickFolder("AstroWizard folder", state.astroWizardFolder.takeIf { it.isNotBlank() }?.let(::File))?.let(state::chooseAstroWizardFolder) }) { Text("Choose…") }
+            if (state.astroWizardFolder.isNotBlank()) TextButton(onClick = { state.chooseAstroWizardFolder(null) }) { Text("Off") }
+        }
+    }
+}
+
+/** Preview, progress and result of building a clean archive. */
+@Composable
+fun ArchiveDialog(state: AppState) {
+    val j = state.archiveJob ?: return
+    val p = j.plan
+    AlertDialog(
+        onDismissRequest = { state.cancelArchivePlan() },
+        title = { Text(if (j.finished) "Clean archive ready" else "Build a clean archive") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Into ${j.dest.path}")
+                Text("${p.items.size} files (%.1f GB): ${p.targets} objects, ${p.nights} nights, as Object\\Scope\\Date\\lights with darks, flats and bias beside them.".format(p.bytes / 1e9))
+                Text("Left out: ${p.duplicates} copies of the same sub, ${p.skippedStacks} stacks and failed subs.")
+                if (p.renamedTargets.isNotEmpty()) Text("Renamed: " + p.renamedTargets.entries.joinToString(", ") { "${it.key} → ${it.value}" } + " (edit ${state.targetNamesFile.name} in ${state.targetNamesFile.parent}).")
+                if (p.conflicts.isNotEmpty()) Text("${p.conflicts.size} files share a name with a different file; the first is kept, e.g. ${p.conflicts.first().second.path}.", color = MaterialTheme.colorScheme.error)
+                Text("The old archive is only read: nothing in it is moved, renamed or deleted.", fontWeight = FontWeight.SemiBold)
+                if (!j.running && !j.finished) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(j.link, onCheckedChange = { state.setArchiveLink(it) })
+                    Text("Link instead of copying (same drive only: no extra space, files copied where linking fails)", style = MaterialTheme.typography.bodySmall)
+                }
+                if (j.running || j.finished) {
+                    LinearProgressIndicator(progress = { if (p.items.isEmpty()) 1f else j.done.toFloat() / p.items.size }, modifier = Modifier.fillMaxWidth())
+                    Text("${j.done} of ${p.items.size}: ${j.linked} linked, ${j.copied} copied, ${j.existed} already there" + if (j.failed > 0) ", ${j.failed} failed" else "")
+                    j.firstProblem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                j.finished -> Button(onClick = { state.openArchive() }) { Text("Open it in the Library") }
+                !j.running -> Button(onClick = { state.runArchive() }, enabled = p.items.isNotEmpty()) { Text(if (j.link) "Link ${p.items.size} files" else "Copy ${p.items.size} files") }
+            }
+        },
+        dismissButton = { if (!j.running) TextButton(onClick = { state.cancelArchivePlan() }) { Text(if (j.finished) "Close" else "Cancel") } },
+    )
+}

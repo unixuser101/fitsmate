@@ -58,6 +58,8 @@ sealed interface Screen {
     data class Combine(val dir: File, val files: List<File>, val chosen: Set<String>) : Screen
     /** Stacking every target in the folder, one after another. */
     data object Batch : Screen
+    /** The open folder as object → telescope → night, with tick-boxes to stack any part. */
+    data object Library : Screen
     /** FITS files opened one by one (Open FITS files…, or "Open with" from Explorer). */
     data class Files(val files: List<File>, val index: Int, val back: Screen) : Screen
 }
@@ -145,12 +147,11 @@ class AppState {
 
     init { checkForUpdate() }
 
-    private fun task(block: suspend () -> Unit) {
+    private fun task(block: suspend () -> Unit): Job =
         scope.launch {
             busy = true; error = null
             try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { error = e.message ?: e.toString() } finally { busy = false }
         }
-    }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
     private suspend fun <T> scoped(block: (ScopeClient) -> T): T = withContext(Dispatchers.IO) {
@@ -255,6 +256,7 @@ class AppState {
         forgetAnalysis()
         prefs.setProperty("lastFolder", dir.path); savePrefs()
         sourceName = dir.path
+        libraryTree = emptyList(); librarySelected = emptySet(); libraryOpen = emptySet()
         rescan(Screen.Sessions)
         showLightsIfAny()
     }
@@ -899,9 +901,9 @@ class AppState {
     fun setCrop(c: app.fitsmate.core.stack.CropRect?) { stack.result?.let { r -> stack = stack.copy(crop = c?.clampTo(r.width, r.height), savedTo = null, savedFiles = emptyList()) } }
 
     /** The name the save dialog suggests. */
-    fun stackFileName(session: Session): String {
+    fun stackFileName(session: Session, title: String = session.title): String {
         val r = stack.result
-        val safe = session.title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
+        val safe = title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
         return "FitsMate_${safe}${if (r?.isMosaic == true) "_mosaic" else ""}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: ""}.fits"
     }
 
@@ -942,15 +944,26 @@ class AppState {
     var batchRunning by mutableStateOf(false)
     private var batchJob: Job? = null
 
-    /** The targets the batch would stack: light sets of the open folder grouped by target name. */
-    fun batchTargets(): List<Pair<String, List<Session>>> = sessions
-        .filter { it.kind == SessionKind.ASTRO && it.lightFrames.size >= 2 }
-        .groupBy { targetKey(it) }.values
-        .map { sets -> sets.first().title to sets.sortedBy { it.path } }
-        .sortedBy { it.first.lowercase() }
+    /**
+     * The stacks the batch would make: light sets of the open folder grouped by target, then split
+     * by filter and sub length so each stack is made of like subs. A sub found in more than one
+     * folder is used once.
+     */
+    fun batchTargets(): List<Pair<String, List<Session>>> {
+        val groups = app.fitsmate.core.BatchPlan.plan(sessions) { targetKey(it) }.groups
+        val splitTargets = groups.groupBy { it.target.lowercase() }.filterValues { it.size > 1 }.keys
+        return groups.map { g ->
+            val name = if (g.target.lowercase() in splitTargets && g.label.isNotEmpty()) "${g.target} (${g.label})" else g.target
+            name to g.sets.sortedBy { it.path }
+        }
+    }
+
+    /** How many subs the batch skips because the same file is in another folder too. */
+    fun batchDuplicates(): Int = app.fitsmate.core.BatchPlan.plan(sessions) { targetKey(it) }.duplicateSubs
 
     /** Where a target's batch stack is saved: its Target folder in the suggested layout, else beside its first set. */
-    private fun batchFolder(sets: List<Session>): File? {
+    private fun batchFolder(sets: List<Session>, title: String = sets.first().title): File? {
+        if (batchOutput.isNotBlank()) return File(batchOutput, app.fitsmate.core.FolderScheme.clean(title.substringBefore(" (").ifBlank { title })).apply { mkdirs() }
         val c = client as? FileScopeClient ?: return null
         val first = c.fileOf(sets.first().path)
         val scheme = app.fitsmate.core.FolderScheme.parse(sets.first().path)
@@ -987,11 +1000,15 @@ class AppState {
                         val used = item.sets.sumOf { stackFrames(it).size }
                         if (used < 2) { update { it.copy(status = "Skipped: fewer than 2 good subs", done = true) }; continue }
                         update { it.copy(status = "Stacking $used subs from ${item.sets.size} set(s)") }
-                        val ok = runStack(item.sets.first().title, item.sets, emptyList(), showWindow = false)
+                        val ok = runStack(item.target, item.sets, emptyList(), showWindow = false)
                         if (!ok) { update { it.copy(status = "Failed: ${stack.error ?: "no image"}", done = true) }; if (cancelFlag) break else continue }
-                        val dir = batchFolder(item.sets) ?: throw IOException("Batch saving needs a folder on this PC.")
-                        val name = stackFileName(item.sets.first()).let { n -> if (File(dir, n).exists()) n.substringBeforeLast('.') + "_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + ".fits" else n }
+                        val dir = batchFolder(item.sets, item.target) ?: throw IOException("Batch saving needs a folder on this PC.")
+                        val name = stackFileName(item.sets.first(), item.target).let { n -> if (File(dir, n).exists()) n.substringBeforeLast('.') + "_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + ".fits" else n }
                         val fits = writeStack(File(dir, name))
+                        if (fits != null && astroWizardFolder.isNotBlank()) io {
+                            runCatching { fits.copyTo(File(File(astroWizardFolder).apply { mkdirs() }, fits.name), overwrite = true) }
+                                .onFailure { e -> scope.launch { logLine("Could not copy to the AstroWizard folder: ${e.message}") } }
+                        }
                         val r = stack.result
                         update { it.copy(status = "Done: ${r?.stacked} subs, %.0f min".format((r?.totalExposure ?: 0.0) / 60), done = true, ok = true, output = fits?.path) }
                     } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1021,7 +1038,8 @@ class AppState {
             is Screen.Detail -> Screen.Sessions
             Screen.Sessions -> { disconnect(); Screen.Connect }
             Screen.Connect -> Screen.Connect
-            Screen.Batch -> if (batchRunning) s else Screen.Sessions
+            Screen.Batch -> if (batchRunning) s else if (libraryTree.isNotEmpty() && client != null) Screen.Library else Screen.Sessions
+            Screen.Library -> Screen.Sessions
             is Screen.Combine -> if (stack.running) s else { stack = StackJob(); Screen.Connect }
         }
     }
@@ -1033,6 +1051,145 @@ class AppState {
         disconnect()
         screen = Screen.Connect
     }
+    // ---- Library: the archive as object → telescope → night, and building a clean archive ----
+
+    /** Ticked nights in the Library, as [libraryId]s. */
+    var librarySelected by mutableStateOf<Set<String>>(emptySet())
+    /** Objects opened in the Library tree. */
+    var libraryOpen by mutableStateOf<Set<String>>(emptySet())
+    var libraryTree by mutableStateOf<List<app.fitsmate.core.LibraryTree.Target>>(emptyList())
+
+    fun libraryId(t: app.fitsmate.core.LibraryTree.Target, s: app.fitsmate.core.LibraryTree.Scope, n: app.fitsmate.core.LibraryTree.Night) = "${t.name}|${s.name}|${n.id}"
+
+    /** Opens the Library for the open folder, working out each set's telescope first (one header each). */
+    fun openLibrary() = task {
+        val sets = sessions.filter { it.kind == SessionKind.ASTRO && it.lightFrames.isNotEmpty() }
+        sets.forEach { identifyScope(it) }
+        libraryTree = withContext(Dispatchers.Default) { app.fitsmate.core.LibraryTree.build(sessions, ::targetKey) { scopes[it.path] } }
+        librarySelected = librarySelected.filter { id -> libraryTree.any { t -> t.scopes.any { s -> s.nights.any { libraryId(t, s, it) == id } } } }.toSet()
+        screen = Screen.Library
+    }
+
+    /** The ticked nights as batch targets: one stack per object, from every ticked night and scope. */
+    fun librarySelection(): List<Pair<String, List<Session>>> = libraryTree.mapNotNull { t ->
+        val sets = t.scopes.flatMap { s -> s.nights.filter { libraryId(t, s, it) in librarySelected }.flatMap { it.sets } }
+        if (sets.sumOf { it.lightFrames.size } < 2) null else t.name to sets
+    }
+
+    fun stackLibrarySelection() = startBatch(librarySelection())
+
+    // Where batch and Library stacks go. Empty: in each target's folder, as before.
+    var batchOutput by mutableStateOf(prefs.getProperty("batchOutput", ""))
+        private set
+    /** A folder AstroWizard watches: each finished stack's FITS is also copied there. */
+    var astroWizardFolder by mutableStateOf(prefs.getProperty("astroWizardFolder", ""))
+        private set
+
+    fun chooseBatchOutput(f: File?) { batchOutput = f?.path ?: ""; prefs.setProperty("batchOutput", batchOutput); savePrefs() }
+    fun chooseAstroWizardFolder(f: File?) { astroWizardFolder = f?.path ?: ""; prefs.setProperty("astroWizardFolder", astroWizardFolder); savePrefs() }
+
+    /** Target names to correct when building an archive, one "from = to" per line. */
+    val targetNamesFile: File get() = File(home, "target-names.txt").also { f ->
+        if (!f.exists()) runCatching {
+            f.writeText("# Target names to correct when FitsMate builds a clean archive: wrong = right\n" +
+                "# The sub files keep their names; only the target folder changes.\nNGC 7032 = NGC 7023\n")
+        }
+    }
+
+    data class ArchiveJob(
+        val dest: File,
+        val plan: app.fitsmate.core.ArchivePlan.Plan,
+        val link: Boolean,
+        val running: Boolean = false,
+        val done: Int = 0,
+        val linked: Int = 0,
+        val copied: Int = 0,
+        val existed: Int = 0,
+        val failed: Int = 0,
+        val firstProblem: String? = null,
+        val finished: Boolean = false,
+    )
+
+    var archiveJob by mutableStateOf<ArchiveJob?>(null)
+
+    /** Works out what a clean archive in [dest] would hold. Nothing is written yet. */
+    fun planArchive(dest: File) = task {
+        val c = client as? FileScopeClient ?: throw IOException("Open the old archive folder on this PC first.")
+        val root = c.fileOf("/").canonicalFile
+        val d = dest.canonicalFile
+        if (d.path.startsWith(root.path + File.separator) || d == root) throw IOException("Choose a folder outside ${root.path}, so the old archive stays as it is.")
+        val sets = sessions.filter { it.kind == SessionKind.ASTRO && it.lightFrames.isNotEmpty() }
+        sets.forEach { identifyScope(it) }
+        val aliases = io { app.fitsmate.core.ArchivePlan.parseAliases(runCatching { targetNamesFile.readText() }.getOrDefault("")) }
+        val plan = withContext(Dispatchers.Default) {
+            app.fitsmate.core.ArchivePlan.plan(sessions, aliases) { app.fitsmate.core.ArchivePlan.scopeFolder(scopes[it.path]) }
+        }
+        val sameDrive = io { runCatching { java.nio.file.Files.getFileStore(root.toPath()) == java.nio.file.Files.getFileStore((d.takeIf { it.exists() } ?: d.parentFile).toPath()) }.getOrDefault(false) }
+        archiveJob = ArchiveJob(d, plan, link = sameDrive)
+    }
+
+    fun setArchiveLink(link: Boolean) { archiveJob = archiveJob?.takeIf { !it.running }?.copy(link = link) ?: archiveJob }
+
+    fun cancelArchivePlan() { if (archiveJob?.running != true) archiveJob = null }
+
+    /**
+     * Fills the clean archive: each file is hard-linked (same drive, no extra space) or copied.
+     * The old archive is only read. A file already there with the same size is left alone, so a
+     * stopped run can be started again. Writes the plan as a CSV beside the new folders.
+     */
+    fun runArchive() {
+        val job = archiveJob ?: return
+        if (job.running) return
+        val c = client as? FileScopeClient ?: return
+        archiveJob = job.copy(running = true)
+        scope.launch {
+            var j = archiveJob!!
+            withContext(Dispatchers.IO) {
+                j.dest.mkdirs()
+                runCatching {
+                    File(j.dest, "fitsmate-archive-plan.csv").printWriter().use { w ->
+                        w.println("source,archive,bytes")
+                        fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
+                        for (i in j.plan.items) w.println(q(c.fileOf(i.source.path).path) + "," + q(i.relativePath) + "," + i.source.size)
+                    }
+                }
+                for ((n, item) in j.plan.items.withIndex()) {
+                    val src = c.fileOf(item.source.path).toPath()
+                    val out = File(j.dest, item.relativePath.replace('/', File.separatorChar)).toPath()
+                    try {
+                        if (java.nio.file.Files.exists(out)) {
+                            if (java.nio.file.Files.size(out) == item.source.size) j = j.copy(existed = j.existed + 1)
+                            else throw IOException("${out.fileName} is already in the archive with a different size.")
+                        } else {
+                            java.nio.file.Files.createDirectories(out.parent)
+                            val linked = j.link && runCatching { java.nio.file.Files.createLink(out, src) }.isSuccess
+                            if (linked) j = j.copy(linked = j.linked + 1)
+                            else {
+                                java.nio.file.Files.copy(src, out, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES)
+                                j = j.copy(copied = j.copied + 1)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        j = j.copy(failed = j.failed + 1, firstProblem = j.firstProblem ?: "${item.source.name}: ${e.message ?: e}")
+                    }
+                    j = j.copy(done = n + 1)
+                    if (n % 50 == 0 || n == j.plan.items.lastIndex) { val snap = j; withContext(Dispatchers.Main) { archiveJob = snap } }
+                }
+            }
+            archiveJob = j.copy(running = false, finished = true)
+        }
+    }
+
+    /** Opens the finished archive in FitsMate, straight into the Library. */
+    fun openArchive() {
+        val d = archiveJob?.dest ?: return
+        archiveJob = null
+        scope.launch {
+            openLocal(d).join()
+            openLibrary()
+        }
+    }
+
 }
 
 fun argbToImage(argb: IntArray, w: Int, h: Int): ImageBitmap {
