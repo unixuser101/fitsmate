@@ -16,7 +16,6 @@ colour, so you can keep adding data to a target for as long as you like.
 
 <p align="center"><img src="docs/images/any-night-any-scope.svg" alt="Subs from a Seestar S50 and a DWARF mini on different nights combine into one stack" width="820"></p>
 
-
 ## Download
 
 The [latest release](../../releases/latest) is rebuilt on every change.
