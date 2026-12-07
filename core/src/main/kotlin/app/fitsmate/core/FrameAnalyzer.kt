@@ -79,7 +79,9 @@ class FrameAnalyzer(
                 fwhms += f * lum.scale; ratios += r; fluxes += flux
             }
         }
-        val bgMedian = median(bgMap.map { it.toDouble() })
+        // The map is smooth, so a strided sample gives the same median without boxing millions of values.
+        val stride = max(1, bgMap.size / 100_000)
+        val bgMedian = median(List((bgMap.size + stride - 1) / stride) { bgMap[it * stride].toDouble() })
         return FrameMetrics(
             stars = fwhms.size,
             fwhm = if (fwhms.isEmpty()) Double.NaN else median(fwhms),

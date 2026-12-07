@@ -79,6 +79,8 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import app.fitsmate.core.DwarfNames
+import app.fitsmate.core.FileKind
+import app.fitsmate.core.fileKindOf
 import app.fitsmate.core.RemoteEntry
 import app.fitsmate.core.Session
 import app.fitsmate.core.SessionKind
@@ -321,7 +323,8 @@ fun DetailScreen(state: AppState, session: Session) {
                 if (session.kind == SessionKind.ASTRO) Text(dark?.let { "Matching dark: $it" } ?: "Matching dark: none found for these settings.", style = MaterialTheme.typography.bodySmall)
                 if (session.lightFrames.isNotEmpty()) {
                     val marked = session.lightFrames.count { it.path in state.badFrames }
-                    Button(onClick = { state.screen = Screen.Review(session, 0) }) { Text("Review ${session.lightFrames.size} light frames" + if (marked > 0) " ($marked marked bad)" else "") }
+                    Button(onClick = { state.reviewAndAnalyse(session) }) { Text("Find bad subs: analyse ${session.lightFrames.size} light frames") }
+                    OutlinedButton(onClick = { state.screen = Screen.Review(session, 0) }) { Text("Review ${session.lightFrames.size} light frames" + if (marked > 0) " ($marked marked bad)" else "") }
                     OutlinedButton(onClick = { state.openStack(session) }, enabled = state.stackFrames(session).size >= 2) { Text("Stack ${state.stackFrames(session).size} good frames") }
                 }
                 OutlinedButton(onClick = { state.selected = setOf(session.path); pickFolder("Copy to…", state.lastDestination)?.let { state.copySelected(it, false) } }) { Text("Copy this session to a folder…") }
@@ -356,8 +359,11 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
     )
     Page("${session.title}: frame ${i + 1} of ${frames.size}", state, actions = {
         val a = state.analysing
-        if (a != null) { Text("Analysing ${a.first + 1}/${a.second}"); TextButton(onClick = { state.stopAnalysing() }) { Text("Stop") } }
-        else TextButton(onClick = { state.analyse(session) }) { Text("Analyse all") }
+        if (a != null) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Text("  Analysing ${a.first + 1} of ${a.second}")
+            TextButton(onClick = { state.stopAnalysing() }) { Text("Stop") }
+        } else Button(onClick = { state.analyse(session) }) { Text("Analyse all ${frames.size} subs") }
         TextButton(onClick = { pickSaveFile("Save report", "FitsMate frames - ${session.title}.csv")?.let { state.saveCsv(session, it) } }) { Text("Save CSV") }
         TextButton(onClick = { confirm = true }, enabled = marked > 0) { Text("Delete $marked marked") }
     }) { mod ->
@@ -414,6 +420,11 @@ fun FilesScreen(state: AppState, files: List<File>, index: Int) {
     LaunchedEffect(Unit) { focus.requestFocus() }
     val title = if (files.size > 1) "${file.name} (${i + 1} of ${files.size})" else file.name
     Page(title, state, actions = {
+        if (files.size >= 2) Button(onClick = { state.analyseFiles(files) }, enabled = !state.busy) { Text("Analyse these ${files.size} subs") }
+        else {
+            val siblings = remember(file.path) { file.absoluteFile.parentFile?.listFiles { f -> f.isFile && fileKindOf(f.name) == FileKind.FITS }.orEmpty().sortedBy { it.name } }
+            if (siblings.size >= 2) Button(onClick = { state.analyseFiles(siblings) }, enabled = !state.busy) { Text("Analyse all ${siblings.size} subs in this folder") }
+        }
         TextButton(onClick = { showHeader = !showHeader }) { Text(if (showHeader) "Image" else "FITS header") }
         TextButton(onClick = { state.openFiles(pickFitsFiles(file.parentFile)) }) { Text("Open…") }
     }) { mod ->

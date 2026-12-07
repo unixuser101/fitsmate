@@ -70,3 +70,10 @@ tasks.register<JavaExec>("demo") {
     mainClass.set("app.fitsmate.desktop.DemoKt")
     args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path)
 }
+
+// The same subs in a folder the user named themselves, opened as on a Windows PC.
+tasks.register<JavaExec>("demoPlainFolder") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("app.fitsmate.desktop.DemoPlainFolderKt")
+    args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path)
+}
