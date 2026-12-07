@@ -1061,6 +1061,20 @@ class AppState {
 
     fun libraryId(t: app.fitsmate.core.LibraryTree.Target, s: app.fitsmate.core.LibraryTree.Scope, n: app.fitsmate.core.LibraryTree.Night) = "${t.name}|${s.name}|${n.id}"
 
+    /** The archive the Library opens straight into, remembered from last time. */
+    var libraryRoot by mutableStateOf(prefs.getProperty("libraryRoot")?.let(::File)?.takeIf { it.isDirectory })
+        private set
+
+    /** Opens [dir] as the archive and goes straight to its Library. */
+    fun openLibraryAt(dir: File) {
+        libraryRoot = dir
+        prefs.setProperty("libraryRoot", dir.path); savePrefs()
+        scope.launch {
+            openLocal(dir).join()
+            if (error == null) openLibrary()
+        }
+    }
+
     /** Opens the Library for the open folder, working out each set's telescope first (one header each). */
     fun openLibrary() = task {
         val sets = sessions.filter { it.kind == SessionKind.ASTRO && it.lightFrames.isNotEmpty() }
@@ -1184,10 +1198,7 @@ class AppState {
     fun openArchive() {
         val d = archiveJob?.dest ?: return
         archiveJob = null
-        scope.launch {
-            openLocal(d).join()
-            openLibrary()
-        }
+        openLibraryAt(d)
     }
 
 }

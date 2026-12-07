@@ -236,6 +236,15 @@ fun ConnectScreen(state: AppState) {
                 FilterChip(selected = state.host == "10.0.0.1", onClick = { state.host = "10.0.0.1" }, label = { Text("Seestar hotspot 10.0.0.1") })
             }
             HorizontalDivider()
+            Text("Library", style = MaterialTheme.typography.titleMedium)
+            Text("Your image archive on this PC as object → telescope → night. Tick what to stack, or build a clean archive from it.",
+                style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                state.libraryRoot?.let { f -> Button(onClick = { state.openLibraryAt(f) }, enabled = !state.busy) { Text("Open Library: ${f.path}") } }
+                if (state.libraryRoot == null) Button(onClick = { pickFolder("Your archive folder (for example D:\\Astronomy\\Star Data)", state.lastFolder)?.let(state::openLibraryAt) }, enabled = !state.busy) { Text("Open Library…") }
+                else OutlinedButton(onClick = { pickFolder("Your archive folder", state.libraryRoot)?.let(state::openLibraryAt) }, enabled = !state.busy) { Text("Another archive…") }
+            }
+            HorizontalDivider()
             Text("Or work on copies already on this computer or a USB drive:", style = MaterialTheme.typography.bodyMedium)
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -288,7 +297,10 @@ fun Thumb(state: AppState, entry: RemoteEntry?, modifier: Modifier) {
 @Composable
 fun SessionsScreen(state: AppState) {
     val shown = state.sessions.filter { matches(state.filter, it) }
-    Page(state.sourceName, state, actions = { TextButton(onClick = { state.refresh() }) { Text("Refresh") } }) { mod ->
+    Page(state.sourceName, state, actions = {
+        if (state.isLocal) TextButton(onClick = { state.openLibrary() }, enabled = !state.busy) { Text("Library") }
+        TextButton(onClick = { state.refresh() }) { Text("Refresh") }
+    }) { mod ->
         Column(mod.fillMaxSize()) {
             if (state.selected.isEmpty() && state.sessions.count { it.kind == SessionKind.ASTRO && it.lightFrames.isNotEmpty() } >= 2)
                 Text("To combine nights or folders into one stack, tick them and press Stack together.", style = MaterialTheme.typography.bodySmall,

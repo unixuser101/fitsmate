@@ -60,7 +60,9 @@ stacked as one.
 
 ### Library and clean archive (Windows)
 
-For an archive that grew by hand over many nights. Open the folder, then press **Library**.
+For an archive that grew by hand over many nights. On the first screen, press **Open Library…** and
+choose the archive folder. Next time, **Open Library: <folder>** goes straight back to it. With a folder
+already open, **Library** is at the top right.
 
 - Every object is listed with the telescopes that shot it and the nights under each one. Each
   night shows its sub count, sub length, filter and integration time.
