@@ -137,7 +137,7 @@ jobs:
 
           Star Archive guide: https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/star-archive.md
           What's new: https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/whats-new.md
-          Full feature list: https://github.com/${GITHUB_REPOSITORY}#features" \
+          Overview: https://github.com/${GITHUB_REPOSITORY}#readme" \
             --latest
           # Screenshots from the desktop check, kept apart from the downloads.
           gh release delete ci-screenshots --yes --cleanup-tag || true
