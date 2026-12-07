@@ -14,6 +14,9 @@ later all go into the same stack. FitsMate checks each set for bad subs on its o
 the stars (whatever the pixel scale, rotation or sensor flip), and matches their brightness and
 colour, so you can keep adding data to a target for as long as you like.
 
+<p align="center"><img src="docs/images/stack-two-scopes.png" alt="The Stack screen with an S50 night and a DWARF mini night of M45 stacked together" width="820"><br>
+<em>An S50 night and a DWARF mini night of M45 stacked together. Each set's bad subs are listed above the stack.</em></p>
+
 ## Download
 
 The [latest release](../../releases/latest) is rebuilt on every change.
