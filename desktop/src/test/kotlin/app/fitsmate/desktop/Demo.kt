@@ -114,7 +114,12 @@ fun main(args: Array<String>) {
                     val jpg = File(out.parentFile, "test stack.jpg")
                     val back = out.inputStream().buffered().use { app.fitsmate.core.Fits.readImage(it) }
                     val img = javax.imageio.ImageIO.read(jpg)
-                    val ok = back.width == r.width * 3 / 4 && back.height == r.height * 3 / 4 && img.width == back.width && img.height == back.height
+                    val logFile = File(out.parentFile, "test stack_log.txt")
+                    val logText = if (logFile.isFile) logFile.readText() else ""
+                    println("STACK LOG (${state.stackLog.size} lines, window shown=${state.showStackLog}):\n$logText")
+                    val logOk = state.showStackLog && listOf("Calibrated", "Matched stars", "Combining", "Stacked", "Saved").all { it in logText } && state.lastStackLogFile.isFile
+                    println("STACK LOG OK: $logOk")
+                    val ok = logOk && back.width == r.width * 3 / 4 && back.height == r.height * 3 / 4 && img.width == back.width && img.height == back.height
                     println("SAVE CHECK: fits ${back.width}x${back.height} jpg ${img.width}x${img.height} auto=${st.autoCrop} ok=$ok notice=${state.notice}")
                     state.notice = null
                     if (!ok) exitProcess(1)
