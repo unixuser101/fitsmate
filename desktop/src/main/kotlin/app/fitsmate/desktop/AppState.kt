@@ -450,8 +450,8 @@ class AppState {
                     flagReasons.putAll(r.reasons)
                     setBad(badFrames + r.reasons.keys)
                     notice = ("Measured ${seq.size} frames. Typical: FWHM %.2f px, b/a %.2f, %.0f stars. Flagged %d and left them out of the stack (shown in red). " +
-                        "Your files are not touched. Check them, and press B or Put all back for any you want to keep."
-                        .format(r.medianFwhm, r.medianRoundness, r.medianStars, r.reasons.size)) + problems
+                        "Your files are not touched. Check them, and press B or Put all back for any you want to keep.")
+                        .format(r.medianFwhm, r.medianRoundness, r.medianStars, r.reasons.size) + problems
                 } else {
                     error = "None of the ${frames.size} frames could be measured.$problems"
                 }
