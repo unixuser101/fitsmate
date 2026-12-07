@@ -268,6 +268,16 @@ object SequenceFlagger {
         val minFramesForZ: Int = 8,
     )
 
+    /** How strict the flagging is. Medium is the default; the numbers are the thresholds above. */
+    enum class Strictness(val label: String, val thresholds: Thresholds, val describe: String) {
+        GENTLE("Gentle", Thresholds(fwhmZ = 5.0, roundnessMin = 0.6, roundnessZ = 5.0, backgroundZ = 6.0, starsZ = 5.0, starsFraction = 0.4),
+            "Only clear failures: FWHM z over 5, b/a under 0.60, sky z over 6, under 40% of the usual stars."),
+        MEDIUM("Medium", Thresholds(),
+            "FWHM z over 3, b/a under 0.75, sky z over 3.5, star z under -3 or under 65% of the usual stars."),
+        RUTHLESS("Ruthless", Thresholds(fwhmZ = 2.0, roundnessMin = 0.85, roundnessZ = 2.0, backgroundZ = 2.5, starsZ = 2.0, starsFraction = 0.8),
+            "Keeps only the best: FWHM z over 2, b/a under 0.85, sky z over 2.5, star z under -2 or under 80% of the usual stars."),
+    }
+
     data class Result(val reasons: Map<String, List<String>>, val medianFwhm: Double, val medianStars: Double, val medianRoundness: Double)
 
     fun modifiedZ(values: List<Double>): List<Double> {

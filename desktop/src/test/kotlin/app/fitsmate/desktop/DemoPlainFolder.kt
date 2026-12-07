@@ -47,7 +47,18 @@ fun main(args: Array<String>) {
                 while (state.analysing != null) delay(200)
                 println("NOTICE: ${state.notice} ERROR: ${state.error}")
                 println("METRICS: ${state.metrics.size} FLAGGED: ${state.flagReasons.keys.map { it.substringAfterLast('/') }}")
-                val folderOk = s.kind == app.fitsmate.core.SessionKind.ASTRO && state.metrics.size == 16
+                val noticeOk = state.notice?.contains("%") == false
+                val counts = app.fitsmate.core.SequenceFlagger.Strictness.entries.associateWith { st ->
+                    state.changeStrictness(s, st); state.stackFrames(s).size
+                }
+                println("STRICTNESS (subs kept): $counts")
+                state.changeStrictness(s, app.fitsmate.core.SequenceFlagger.Strictness.RUTHLESS)
+                state.notice = null
+                shot("plain-2b-ruthless")
+                state.changeStrictness(s, app.fitsmate.core.SequenceFlagger.Strictness.MEDIUM)
+                val strictOk = counts.values.toList().let { it[0] >= it[1] && it[1] >= it[2] }
+                val folderOk = s.kind == app.fitsmate.core.SessionKind.ASTRO && state.metrics.size == 16 && noticeOk && strictOk
+                println("NOTICE OK: $noticeOk STRICT OK: $strictOk")
                 shot("plain-2-analysed")
                 state.notice = null
                 shot("plain-3-review")
@@ -61,8 +72,30 @@ fun main(args: Array<String>) {
                 while (state.analysing != null || state.busy) delay(200)
                 println("FILES NOTICE: ${state.notice} ERROR: ${state.error} METRICS: ${state.metrics.size}")
                 val filesOk = state.metrics.size == 16
-                println(if (folderOk && filesOk) "PLAIN FOLDER CHECK: OK" else "PLAIN FOLDER CHECK: FAILED")
-                exitProcess(if (folderOk && filesOk) 0 else 1)
+                state.notice = null
+                shot("plain-5-table")
+                // Leaving subs out of the stack and putting them all back touches no files.
+                val s2 = state.sessions.first()
+                s2.lightFrames.take(3).forEach { if (it.path !in state.badFrames) state.toggleBad(it.path) }
+                val leftOut = state.stackFrames(s2).size
+                state.putAllBack(s2)
+                val putBackOk = leftOut == 13 && state.stackFrames(s2).size == 16 && lights.listFiles()!!.count { it.isFile } == 16
+                println("PUT BACK CHECK: leftOut=$leftOut after=${state.stackFrames(s2).size} ok=$putBackOk")
+                // Removing a left-out frame from a PC folder must not delete it for good.
+                val victim = s2.lightFrames.sortedBy { it.name }.first()
+                if (victim.path !in state.badFrames) state.toggleBad(victim.path)
+                state.badFrames.filter { it != victim.path }.forEach { state.toggleBad(it) }
+                state.deleteBad(s2)
+                delay(500)
+                while (state.busy) delay(200)
+                println("REMOVE NOTICE: ${state.notice} ERROR: ${state.error}")
+                val gone = !File(lights, victim.name).exists()
+                val kept = File(lights, "rejected/${victim.name}").exists() || (state.notice ?: "").contains("Recycle Bin")
+                val removeOk = gone && kept
+                println("REMOVE CHECK: gone=$gone kept=$kept")
+                val ok = folderOk && filesOk && removeOk && putBackOk
+                println(if (ok) "PLAIN FOLDER CHECK: OK" else "PLAIN FOLDER CHECK: FAILED")
+                exitProcess(if (ok) 0 else 1)
             }
         }
     }
