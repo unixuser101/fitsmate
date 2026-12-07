@@ -297,6 +297,7 @@ fun SessionsScreen(state: AppState) {
                         Box {
                             Thumb(state, s.thumbnail, Modifier.fillMaxWidth().aspectRatio(4f / 3f))
                             Checkbox(sel, { state.toggleSelected(s) }, Modifier.align(Alignment.TopEnd))
+                            if (s.lightFrames.isNotEmpty()) ScopeBadge(state, s, onImage = true, modifier = Modifier.align(Alignment.TopStart).padding(6.dp))
                         }
                         Column(Modifier.padding(10.dp)) {
                             Text(s.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -541,6 +542,13 @@ fun StackScreen(state: AppState, session: Session) {
         Row(mod.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.width(440.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val total = state.stackFrameCount(session)
+                // The telescopes going into this stack, at a glance.
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val ins = state.stackSessions(session)
+                    for (o in ins) LaunchedEffect(o.path) { state.identifyScope(o) }
+                    val kinds = ins.mapNotNull { state.scopes[it.path] }.distinct()
+                    for (k in kinds) ScopeBadge(state, ins.first { state.scopes[it.path] == k }, 34.dp)
+                }
                 Text("$total frames (subs you left out in the reviewer are not used).", style = MaterialTheme.typography.titleSmall)
                 Text("Subtracts the matching dark, debayers, aligns on the stars (rotation, mosaics, other telescopes), matches brightness and colour, weights by noise and rejects outliers such as satellite trails and hot pixels.", style = MaterialTheme.typography.bodySmall)
                 Text("Rejection method", style = MaterialTheme.typography.titleSmall)
@@ -553,8 +561,10 @@ fun StackScreen(state: AppState, session: Session) {
                 @Composable
                 fun setRow(o: Session) = Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(o.path in state.stackExtra, { state.stackExtra = if (it) state.stackExtra + o.path else state.stackExtra - o.path }, enabled = !st.running)
+                    ScopeIcon(state.scopes[o.path]?.kind ?: app.fitsmate.core.ScopeIdentity.Kind.OTHER, 26.dp, Modifier.padding(end = 6.dp))
+                    LaunchedEffect(o.path) { state.identifyScope(o) }
                     Column {
-                        Text(o.title + (o.info.takenAt?.format(dateFormat)?.let { " · $it" } ?: "") + " · ${state.stackFrames(o).size} frames", style = MaterialTheme.typography.bodyMedium)
+                        Text((state.scopes[o.path]?.label?.let { "$it · " } ?: "") + o.title + (o.info.takenAt?.format(dateFormat)?.let { " · $it" } ?: "") + " · ${state.stackFrames(o).size} frames", style = MaterialTheme.typography.bodyMedium)
                         Text(o.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -856,7 +866,8 @@ fun SetChecks(state: AppState, session: Session, stacking: Boolean) {
             "${c.leftOut} of ${c.total} left out" + (if (!why.isNullOrEmpty()) " ($why)" else "") + (if (c.failed > 0) ", ${c.failed} unreadable" else "")
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(170.dp))
+            ScopeIcon(state.scopes[o.path]?.kind ?: app.fitsmate.core.ScopeIdentity.Kind.OTHER, 22.dp, Modifier.padding(end = 6.dp))
+            Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(150.dp))
             Text(detail, style = small, modifier = Modifier.weight(1f),
                 color = if (c != null && c.leftOut > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = { state.screen = Screen.Review(o, 0, back = state.screen) }, enabled = !stacking) { Text("Review") }

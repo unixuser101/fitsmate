@@ -434,7 +434,7 @@ class AppState {
     /** Another folder or telescope: paths are relative to it, so earlier numbers no longer apply. */
     private fun forgetAnalysis() {
         analyseJob?.cancel()
-        metrics.clear(); flagReasons.clear(); setChecks.clear()
+        metrics.clear(); flagReasons.clear(); setChecks.clear(); scopes.clear()
         autoChecked = emptySet()
     }
 
@@ -557,6 +557,20 @@ class AppState {
 
     /** The last analysis of each set (session path), shown on the Stack screen. */
     val setChecks = mutableStateMapOf<String, SetCheck>()
+    /** Which telescope took each set (session path), for the picture beside it. */
+    val scopes = mutableStateMapOf<String, app.fitsmate.core.ScopeIdentity.Scope?>()
+
+    /** Works out [session]'s telescope once: folder name, else the first sub's header (local only), else sub names. */
+    suspend fun identifyScope(session: Session): app.fitsmate.core.ScopeIdentity.Scope? {
+        if (session.path in scopes) return scopes[session.path]
+        val header = (client as? FileScopeClient)?.let { c ->
+            session.lightFrames.firstOrNull()?.let { e -> withContext(Dispatchers.IO) { runCatching { c.fileOf(e.path).inputStream().buffered().use { Fits.readHeader(it) } }.getOrNull() } }
+        }
+        val id = app.fitsmate.core.ScopeIdentity.of(session, header)
+        scopes[session.path] = id
+        return id
+    }
+
     /** Sets already checked automatically, so a stopped or failed check isn't restarted on its own. */
     private var autoChecked = emptySet<String>()
 

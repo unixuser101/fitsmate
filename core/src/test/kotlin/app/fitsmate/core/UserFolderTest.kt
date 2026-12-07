@@ -157,3 +157,17 @@ class FolderSchemeTest {
         assertEquals("M 31/DwarfMini/2026-12-02/darks", where["dark_exp_15.000000_gain_60_bin_1_17C_stack_20.fits"])
     }
 }
+
+class ScopeIdentityTest {
+    private fun s(path: String, vararg names: String) = Session(path, SessionKind.ASTRO, FolderInfo(), names.map { RemoteEntry("$path/$it", false, 10, 0) })
+
+    @Test
+    fun fromFolderHeaderOrNames() {
+        assertEquals(ScopeIdentity.Scope(ScopeIdentity.Kind.SEESTAR, "S50"), ScopeIdentity.of(s("/M31/S50/2026-12-02/lights", "a.fits", "b.fits")))
+        assertEquals(ScopeIdentity.Kind.DWARF, ScopeIdentity.of(s("/M31/DwarfMini/2026-12-03", "a.fits"))?.kind)
+        assertEquals(ScopeIdentity.Kind.SEESTAR, ScopeIdentity.of(s("/M 45_sub", "Light_M 45_10.0s_IRCUT_20241230-203015.fit"))?.kind)
+        assertEquals(ScopeIdentity.Kind.DWARF, ScopeIdentity.of(s("/DWARF_RAW_M45", "M45_10s80_Astro_20241230-203015123_9C.fits"))?.kind)
+        assertEquals(ScopeIdentity.Kind.OTHER, ScopeIdentity.of(s("/M31/Redcat/2026-12-03", "a.fits"))?.kind)
+        assertEquals(null, ScopeIdentity.of(s("/stuff", "a.fits")))
+    }
+}
