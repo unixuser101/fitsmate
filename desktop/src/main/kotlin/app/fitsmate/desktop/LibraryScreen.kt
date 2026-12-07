@@ -9,6 +9,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,10 +49,11 @@ private fun tri(ids: List<String>, chosen: Set<String>) = when (ids.count { it i
 fun LibraryScreen(state: AppState) {
     val tree = state.libraryTree
     val picked = state.librarySelection()
-    Page("Library: ${state.sourceName}", state, actions = {
+    Page("Library", state, actions = {
         TextButton(onClick = { state.openLibrary() }) { Text("Refresh") }
     }) { mod ->
         Column(mod.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Reading: ${state.archiveSource?.path ?: state.sourceName}", fontWeight = FontWeight.SemiBold)
             Text("${tree.size} objects · ${tree.sumOf { it.nights }} nights · ${tree.sumOf { it.subs }} subs · ${LibraryTree.minutes(tree.sumOf { it.seconds })}. " +
                 "Stacks, failed subs and copies of the same sub are left out.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -61,7 +67,7 @@ fun LibraryScreen(state: AppState) {
                 }
                 if (state.librarySelected.isNotEmpty()) TextButton(onClick = { state.librarySelected = emptySet() }) { Text("Clear") }
                 Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = { pickFolder("Folder for the clean archive (outside this one)")?.let(state::planArchive) }, enabled = state.isLocal) { Text("Build clean archive…") }
+                OutlinedButton(onClick = { state.startArchive() }, enabled = state.isLocal) { Text("Build clean archive…") }
             }
             OutputFolders(state)
             HorizontalDivider()
@@ -131,9 +137,37 @@ fun OutputFolders(state: AppState) {
     }
 }
 
+/** Where the clean archive goes: from the open folder to a new folder, chosen before the preview. */
+@Composable
+fun ArchiveSetupDialog(state: AppState) {
+    val dest = state.archiveDest ?: return
+    val src = state.archiveSource
+    AlertDialog(
+        onDismissRequest = { state.cancelArchivePlan() },
+        title = { Text("Build a clean archive") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("From (only read, never changed):", style = MaterialTheme.typography.bodySmall)
+                Text(src?.path ?: "", fontWeight = FontWeight.SemiBold)
+                Text("To (a new or empty folder):", style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(dest, { state.archiveDest = it }, singleLine = true, modifier = Modifier.width(460.dp))
+                    TextButton(onClick = { pickFolder("Folder for the clean archive", File(dest).parentFile)?.let { state.archiveDest = it.path } }) { Text("Browse…") }
+                }
+                Text("Every raw sub, dark, flat and bias is placed in To as Object\\Scope\\Date\\lights (darks, flats, bias beside lights). " +
+                    "On the same drive each file is a hard link to the original, so it uses no extra space. The next step shows examples before anything is written.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { Button(onClick = { state.planArchive(File(dest.trim())) }, enabled = dest.isNotBlank() && !state.busy) { Text("Preview") } },
+        dismissButton = { TextButton(onClick = { state.cancelArchivePlan() }) { Text("Cancel") } },
+    )
+}
+
 /** Preview, progress and result of building a clean archive. */
 @Composable
 fun ArchiveDialog(state: AppState) {
+    ArchiveSetupDialog(state)
     val j = state.archiveJob ?: return
     val p = j.plan
     AlertDialog(
@@ -141,12 +175,23 @@ fun ArchiveDialog(state: AppState) {
         title = { Text(if (j.finished) "Clean archive ready" else "Build a clean archive") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Into ${j.dest.path}")
+                Text("From: ${j.source.path}  (only read, never changed)")
+                Text("To: ${j.dest.path}", fontWeight = FontWeight.SemiBold)
                 Text("${p.items.size} files (%.1f GB): ${p.targets} objects, ${p.nights} nights, as Object\\Scope\\Date\\lights with darks, flats and bias beside them.".format(p.bytes / 1e9))
                 Text("Left out: ${p.duplicates} copies of the same sub, ${p.skippedStacks} stacks and failed subs.")
                 if (p.renamedTargets.isNotEmpty()) Text("Renamed: " + p.renamedTargets.entries.joinToString(", ") { "${it.key} → ${it.value}" } + " (edit ${state.targetNamesFile.name} in ${state.targetNamesFile.parent}).")
                 if (p.conflicts.isNotEmpty()) Text("${p.conflicts.size} files share a name with a different file; the first is kept, e.g. ${p.conflicts.first().second.path}.", color = MaterialTheme.colorScheme.error)
-                Text("The old archive is only read: nothing in it is moved, renamed or deleted.", fontWeight = FontWeight.SemiBold)
+                if (j.examples.isNotEmpty() && !j.finished) {
+                    Text("For example:", style = MaterialTheme.typography.bodySmall)
+                    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for ((from, to) in j.examples) {
+                            Text(from, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("→ $to", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                }
+                Text("Originals are not changed: nothing in ${j.source.path} is moved, renamed or deleted." +
+                    if (j.link) " Hard links use no extra space." else "", fontWeight = FontWeight.SemiBold)
                 if (!j.running && !j.finished) Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(j.link, onCheckedChange = { state.setArchiveLink(it) })
                     Text("Link instead of copying (same drive only: no extra space, files copied where linking fails)", style = MaterialTheme.typography.bodySmall)

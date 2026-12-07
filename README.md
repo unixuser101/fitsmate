@@ -71,7 +71,9 @@ already open, **Library** is at the top right.
 - Stacks from any app (`Stacked_*`, `DSO_Stacked_*`, `stacked-16_*`, `*wizardstack*`,
   `FitsMate_*`, AstroWizard `_AW` steps), DWARF `failed_` subs, and copies of the same sub in
   another folder are all left out. Darks kept in a `Darks` folder beside the lights are used.
-- **Build clean archive…** puts every raw sub, dark, flat and bias into
+- **Build clean archive…** shows **From** (the open folder, only read) and **To** (suggested:
+  `Star Archive` next to it, for example `D:\Astronomy\Star Archive`), then a preview with an
+  example source → archive path per object. It puts every raw sub, dark, flat and bias into
   `Object\Scope\Date\lights` (with `darks`, `flats` and `bias` beside it) in a new folder. On the
   same drive it uses hard links, so it needs no extra space. The old archive is only read: nothing
   in it is moved, renamed or deleted.
