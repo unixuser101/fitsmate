@@ -1,6 +1,6 @@
 # FitsMate
 
-<img src="docs/icon.png" alt="FitsMate icon" width="96" align="right">
+<p align="center"><img src="docs/images/any-night-any-scope-one-stack.jpg" alt="FitsMate: any night, any scope, one stack. Several nights from a Seestar S50 and subs from DWARF telescopes align, calibrate and stack into one deeper image." width="900"></p>
 
 FitsMate gets your subs off a DWARF mini or ZWO Seestar S50 smart telescope before its small disk
 fills up. It copies them to your phone, a PC, or a USB-C NVMe drive over WiFi or a USB cable. It
@@ -13,8 +13,6 @@ telescope into one image**. A Seestar S50 night, a DWARF mini night and another 
 later all go into the same stack. FitsMate checks each set for bad subs on its own, aligns them on
 the stars (whatever the pixel scale, rotation or sensor flip), and matches their brightness and
 colour, so you can keep adding data to a target for as long as you like.
-
-<p align="center"><img src="docs/images/any-night-any-scope.svg" alt="Subs from a Seestar S50 and a DWARF mini on different nights combine into one stack" width="820"></p>
 
 ## Download
 
