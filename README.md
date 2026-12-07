@@ -88,9 +88,10 @@ already open, **Library** is at the top right.
   USB folder, tick the nights and press **Add to archive**. The subs and matching darks are filed
   straight into the archive's `Object\Scope\Date\lights`, joining the existing object folders.
 - **Open in AstroWizard** starts AstroWizard with the stack, which works the same as dropping the
-  file on `astrowizard.exe`. Set the program's path in the Library (it defaults to
-  `D:\Astronomy\Astrowizard\astrowizard.exe`). With **Open each new stack in AstroWizard** ticked,
-  a stack made from the Library opens there as soon as it's saved.
+  file on `AstroWizard.exe`. FitsMate finds the program by itself in a folder with "wizard" in its
+  name, for example `D:\Astronomy\Astro Wizard\AstroWizard.exe`. If it can't, press **Browse…**
+  next to AstroWizard program and pick the .exe. With **Open each new stack in AstroWizard**
+  ticked, a stack made from the Library opens there as soon as it's saved.
 - Batch stacking over a whole folder makes one stack per object, with broadband (IRCUT, Astro) and
   dual-band (LP, duo-band) subs stacked apart. Nights, scopes and sub lengths still combine.
 
