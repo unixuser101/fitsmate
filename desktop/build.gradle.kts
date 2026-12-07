@@ -84,3 +84,10 @@ tasks.register<JavaExec>("updaterCheck") {
     mainClass.set("app.fitsmate.desktop.UpdaterCheckKt")
     args(project.findProperty("appDir")?.toString() ?: "", project.findProperty("expectFile")?.toString() ?: "")
 }
+
+// A messy hand-grown archive: the Library, and building a clean archive from it.
+tasks.register<JavaExec>("demoLibrary") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("app.fitsmate.desktop.DemoLibraryKt")
+    args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path)
+}

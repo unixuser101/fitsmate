@@ -1,0 +1,88 @@
+package app.fitsmate.desktop
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.system.exitProcess
+
+/**
+ * A messy archive like one that grew by hand (Seestar `_sub` folders, a DWARF night in its own
+ * folder, a copy of some subs, stacks among them, mixed filters): opens the Library, builds a
+ * clean archive from it and opens that. Saves screenshots (run under Xvfb).
+ */
+fun main(args: Array<String>) {
+    val base = args.getOrElse(0) { "/tmp/fitsmate-demo" }
+    val subs = demoData(File("$base-src")).walkTopDown().filter { it.name.startsWith("M45_") }.sortedBy { it.name }.toList()
+    val old = File("$base-messy").apply { deleteRecursively() }
+    val clean = File("$base-clean").apply { deleteRecursively() }
+    fun put(dir: String, names: List<String>, from: Int = 0) = names.forEachIndexed { i, n -> subs[(from + i) % subs.size].copyTo(File(old, "$dir/$n")) }
+    put("Seestar S50/Raw Data/M 45_sub", (0 until 8).map { "Light_M 45_10.0s_IRCUT_20251118-2200%02d.fit".format(it * 10) })
+    put("Seestar S50/Raw Data/SH2-142_sub", (0 until 5).map { "Light_SH2-142_20.0s_IRCUT_20251207-2300%02d.fit".format(it * 20) } +
+        (0 until 4).map { "Light_SH2-142_10.0s_LP_20261012-2200%02d.fit".format(it * 10) } + "SH2-142_LP_10s_wizardstack_323f.fits", 3)
+    put("Seestar S50/Raw Data/NGC 7032_sub", (0 until 6).map { "Light_NGC 7032_10.0s_IRCUT_20261014-0100%02d.fit".format(it * 10) }, 5)
+    put("Seestar S50/Stacked/M 45_sub", (0 until 4).map { "Light_M 45_10.0s_IRCUT_20251118-2200%02d.fit".format(it * 10) })
+    put("Seestar S50/Stacked/M 45", listOf("Stacked_8_M 45_10.0s_IRCUT_20251118-220100.fit", "DSO_Stacked_8_M 45.fit", "FitsMate_M 45_mosaic_684x_gesdt_AW3_stretch.fits"))
+    put("M45/DwarfMini-2026-12-01", subs.take(12).map { it.name } + "failed_" + subs[12].name + "stacked-16_M45_15s60_Astro_20261201-043700000.fits")
+    subs.first().parentFile.walkTopDown().filter { it.name.startsWith("dark_") }.forEach { it.copyTo(File(old, "M45/DwarfMini-2026-12-01/Darks/${it.name}")) }
+
+    val oldCount = old.walkTopDown().count { it.isFile }
+    val shots = File(args.getOrElse(1) { "/tmp/fitsmate-shots" }).apply { mkdirs() }
+    val state = AppState()
+    application {
+        Window(onCloseRequest = ::exitApplication, title = "FitsMate", state = rememberWindowState(size = DpSize(1280.dp, 820.dp))) {
+            MaterialTheme(colorScheme = darkColorScheme()) { Surface(Modifier.fillMaxSize()) { App(state) } }
+            val win = window
+            state.scope.launch {
+                suspend fun shot(name: String) {
+                    delay(1500)
+                    withContext(Dispatchers.IO) { javax.imageio.ImageIO.write(java.awt.Robot().createScreenCapture(win.bounds), "png", File(shots, "$name.png")) }
+                }
+                suspend fun idle() { delay(300); while (state.busy) delay(100) }
+                state.chooseBatchOutput(null); state.chooseAstroWizardFolder(null)
+                state.openLocal(old).join(); idle()
+                shot("library-0-folder")
+                state.openLibrary().join(); idle()
+                state.libraryOpen = state.libraryTree.map { it.name }.toSet()
+                val m45 = state.libraryTree.first { it.name.startsWith("M 45") || it.name.startsWith("M45") }
+                state.librarySelected = m45.scopes.flatMap { s -> s.nights.map { state.libraryId(m45, s, it) } }.toSet()
+                shot("library-1-messy")
+                println("MESSY " + state.libraryTree.joinToString { t -> t.name + ":" + t.scopes.joinToString("/") { s -> s.name + "=" + s.nights.joinToString("+") { it.id + "x" + it.subs } } })
+                println("BATCH " + state.batchTargets().joinToString { it.first + "=" + it.second.sumOf { s -> s.lightFrames.size } })
+                state.planArchive(clean).join(); idle()
+                shot("library-2-plan")
+                state.runArchive()
+                while (state.archiveJob?.finished != true) delay(200)
+                shot("library-3-built")
+                println("CLEAN " + clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).path }.sorted().joinToString("\n"))
+                state.openArchive()
+                delay(1000); idle(); while (state.screen != Screen.Library) delay(200)
+                state.libraryOpen = state.libraryTree.map { it.name }.toSet()
+                shot("library-4-clean")
+                println("TREE " + state.libraryTree.joinToString { t -> t.name + ":" + t.scopes.joinToString("/") { s -> s.name + "=" + s.nights.joinToString("+") { it.id + "x" + it.subs } } })
+                val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.toList()
+                val problems = listOfNotNull(
+                    "old archive changed".takeIf { old.walkTopDown().count { it.isFile } != oldCount },
+                    "a stack or failed sub was archived".takeIf { files.any { f -> app.fitsmate.core.isNotRawSub(f) } },
+                    "NGC 7032 not renamed".takeIf { files.none { it.startsWith("NGC 7023/S50/2026-10-13/lights/") } },
+                    "duplicates archived".takeIf { files.count { it.startsWith("M 45/S50/2025-11-18/lights/") } != 8 },
+                    "DWARF darks not beside lights".takeIf { files.none { it.startsWith("M 45/DwarfMini/2026-11-30/darks/") } },
+                    "SH2-142 nights".takeIf { files.count { it.startsWith("SH2-142/S50/") && "/lights/" in it } != 9 },
+                )
+                println(if (problems.isEmpty()) "LIBRARY DEMO OK" else "LIBRARY DEMO FAILED: " + problems.joinToString("; "))
+                exitProcess(if (problems.isEmpty()) 0 else 1)
+            }
+        }
+    }
+}
