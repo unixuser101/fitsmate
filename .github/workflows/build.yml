@@ -127,7 +127,9 @@ jobs:
             --title "Build ${GITHUB_RUN_NUMBER} ($(git rev-parse --short HEAD))" \
             --notes "build: ${GITHUB_RUN_NUMBER}
           Android: download fitsmate-debug.apk on your phone, or use Check for update in the app.
-          Windows: download FitsMate-windows.msi to install, or FitsMate-windows.zip, unzip it and run FitsMate.exe (no install needed)." \
+          Windows: download FitsMate-windows.msi to install, or FitsMate-windows.zip, unzip it and run FitsMate.exe (no install needed). Installed copies offer Update now when a new build is out.
+
+          What it does: copy or move subs off a DWARF mini or Seestar S50 over WiFi or USB to your phone, PC or a USB-C NVMe drive; view FITS files; find bad subs (FWHM, roundness, background, stars) and leave them out; stack with Winsorized or Generalized ESD rejection, including mosaics, several nights and several telescopes. Full feature list: https://github.com/${GITHUB_REPOSITORY}#features" \
             --latest
           # Screenshots from the desktop check, kept apart from the downloads.
           gh release delete ci-screenshots --yes --cleanup-tag || true
