@@ -113,7 +113,7 @@ fun main(args: Array<String>) {
                 shot("library-8-outputs")
                 val stackOut = state.libraryOutputs["M 45"]?.firstOrNull()
                 println("OUTPUT " + stackOut?.file + " stale=" + state.libraryTree.firstOrNull { it.name == "M 45" }?.let(state::staleReason) + " sent=" + sent.takeIf { it.isFile }?.readText()?.trim())
-                state.chooseBatchOutput(null); state.chooseAstroWizardExe("D:\\Astronomy\\Astrowizard\\astrowizard.exe")
+                state.chooseBatchOutput(null); state.chooseAstroWizardExe("")
 
                 val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.toList()
                 val problems = listOfNotNull(
@@ -127,6 +127,11 @@ fun main(args: Array<String>) {
                     "ingest copied a stack".takeIf { File(clean, "M 45/DwarfMini/2026-12-08").walkTopDown().any { it.name == "stacked.fits" } },
                     "no stack in the output folder".takeIf { stackOut == null || !stackOut.file.path.startsWith(out.path) },
                     "AstroWizard not launched with the stack".takeIf { !sent.isFile || sent.readText().trim() != stackOut?.file?.absolutePath },
+                    "AstroWizard.exe not found in its folder".takeIf {
+                        val dir = File("$base-Astro Wizard").apply { deleteRecursively(); mkdirs() }
+                        File(dir, "StackingWizard.exe").writeText("x"); File(dir, "AstroWizard.exe").writeText("x")
+                        findAstroWizard(dir.path)?.name != "AstroWizard.exe" || findAstroWizard(File(dir, "AstroWizard.exe").path)?.name != "AstroWizard.exe"
+                    },
                     "SH2-142 nights".takeIf { files.count { it.startsWith("SH2-142/S50/") && "/lights/" in it && it.endsWith(".fit") } != 9 },
                 )
                 println(if (problems.isEmpty()) "LIBRARY DEMO OK" else "LIBRARY DEMO FAILED: " + problems.joinToString("; "))

@@ -171,10 +171,15 @@ fun OutputFolders(state: AppState) {
     var exe by remember { mutableStateOf(state.astroWizardExe) }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("AstroWizard:", style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(exe, { exe = it; state.chooseAstroWizardExe(it) }, singleLine = true, textStyle = MaterialTheme.typography.bodySmall, modifier = Modifier.width(380.dp),
-                isError = !File(exe).isFile)
-            TextButton(onClick = { pickFile("AstroWizard program", File(exe).parentFile)?.let { exe = it.path; state.chooseAstroWizardExe(it.path) } }) { Text("Browse…") }
+            val found = remember(exe) { findAstroWizard(exe) }
+            Text("AstroWizard program:", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(exe, { exe = it; state.chooseAstroWizardExe(it) }, singleLine = true, textStyle = MaterialTheme.typography.bodySmall, modifier = Modifier.width(340.dp),
+                placeholder = { Text("found automatically", style = MaterialTheme.typography.bodySmall) }, isError = found == null)
+            TextButton(onClick = { pickProgram("Choose AstroWizard.exe", found?.parentFile ?: File(exe).parentFile)?.let { exe = it.path; state.chooseAstroWizardExe(it.path) } }) { Text("Browse…") }
+            Text(found?.let { "Found: ${it.path}" } ?: "Not found: Browse to AstroWizard.exe", style = MaterialTheme.typography.bodySmall,
+                color = if (found != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Checkbox(state.openInAstroWizard, { state.chooseOpenInAstroWizard(it) })
             Text("Open each new stack in AstroWizard", style = MaterialTheme.typography.bodySmall)
         }
@@ -184,8 +189,8 @@ fun OutputFolders(state: AppState) {
             if (state.batchOutput.isNotBlank()) TextButton(onClick = { state.chooseBatchOutput(null) }) { Text("Reset") }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Also copy each stack's FITS for AstroWizard to: " + state.astroWizardFolder.ifBlank { "off" }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = { pickFolder("AstroWizard folder", state.astroWizardFolder.takeIf { it.isNotBlank() }?.let(::File))?.let(state::chooseAstroWizardFolder) }) { Text("Choose…") }
+            Text("Also copy each stack's FITS to a folder (optional, not needed to open AstroWizard): " + state.astroWizardFolder.ifBlank { "off" }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = { pickFolder("Folder to copy stacks into", state.astroWizardFolder.takeIf { it.isNotBlank() }?.let(::File))?.let(state::chooseAstroWizardFolder) }) { Text("Choose…") }
             if (state.astroWizardFolder.isNotBlank()) TextButton(onClick = { state.chooseAstroWizardFolder(null) }) { Text("Off") }
         }
     }

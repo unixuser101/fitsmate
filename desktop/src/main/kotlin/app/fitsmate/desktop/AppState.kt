@@ -1005,13 +1005,10 @@ class AppState {
                         val dir = batchFolder(item.sets, item.target) ?: throw IOException("Batch saving needs a folder on this PC.")
                         val name = stackFileName(item.sets.first(), item.target).let { n -> if (File(dir, n).exists()) n.substringBeforeLast('.') + "_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + ".fits" else n }
                         val fits = writeStack(File(dir, name))
-                        if (fits != null && astroWizardFolder.isNotBlank()) io {
-                            runCatching { fits.copyTo(File(File(astroWizardFolder).apply { mkdirs() }, fits.name), overwrite = true) }
-                                .onFailure { e -> scope.launch { logLine("Could not copy to the AstroWizard folder: ${e.message}") } }
-                        }
+                        if (fits != null && astroWizardFolder.isNotBlank()) io { copyForAstroWizard(fits) }
                         val r = stack.result
                         update { it.copy(status = "Done: ${r?.stacked} subs, %.0f min".format((r?.totalExposure ?: 0.0) / 60), done = true, ok = true, output = fits?.path) }
-                        if (fits != null && batch.size == 1 && openInAstroWizard && File(astroWizardExe).isFile) sendToAstroWizard(fits)
+                        if (fits != null && batch.size == 1 && openInAstroWizard && astroWizardProgram != null) sendToAstroWizard(fits)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Throwable) {
@@ -1098,11 +1095,12 @@ class AppState {
     var batchOutput by mutableStateOf(prefs.getProperty("batchOutput", ""))
         private set
     /** A folder AstroWizard watches: each finished stack's FITS is also copied there. */
-    var astroWizardFolder by mutableStateOf(prefs.getProperty("astroWizardFolder", ""))
+    // A program's path saved here by mistake (…\\astrowizard.exe) is not a folder: ignore it.
+    var astroWizardFolder by mutableStateOf(prefs.getProperty("astroWizardFolder", "").takeUnless { it.endsWith(".exe", ignoreCase = true) } ?: "")
         private set
 
     fun chooseBatchOutput(f: File?) { batchOutput = f?.path ?: ""; prefs.setProperty("batchOutput", batchOutput); savePrefs() }
-    fun chooseAstroWizardFolder(f: File?) { astroWizardFolder = f?.path ?: ""; prefs.setProperty("astroWizardFolder", astroWizardFolder); savePrefs() }
+    fun chooseAstroWizardFolder(f: File?) { astroWizardFolder = f?.takeIf { it.isDirectory && !it.name.endsWith(".exe", true) }?.path ?: ""; prefs.setProperty("astroWizardFolder", astroWizardFolder); savePrefs() }
 
     /** Target names to correct when building an archive, one "from = to" per line. */
     val targetNamesFile: File get() = File(home, "target-names.txt").also { f ->
@@ -1333,23 +1331,37 @@ class AppState {
     }
 
     // AstroWizard: launched with the FITS as its argument (the same as dropping the file on the exe).
-    var astroWizardExe by mutableStateOf(prefs.getProperty("astroWizardExe", "D:\\Astronomy\\Astrowizard\\astrowizard.exe"))
+    var astroWizardExe by mutableStateOf(prefs.getProperty("astroWizardExe", ""))
         private set
     fun chooseAstroWizardExe(path: String) { astroWizardExe = path.trim(); prefs.setProperty("astroWizardExe", astroWizardExe); savePrefs() }
+
+    /** The AstroWizard program to start: the path set, a folder holding it, or one found on this PC. */
+    val astroWizardProgram: File? get() = findAstroWizard(astroWizardExe)
+
     /** Open a finished stack in AstroWizard straight away, when one object is stacked. */
     var openInAstroWizard by mutableStateOf(prefs.getProperty("openInAstroWizard", "true") == "true")
         private set
     fun chooseOpenInAstroWizard(on: Boolean) { openInAstroWizard = on; prefs.setProperty("openInAstroWizard", on.toString()); savePrefs() }
 
+    /** Copies [fits] to the optional AstroWizard folder, which must be an existing folder (never a program's path). */
+    private fun copyForAstroWizard(fits: File) {
+        val dir = File(astroWizardFolder.ifBlank { return })
+        if (!dir.isDirectory || dir.absoluteFile == fits.parentFile.absoluteFile) return
+        runCatching { fits.copyTo(File(dir, fits.name), overwrite = true) }
+    }
+
     /** Opens [fits] in AstroWizard. Also copies it to the AstroWizard folder when one is set. */
     fun sendToAstroWizard(fits: File) = task {
-        io {
-            if (astroWizardFolder.isNotBlank()) runCatching { fits.copyTo(File(File(astroWizardFolder).apply { mkdirs() }, fits.name), overwrite = true) }
-            val exe = File(astroWizardExe)
-            if (!exe.isFile) throw IOException("AstroWizard isn't at $astroWizardExe. Set its path in the Library under AstroWizard.")
-            ProcessBuilder(exe.path, fits.absolutePath).directory(exe.parentFile).start()
+        val exe = io { copyForAstroWizard(fits); astroWizardProgram }
+            ?: throw IOException("Couldn't find AstroWizard.exe" + (if (astroWizardExe.isNotBlank()) " at $astroWizardExe" else "") +
+                ". In the Library, press Browse… next to AstroWizard and pick AstroWizard.exe (for example D:\\Astronomy\\Astro Wizard\\AstroWizard.exe).")
+        val process = io {
+            ProcessBuilder(exe.path, fits.absolutePath).directory(exe.parentFile)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         }
-        notice = "Opening ${fits.name} in AstroWizard."
+        notice = "Opening ${fits.name} in AstroWizard (${exe.name}). It can take a few seconds to appear."
+        delay(3000)
+        if (!process.isAlive && process.exitValue() != 0) error = "AstroWizard closed straight away (exit code ${process.exitValue()}). Try opening ${fits.path} from AstroWizard's own Load button."
     }
 
     // Thumbnails: the newest stack's JPG, else a stretched preview of a sub from the biggest night.
@@ -1385,6 +1397,32 @@ class AppState {
         }
     }
 
+}
+
+/**
+ * Finds AstroWizard.exe: [setting] itself when it is the program, inside it when it is a folder,
+ * else in a folder with "wizard" in its name under X:\\Astronomy, X:\\ or the usual program folders.
+ */
+fun findAstroWizard(setting: String): File? {
+    val windows = System.getProperty("os.name").startsWith("Windows")
+    fun isProgram(f: File) = f.isFile && (f.name.endsWith(".exe", true) || (!windows && f.canExecute())) && !f.name.startsWith("StackingWizard", true)
+    fun inside(dir: File, depth: Int = 2): File? {
+        val files = dir.listFiles().orEmpty()
+        files.firstOrNull { it.isFile && it.name.equals("AstroWizard.exe", true) }?.let { return it }
+        if (depth > 0) for (d in files.filter { it.isDirectory }) inside(d, depth - 1)?.let { return it }
+        return null
+    }
+    if (setting.isNotBlank()) {
+        val f = File(setting.trim().trim('"'))
+        if (isProgram(f)) return f
+        if (f.isDirectory) inside(f)?.let { return it }
+    }
+    val roots = File.listRoots().orEmpty().flatMap { listOf(File(it, "Astronomy"), it) } +
+        listOfNotNull(System.getenv("LOCALAPPDATA")?.let { File(it, "Programs") }, System.getenv("ProgramFiles")?.let(::File), System.getenv("ProgramFiles(x86)")?.let(::File))
+    for (r in roots) for (d in r.listFiles().orEmpty()) {
+        if (d.isDirectory && d.name.contains("wizard", true)) inside(d)?.let { return it }
+    }
+    return null
 }
 
 fun argbToImage(argb: IntArray, w: Int, h: Int): ImageBitmap {

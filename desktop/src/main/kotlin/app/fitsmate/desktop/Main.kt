@@ -128,6 +128,15 @@ fun pickFolder(title: String, start: File? = null): File? {
     return if (c.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) c.selectedFile else null
 }
 
+/** The system's own Open dialog for a program (.exe on Windows); null if cancelled. */
+fun pickProgram(title: String, start: File? = null): File? {
+    val d = java.awt.FileDialog(null as java.awt.Frame?, title, java.awt.FileDialog.LOAD)
+    start?.takeIf { it.isDirectory }?.let { d.directory = it.path }
+    if (System.getProperty("os.name").startsWith("Windows")) d.file = "*.exe"
+    d.isVisible = true
+    return d.file?.let { File(d.directory, it) }?.takeIf { it.isFile }
+}
+
 /** Swing picker for one file; null if cancelled. */
 fun pickFile(title: String, start: File? = null): File? {
     val c = JFileChooser(start?.takeIf { it.isDirectory } ?: File(System.getProperty("user.home")))
