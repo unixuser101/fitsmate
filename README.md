@@ -27,7 +27,7 @@ The Star Archive organises your imaging history into a simple hierarchy:
 - View existing stacks and identify newer data waiting to be processed.
 - Build a clean archive without disturbing your original files.
 
-Your astrophotography collection becomes one searchable, structured library.
+Your astrophotography collection becomes one structured library.
 
 <p align="center"><img src="docs/images/library.png" alt="The Library screen: each object with a picture, its telescopes and nights, sub counts and minutes, tick boxes and Stack selected" width="900"></p>
 
@@ -92,6 +92,8 @@ FitsMate brings your astrophotography workflow together across mobile and deskto
 - Browse and transfer imaging sessions.
 - Manage files on your phone or USB-C storage.
 - Preview and inspect FITS images.
+- Analyse subs, find poor-quality exposures and leave them out.
+- Stack multiple nights and telescopes on the phone.
 
 ### Windows
 
