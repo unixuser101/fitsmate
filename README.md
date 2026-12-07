@@ -4,18 +4,46 @@
 
 FitsMate gets your subs off a DWARF mini or ZWO Seestar S50 smart telescope before its small disk
 fills up. It copies them to your phone, a PC, or a USB-C NVMe drive over WiFi or a USB cable. It
-then helps you find the bad subs and stack the rest. The same app runs on Android and Windows.
+keeps every night in a tidy **Star Archive**, helps you find the bad subs, and stacks the rest. The
+same app runs on Android and Windows.
+
+## Star Archive: every object, every scope, every night
+
+<p align="center"><img src="docs/images/library.png" alt="The Library screen: each object with a picture, its telescopes and nights, sub counts and minutes, tick boxes and Stack selected" width="900"></p>
+
+The **Library** (Windows) turns years of hand-made folders into one place to manage your data. Every
+object is listed with a picture, then the telescopes that shot it, then each night, with sub counts
+and minutes of integration at every level. Tick any mix of objects, telescopes and nights and press
+**Stack selected**.
+
+- **Build clean archive…** reads your old folders (for example `D:\Astronomy\Star Data`) without
+  changing anything in them, and files every raw sub into a new `Star Archive` as
+  `Object\Scope\Date\lights`, with darks and flats beside them. Mislabelled targets are fixed,
+  stacks, failed subs and duplicate copies are skipped, and on the same drive it uses hard links,
+  so it takes no extra space. A preview shows the **From** and **To** paths before anything is made.
+- **Ingest new subs…** connects to an S50 or DWARF over WiFi or USB and files the new nights
+  straight into the archive, next to the nights you already have.
+- Each object card shows its newest stack and warns when **newer subs aren't in that stack yet**.
+- **Open in AstroWizard** hands a finished stack to AstroWizard for processing. FitsMate finds
+  `AstroWizard.exe` by itself, or you can pick it with **Browse…**.
+
+See the [Star Archive guide](docs/star-archive.md) for a walk-through.
 
 ## Stack any night from any scope
 
-FitsMate's standout feature: point it at a target's folder and it stacks **every night from every
-telescope into one image**. A Seestar S50 night, a DWARF mini night and another S50 night a week
-later all go into the same stack. FitsMate checks each set for bad subs on its own, aligns them on
-the stars (whatever the pixel scale, rotation or sensor flip), and matches their brightness and
-colour, so you can keep adding data to a target for as long as you like.
+Point FitsMate at a target and it stacks **every night from every telescope into one image**. A
+Seestar S50 night, a DWARF mini night and another S50 night a week later all go into the same
+stack. FitsMate checks each set for bad subs on its own, aligns them on the stars (whatever the
+pixel scale, rotation or sensor flip), and matches their brightness and colour, so you can keep
+adding data to a target for as long as you like.
 
 <p align="center"><img src="docs/images/stack-two-scopes.png" alt="The Stack screen with an S50 night and a DWARF mini night of M45 stacked together" width="820"><br>
 <em>An S50 night and a DWARF mini night of M45 stacked together. Each set's bad subs are listed above the stack.</em></p>
+
+## What's new
+
+See [what's new](docs/whats-new.md), covering everything up to Build 79: the Star Archive, the
+Library, batch stacking, combining stacks and everything since the first release.
 
 ## Download
 
@@ -38,6 +66,8 @@ The [latest release](../../releases/latest) is rebuilt on every change.
   copied are skipped. Move deletes from the scope only after each copy is checked, and never deletes
   the dark library.
 - Over a **USB cable**, open the telescope as a folder on the phone or PC.
+- On Windows, **Ingest new subs…** from the Library files new nights straight into your
+  [Star Archive](#library-and-star-archive-windows).
 - Matching master darks (same exposure, gain and camera, closest temperature) are copied with each
   session.
 - Optional **Google Drive** upload, straight from the scope or later from phone or USB copies once
@@ -58,42 +88,44 @@ stacked as one.
 - A night is the evening it started, so subs taken after midnight keep that evening's date.
 - Folders you named yourself (such as `M31\night1`) also work.
 
-### Library and clean archive (Windows)
+### Library and Star Archive (Windows)
 
-For an archive that grew by hand over many nights. On the first screen, press **Open Library…** and
-choose the archive folder. Next time, **Open Library: <folder>** goes straight back to it. With a folder
-already open, **Library** is at the top right.
+The full walk-through, with pictures, is in [docs/star-archive.md](docs/star-archive.md).
 
-- Every object is listed with the telescopes that shot it and the nights under each one. Each
-  night shows its sub count, sub length, filter and integration time.
-- Tick an object, a telescope or single nights, then press **Stack selected**. Each ticked object
-  gets one stack.
+- **Open Library…** on the first screen picks your archive folder. Next time, **Open Library:
+  <folder>** goes straight back to it. With a folder already open, **Library** is at the top right.
+- The Library lists **object → telescope → night**. Each night shows its sub count, sub length,
+  filter and minutes, and each object and telescope adds them up.
+- Tick any mix of objects, telescopes and single nights, then press **Stack selected**. Each ticked
+  object gets one stack.
+- **Object cards** show a thumbnail (the newest stack, or a sub when there is none yet), the
+  telescopes and nights, and the newest stack. A warning shows when subs from a newer night aren't
+  in that stack yet.
 - Stacks from any app (`Stacked_*`, `DSO_Stacked_*`, `stacked-16_*`, `*wizardstack*`,
   `FitsMate_*`, AstroWizard `_AW` steps), DWARF `failed_` subs, and copies of the same sub in
-  another folder are all left out. Darks kept in a `Darks` folder beside the lights are used.
-- **Build clean archive…** shows **From** (the open folder, only read) and **To** (suggested:
-  `Star Archive` next to it, for example `D:\Astronomy\Star Archive`), then a preview with an
-  example source → archive path per object. It puts every raw sub, dark, flat and bias into
-  `Object\Scope\Date\lights` (with `darks`, `flats` and `bias` beside it) in a new folder. On the
-  same drive it uses hard links, so it needs no extra space. The old archive is only read: nothing
-  in it is moved, renamed or deleted.
-  - Wrong target names are fixed through `target-names.txt` in your `.fitsmate` folder, which
-    starts with `NGC 7032 = NGC 7023`.
+  another folder are left out. Darks kept in a `Darks` folder beside the lights are used.
+- **Build clean archive…** makes a new, tidy archive from the one you have:
+  - **From** is the folder you opened (for example `D:\Astronomy\Star Data`). It is only read:
+    nothing in it is moved, renamed or deleted.
+  - **To** is suggested as `Star Archive` next to it, for example `D:\Astronomy\Star Archive`.
+  - A preview shows how many files, objects and nights go in, what is left out, which targets are
+    renamed, and an example **From → To** path for each object.
+  - Every raw sub goes into `Object\Scope\Date\lights`, with `darks`, `flats` and `bias` beside
+    it. On the same drive files are hard-linked, so the archive needs no extra space.
+  - Mislabelled targets are fixed through `target-names.txt` in your `.fitsmate` folder, which
+    starts with `NGC 7032 = NGC 7023`. Each object gets one spelling (`M45` and `M 45` become one).
   - The plan is saved as `fitsmate-archive-plan.csv` in the new folder.
-- **Stacks go to** a folder of your choice instead of each object's folder. **Copy for
-  AstroWizard** also puts each finished stack's FITS in a folder AstroWizard can pick up from.
-- Each object shows a picture (its newest stack, or a sub when there is none yet), its telescopes
-  and nights, and its newest stack. It warns when newer subs aren't in that stack yet.
 - **Ingest new subs…** goes to the telescope screen. Connect the S50 or DWARF over WiFi, or open its
-  USB folder, tick the nights and press **Add to archive**. The subs and matching darks are filed
-  straight into the archive's `Object\Scope\Date\lights`, joining the existing object folders.
-- **Open in AstroWizard** starts AstroWizard with the stack, which works the same as dropping the
-  file on `AstroWizard.exe`. FitsMate finds the program by itself in a folder with "wizard" in its
-  name, for example `D:\Astronomy\Astro Wizard\AstroWizard.exe`. If it can't, press **Browse…**
-  next to AstroWizard program and pick the .exe. With **Open each new stack in AstroWizard**
-  ticked, a stack made from the Library opens there as soon as it's saved.
-- Batch stacking over a whole folder makes one stack per object, with broadband (IRCUT, Astro) and
-  dual-band (LP, duo-band) subs stacked apart. Nights, scopes and sub lengths still combine.
+  USB folder, tick the nights and press **Add to archive**. Subs and matching darks are filed
+  straight into `Object\Scope\Date\lights`, joining the object folders already there. Stacks and
+  failed subs on the scope are skipped.
+- **Output:** **Stacks go to** each object's own folder, or a folder of your choice. **Also copy
+  each stack's FITS to a folder** is optional, for any program that watches a folder.
+- **Open in AstroWizard** starts AstroWizard with the stack, the same as dropping the file on
+  `AstroWizard.exe`. FitsMate finds the program by itself in a folder with "wizard" in its name,
+  for example `D:\Astronomy\Astro Wizard\AstroWizard.exe`. If it can't, press **Browse…** next to
+  AstroWizard program and pick the .exe. With **Open each new stack in AstroWizard** ticked, a
+  stack made from the Library opens there as soon as it's saved.
 
 ### View FITS files
 
@@ -127,6 +159,15 @@ already open, **Library** is at the top right.
 - Dark subtraction, debayering, and star alignment that handles field rotation.
 - **Mosaics, multiple nights and multiple telescopes** in one stack (see
   [above](#stack-any-night-from-any-scope)).
+- **Batch stacking** (Windows) stacks every target in a folder in turn, with no questions: subs
+  are checked, darks are used, and the stack is auto-cropped and saved as FITS, JPG and log. Nights,
+  scopes and sub lengths of a target go into one stack, while broadband (IRCUT, Astro) and
+  dual-band (LP, duo-band) subs are stacked apart. A queue shows each target's progress, with
+  Cancel, Open folder and Open in AstroWizard.
+- **Combine stacked images…** (Windows, on the first screen) merges finished stacks, whether from
+  FitsMate, the telescope or another app. They are aligned on the stars, matched in brightness and
+  colour, and averaged with deeper stacks counting for more.
+- **Start over** goes back to the first screen to open another folder.
 - The Stack screen checks every set going in for bad subs automatically and lists what was left out.
 - **Auto crop** trims ragged mosaic edges. You can also drag your own crop box, or choose **No crop**.
 - A **Save** dialog writes a 32-bit FITS and a JPG.

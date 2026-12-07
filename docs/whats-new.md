@@ -1,0 +1,70 @@
+# What's new in FitsMate
+
+Every change to `main` publishes a new build on the [latest release](https://github.com/unixuser101/fitsmate/releases/latest).
+This page groups the changes by feature, newest first, up to Build 79.
+
+[Back to the README](../README.md)
+
+## Star Archive and the Library (Windows)
+
+The headline feature: one place to manage every object, telescope and night. See the
+[Star Archive guide](star-archive.md).
+
+- **AstroWizard is found by itself** in any folder with "wizard" in its name (such as
+  `D:\Astronomy\Astro Wizard`), **Browse…** picks `AstroWizard.exe` with the normal Windows Open
+  dialog, and the program path is never mistaken for a folder. ([#23](https://github.com/unixuser101/fitsmate/pull/23))
+- **Ingest new subs** from an S50 or DWARF, over WiFi or USB, straight into the archive's
+  `Object\Scope\Date\lights` folders. ([#22](https://github.com/unixuser101/fitsmate/pull/22))
+- **Output** settings: stacks go to each object's folder or one of your choice, with an optional
+  copy of each FITS to another folder. ([#22](https://github.com/unixuser101/fitsmate/pull/22))
+- **Open in AstroWizard** for any finished stack, and **Open each new stack in AstroWizard**. ([#22](https://github.com/unixuser101/fitsmate/pull/22))
+- **Object cards** with a thumbnail, the newest stack, and a warning when newer subs aren't in that
+  stack yet. ([#22](https://github.com/unixuser101/fitsmate/pull/22))
+- **Build clean archive** shows the full **From** and **To** paths, suggests `Star Archive` next to
+  the old folder, and gives an example path for each object. ([#21](https://github.com/unixuser101/fitsmate/pull/21))
+- **Open Library…** on the first screen, remembered as **Open Library: <folder>**, and **Library**
+  at the top of a folder's page. ([#20](https://github.com/unixuser101/fitsmate/pull/20))
+- **The Library screen**: object → telescope → night with sub counts and minutes, tick any mix and
+  **Stack selected**. ([#19](https://github.com/unixuser101/fitsmate/pull/19))
+- **Build clean archive**: reads the old archive without changing it and hard-links every raw sub,
+  dark, flat and bias into `Object\Scope\Date\lights` in a new folder. Mislabelled targets are
+  fixed from `target-names.txt`; stacks, failed subs and duplicate copies are skipped. ([#19](https://github.com/unixuser101/fitsmate/pull/19))
+
+## Stacking
+
+- **Smarter batch stacking**: stacks from other apps, AstroWizard steps and DWARF `failed_` subs
+  are skipped, each sub is used once, darks beside the lights are used, and broadband and dual-band
+  subs are stacked apart while every scope and sub length of a target goes into one stack. ([#19](https://github.com/unixuser101/fitsmate/pull/19))
+- **Combine stacked images…**: merge finished stacks from any app, aligned on the stars, matched in
+  brightness and colour, and weighted so deeper stacks count for more. ([#18](https://github.com/unixuser101/fitsmate/pull/18))
+- **Batch stacking** of every target in a folder, and a **Start over** button. ([#17](https://github.com/unixuser101/fitsmate/pull/17))
+- The Stack screen shows which telescope took each set. ([#16](https://github.com/unixuser101/fitsmate/pull/16))
+- Faster final combine, honest progress and a stacking log window. ([#12](https://github.com/unixuser101/fitsmate/pull/12))
+- Subs are checked automatically on the Stack screen. ([#11](https://github.com/unixuser101/fitsmate/pull/11))
+- Crop box for stacks and a proper Save dialog. ([#5](https://github.com/unixuser101/fitsmate/pull/5))
+- Mosaics, multiple nights and multiple telescopes in one stack.
+- In-app stacking with Winsorized sigma clipping and Generalized ESD rejection, and Auto to pick.
+
+## Finding bad subs
+
+- Each folder's analysis is remembered in `fitsmate-analysis.txt`, so subs aren't measured
+  again. ([#10](https://github.com/unixuser101/fitsmate/pull/10))
+- Every scope and night is analysed before stacking. ([#9](https://github.com/unixuser101/fitsmate/pull/9))
+- Leave subs out of the stack, a sortable table, and Gentle / Medium / Ruthless flagging. ([#4](https://github.com/unixuser101/fitsmate/pull/4))
+- Subs are analysed on every CPU core, and twice as fast per sub. ([#3](https://github.com/unixuser101/fitsmate/pull/3))
+- Find bad subs in your own folders. ([#2](https://github.com/unixuser101/fitsmate/pull/2))
+- FWHM, roundness, stars and background with median/MAD outlier flags.
+
+## Folders and files
+
+- Folder layout with day-first dates, and subs straight in the date folder. ([#8](https://github.com/unixuser101/fitsmate/pull/8))
+- Suggested folder layout `Target\Scope\Date\lights`. ([#7](https://github.com/unixuser101/fitsmate/pull/7))
+- Combine nights from your own folders. ([#6](https://github.com/unixuser101/fitsmate/pull/6))
+- View single FITS files: file picker and Open with / Share on Android, Open FITS files on
+  Windows. ([#1](https://github.com/unixuser101/fitsmate/pull/1))
+
+## Apps and telescopes
+
+- Windows self-update. ([#2](https://github.com/unixuser101/fitsmate/pull/2))
+- FitsMate for Windows (Compose for Desktop).
+- Seestar S50 support over its SMB share, alongside the DWARF mini over FTP.
