@@ -160,9 +160,27 @@ fun main(args: Array<String>) {
                 delay(500); idle(); while (state.screen != Screen.Library) delay(200)
                 val m45final = state.libraryTree.first { it.name == "M 45" }
                 println("FINAL " + m45final.finals.map { it.name } + " signed=" + m45final.signed.size + " stacks=" + m45final.stacks.map { it.file.name })
+                val outputsInStacked = state.libraryOutputs["M 45"].orEmpty().any { it.file.parentFile.name == "Stacked" }
+                val ownNotAutoTicked = m45final.stacks.none { it.file.name.startsWith("FitsMate_") } || state.libraryIds(m45final).none { "FitsMate_" in it }
+                // A newer edit saved in Final becomes the newest version (and the picture) without a Refresh.
+                delay(1100)
+                File(clean, "M 45/Final/M45_v3.png").also { f -> javax.imageio.ImageIO.write(java.awt.image.BufferedImage(64, 48, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", f) }
+                state.refreshFinals()
+                val newestFinal = state.libraryTree.first { it.name == "M 45" }.finals.firstOrNull()?.name
+                println("FINAL after new edit: " + state.libraryTree.first { it.name == "M 45" }.finals.map { it.name } + " outputsInStacked=" + outputsInStacked)
                 state.libraryOpen = setOf("M 45")
                 delay(2000)
                 shot("library-12-final")
+                // Click the picture: choose the signed version instead of the newest.
+                val m45now = state.libraryTree.first { it.name == "M 45" }
+                state.choosingThumbnail = m45now
+                delay(1500)
+                shot("library-13-choose-picture")
+                state.chooseThumbnail(m45now, m45now.finals.first { "signed" in it.name })
+                val pickedName = state.thumbnailChoice(m45now)?.name
+                delay(1500)
+                shot("library-14-signed-picture")
+                state.chooseThumbnail(m45now, null)
 
                 val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.filter { !app.fitsmate.core.isInStacksFolder(it) && !app.fitsmate.core.isInFinalFolder(it) && !it.startsWith("M1/") }
                     // Stacks saved in an object's own folder (M 45/FitsMate_…) are outputs, not archived subs.
@@ -183,10 +201,13 @@ fun main(args: Array<String>) {
                             "M 45/Stacked/stacked-16_M45_15s60_Astro_20261201-043700000.fits", "SH2-142/Stacked/SH2-142_LP_10s_wizardstack_323f.fits")
                             .any { !File(clean, it).isFile } || imp?.plan?.editSteps != 1 || File(clean, "M 45/Stacked").list()!!.any { "_AW3_" in it }
                     },
+                    "Library stacks not saved in Stacked".takeIf { !outputsInStacked || !ownNotAutoTicked },
+                    "new Final edit not picked up".takeIf { newestFinal != "M45_v3.png" },
+                    "picture choice not kept".takeIf { pickedName != "M45_v2_signed.jpg" },
                     "Final not listed".takeIf { m45final.finals.size != 1 || m45final.signed.size != 1 || !signed.isFile },
                     "earlier stacks not listed".takeIf { withStacks.stacks.size != 1 || m1 == null || m1.stacks.size != 2 || m1.subs != 0 || withStacks.subs != state.libraryTree.first { it.name == "M 45" }.subs },
-                    "new subs not combined with the earlier stack".takeIf { plusStatus == null || !plusStatus.startsWith("Done") || "_plus_1_stacks" !in plusStatus },
-                    "earlier stacks alone not combined".takeIf { m1Status == null || !m1Status.startsWith("Done") || !m1Status.endsWith(File(clean, "M1/FitsMate_M1_combined_2_stacks.fits").path) },
+                    "new subs not combined with the earlier stack".takeIf { plusStatus == null || !plusStatus.startsWith("Done") || "_plus_1_stacks" !in plusStatus || !plusStatus.endsWith(File(clean, "M 45/Stacked/FitsMate_M 45_26x_plus_1_stacks.fits").path) },
+                    "earlier stacks alone not combined".takeIf { m1Status == null || !m1Status.startsWith("Done") || !m1Status.endsWith(File(clean, "M1/Stacked/FitsMate_M1_combined_2_stacks.fits").path) },
                     "no stack in the output folder".takeIf { stackOut == null || !stackOut.file.path.startsWith(out.path) },
                     "AstroWizard not launched with the stack".takeIf { !sent.isFile || sent.readText().trim() != stackOut?.file?.absolutePath },
                     "AstroWizard.exe not found in its folder".takeIf {

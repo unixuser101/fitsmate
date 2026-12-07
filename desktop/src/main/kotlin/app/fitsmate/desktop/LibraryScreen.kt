@@ -61,6 +61,10 @@ private fun tri(ids: List<String>, chosen: Set<String>) = when (ids.count { it i
 fun LibraryScreen(state: AppState) {
     val tree = state.libraryTree
     val picked = state.librarySelection()
+    // A new picture saved in an object's Final folder becomes its thumbnail without a Refresh.
+    androidx.compose.runtime.LaunchedEffect(state.libraryRoot, state.archiveSource) {
+        while (true) { kotlinx.coroutines.delay(10_000); runCatching { state.refreshFinals() } }
+    }
     Page("Library", state, actions = {
         TextButton(onClick = { state.openLibrary() }) { Text("Refresh") }
     }) { mod ->
@@ -124,7 +128,7 @@ fun LibraryScreen(state: AppState) {
                         }
                     }
                     if (open && t.stacks.isNotEmpty()) {
-                        val stIds = t.stacks.map { state.libraryStackId(t, it) }
+                        val stIds = t.stacks.filter { !state.isOwnStack(it) }.map { state.libraryStackId(t, it) }.ifEmpty { t.stacks.map { state.libraryStackId(t, it) } }
                         item(key = "st|${t.name}") {
                             Row(Modifier.padding(start = 32.dp), verticalAlignment = Alignment.CenterVertically) {
                                 TriStateCheckbox(tri(stIds, state.librarySelected), onClick = {
@@ -141,7 +145,7 @@ fun LibraryScreen(state: AppState) {
                                     Checkbox(id in state.librarySelected, onCheckedChange = { on ->
                                         state.librarySelected = if (on) state.librarySelected + id else state.librarySelected - id
                                     })
-                                    Text(st.file.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    Text(st.file.name + if (state.isOwnStack(st)) "  (made by FitsMate: tick only if its subs aren't ticked too)" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                     Text("%.0f MB · %s".format(st.file.length() / 1e6,
                                         java.time.Instant.ofEpochMilli(st.file.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()),
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -155,6 +159,42 @@ fun LibraryScreen(state: AppState) {
     }
     ArchiveDialog(state)
     StackImportDialog(state)
+    ThumbnailDialog(state)
+}
+
+/** Click an object's picture: choose which of its Final pictures is shown, or the newest. */
+@Composable
+fun ThumbnailDialog(state: AppState) {
+    val t = state.choosingThumbnail ?: return
+    val chosen = state.thumbnailChoice(t)
+    AlertDialog(
+        onDismissRequest = { state.choosingThumbnail = null },
+        title = { Text("Picture for ${t.name}") },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Click one of the pictures in its Final folder. Automatic uses the newest, so each new edit shows straight away.", style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.RadioButton(chosen == null, onClick = { state.chooseThumbnail(t, null) })
+                    Text("Automatic: newest (${t.finals.first().name})", style = MaterialTheme.typography.bodySmall)
+                }
+                for (f in t.finals) {
+                    val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, f.path) { value = state.fileThumbnail(f) }
+                    Row(Modifier.fillMaxWidth().clickable { state.chooseThumbnail(t, f) }.padding(4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.RadioButton(chosen?.path == f.path, onClick = { state.chooseThumbnail(t, f) })
+                        Box(Modifier.size(72.dp).background(Color(0xFF0B1020), MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
+                            img?.let { Image(it, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(f.name + if ("signed" in f.name.lowercase()) "  ✍ signed" else "", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            Text(java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() + " · %.1f MB".format(f.length() / 1e6),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { state.choosingThumbnail = null }) { Text("Close") } },
+    )
 }
 
 /** Old stacks found in another folder, and where each goes: the object's Stacked folder in the archive. */
@@ -212,8 +252,10 @@ fun StackImportDialog(state: AppState) {
 fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: Boolean) {
     val outputs = state.libraryOutputs[t.name].orEmpty()
     val latest = outputs.firstOrNull()
-    val thumb by produceState(state.thumbnails[t.name], t.name, latest?.file?.path, t.finals.firstOrNull()?.path) {
-        if (value == null || latest != null) value = state.objectThumbnail(t).also { state.thumbnails[t.name] = it }
+    val newestFinal = t.finals.firstOrNull()
+    val chosen = state.thumbnailPicks[t.name]
+    val thumb by produceState(state.thumbnails[t.name], t.name, latest?.file?.path, newestFinal?.path, newestFinal?.lastModified(), chosen) {
+        if (value == null || latest != null || newestFinal != null) value = state.objectThumbnail(t).also { state.thumbnails[t.name] = it }
     }
     Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Row(Modifier.fillMaxWidth().clickable { state.libraryOpen = if (open) state.libraryOpen - t.name else state.libraryOpen + t.name }.padding(8.dp),
@@ -221,7 +263,8 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
             TriStateCheckbox(tri(ids, state.librarySelected), onClick = {
                 state.librarySelected = if (ids.all { it in state.librarySelected }) state.librarySelected - ids.toSet() else state.librarySelected + ids
             })
-            Box(Modifier.size(84.dp).background(Color(0xFF0B1020), MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(84.dp).background(Color(0xFF0B1020), MaterialTheme.shapes.small)
+                .then(if (t.finals.isNotEmpty()) Modifier.clickable { state.choosingThumbnail = t } else Modifier), contentAlignment = Alignment.Center) {
                 val img = thumb
                 if (img != null) Image(img, t.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 else Text(t.name.take(6), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -237,7 +280,7 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                     "${t.stacks.size} earlier stack(s)".takeIf { t.stacks.isNotEmpty() },
                 ).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                 if (t.finals.isNotEmpty()) Text("Final: ${t.finals.size} version(s)" + (if (t.signed.isNotEmpty()) ", ${t.signed.size} signed" else "") +
-                    " · newest ${(t.signed.firstOrNull() ?: t.finals.first()).name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    " · newest ${t.finals.first().name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 if (latest == null) Text("No stack yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else {
                     Text("Stack: ${latest.file.name} · ${latest.savedAt.toLocalDate()}" + (if (outputs.size > 1) " (+${outputs.size - 1} older)" else ""),

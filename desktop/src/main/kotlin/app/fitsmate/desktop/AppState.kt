@@ -964,6 +964,18 @@ class AppState {
     /** Where a target's batch stack is saved: its Target folder in the suggested layout, else beside its first set. */
     private fun batchFolder(sets: List<Session>, title: String = sets.first().title): File? {
         if (batchOutput.isNotBlank()) return File(batchOutput, app.fitsmate.core.FolderScheme.clean(title.substringBefore(" (").ifBlank { title })).apply { mkdirs() }
+        return objectFolder(sets)?.let(::intoStacked)
+    }
+
+    /** In a clean archive, stacks go in the object's Stacked folder (made if missing); elsewhere in the object's folder. */
+    private fun intoStacked(objectDir: File): File {
+        val root = (client as? FileScopeClient)?.fileOf("/")
+        if (!isCleanArchive(root) || runCatching { objectDir.canonicalFile.parentFile?.path != root!!.canonicalPath }.getOrDefault(true)) return objectDir
+        val existing = objectDir.listFiles().orEmpty().firstOrNull { it.isDirectory && it.name.trim().lowercase() in app.fitsmate.core.STACKS_FOLDER_NAMES }
+        return (existing ?: File(objectDir, app.fitsmate.core.STACKED_FOLDER)).apply { mkdirs() }
+    }
+
+    private fun objectFolder(sets: List<Session>): File? {
         val c = client as? FileScopeClient ?: return null
         val first = c.fileOf(sets.first().path)
         val scheme = app.fitsmate.core.FolderScheme.parse(sets.first().path)
@@ -1058,11 +1070,11 @@ class AppState {
     private fun freeName(dir: File, name: String): String =
         if (File(dir, name).exists()) name.substringBeforeLast('.') + "_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + "." + name.substringAfterLast('.') else name
 
-    /** Where a combination of earlier stacks only is saved: the stacks folder, else the object's folder (the one holding Stacked). */
+    /** Where a combination of earlier stacks only is saved: the stacks folder, else the Stacked folder in a clean archive, else the object's folder. */
     private fun stacksOutputFolder(title: String, stacks: List<File>): File? {
         if (batchOutput.isNotBlank()) return File(batchOutput, app.fitsmate.core.FolderScheme.clean(title)).apply { mkdirs() }
         val d = stacks.firstOrNull()?.absoluteFile?.parentFile ?: return null
-        return d.parentFile ?: d
+        return if (isCleanArchive(d.parentFile?.parentFile)) d else d.parentFile ?: d
     }
 
     fun cancelBatch() { cancelFlag = true; if (analysing != null) batchJob?.cancel() }
@@ -1130,9 +1142,29 @@ class AppState {
 
     fun libraryStackId(t: app.fitsmate.core.LibraryTree.Target, st: app.fitsmate.core.LibraryTree.OldStack) = "${t.name}|${st.id}"
 
-    /** Every tick box under [t]: its nights, then its earlier stacks. */
+    /**
+     * The tick boxes an object's own box ticks: its nights and its earlier stacks, but not stacks
+     * FitsMate made (they're in Stacked too, and hold the same subs again). Those can be ticked one by one.
+     */
     fun libraryIds(t: app.fitsmate.core.LibraryTree.Target): List<String> =
-        t.scopes.flatMap { s -> s.nights.map { libraryId(t, s, it) } } + t.stacks.map { libraryStackId(t, it) }
+        t.scopes.flatMap { s -> s.nights.map { libraryId(t, s, it) } } + t.stacks.filter { !isOwnStack(it) }.map { libraryStackId(t, it) }
+
+    fun isOwnStack(st: app.fitsmate.core.LibraryTree.OldStack) = st.file.name.startsWith("FitsMate_")
+
+    /**
+     * Looks at the Final folders again and updates each object's versions (and so its picture),
+     * so a new edit saved from AstroWizard shows without a Refresh. Cheap: only lists folders.
+     */
+    suspend fun refreshFinals() {
+        if (screen != Screen.Library || libraryTree.isEmpty()) return
+        val root = libraryRoot ?: archiveSource ?: return
+        val finals = io { findFinals(root) }
+        val now = libraryTree.associate { nameKey(it.name) to it.finals.map { f -> f.path to f.lastModified() } }
+        val fresh = finals.entries.associate { (k, v) -> nameKey(k) to v.sortedByDescending { it.lastModified() }.map { f -> f.path to f.lastModified() } }
+        if (libraryTree.all { (fresh[nameKey(it.name)] ?: emptyList()) == now[nameKey(it.name)] } && fresh.keys.all { it in now }) return
+        val bare = libraryTree.map { it.copy(finals = emptyList()) }
+        libraryTree = app.fitsmate.core.LibraryTree.withStacks(bare, emptyMap(), ::nameKey, finals)
+    }
 
     private fun nameKey(name: String) = name.uppercase().replace(Regex("[^A-Z0-9]"), "")
 
@@ -1512,7 +1544,8 @@ class AppState {
         return tree.associate { t ->
             val folder = app.fitsmate.core.FolderScheme.clean(t.name)
             val files = roots.flatMap { r ->
-                listOf(File(r, folder), File(r, t.name)).distinct().flatMap { d ->
+                listOf(File(r, folder), File(r, t.name)).distinct().flatMap { o -> listOf(o) + app.fitsmate.core.STACKS_FOLDER_NAMES.map { File(o, it) } + File(o, app.fitsmate.core.STACKED_FOLDER) }
+                    .filter { it.isDirectory }.distinctBy { it.canonicalPath }.flatMap { d ->
                     d.listFiles().orEmpty().filter { it.isFile && it.name.startsWith("FitsMate_") && (it.name.endsWith(".fits", true) || it.name.endsWith(".fit", true)) }
                 }
             }.distinctBy { it.absolutePath }
@@ -1570,14 +1603,57 @@ class AppState {
 
     // Thumbnails: the newest stack's JPG, else a stretched preview of a sub from the biggest night.
     val thumbnails = mutableStateMapOf<String, ImageBitmap?>()
+
+    /** Pictures chosen by hand as objects' thumbnails, by object name; saved with the settings. */
+    val thumbnailPicks = mutableStateMapOf<String, String>().apply {
+        prefs.stringPropertyNames().filter { it.startsWith("thumbnail.") }.forEach { put(it.removePrefix("thumbnail."), prefs.getProperty(it)) }
+    }
+
+    /** The object whose Final pictures are shown to choose a thumbnail from. */
+    var choosingThumbnail by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
+
+    /** The chosen picture of [t] while it is still in its Final folder. */
+    fun thumbnailChoice(t: app.fitsmate.core.LibraryTree.Target): File? =
+        thumbnailPicks[t.name]?.let { p -> t.finals.firstOrNull { it.path == p } }
+
+    /** Uses [file] (one of [t]'s Final pictures) as its thumbnail; null goes back to the newest. */
+    fun chooseThumbnail(t: app.fitsmate.core.LibraryTree.Target, file: File?) {
+        if (file == null) { thumbnailPicks.remove(t.name); prefs.remove("thumbnail.${t.name}") }
+        else { thumbnailPicks[t.name] = file.path; prefs.setProperty("thumbnail.${t.name}", file.path) }
+        savePrefs()
+        choosingThumbnail = null
+    }
+
+    /** A small picture of any image or FITS file, cached by path and date. */
+    suspend fun fileThumbnail(f: File): ImageBitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            val key = MessageDigest.getInstance("SHA-1").digest("${f.absolutePath}|${f.lastModified()}".toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
+            val cached = File(thumbDir, "$key.jpg")
+            if (!cached.isFile) {
+                val img = if (f.extension.lowercase() !in setOf("fit", "fits", "fts")) javax.imageio.ImageIO.read(f)
+                else f.inputStream().buffered(1 shl 16).use { Fits.readPreview(it, 320) }.let { p ->
+                    java.awt.image.BufferedImage(p.width, p.height, java.awt.image.BufferedImage.TYPE_INT_RGB).apply { setRGB(0, 0, p.width, p.height, p.pixels, 0, p.width) }
+                }
+                val side = 240.0 / maxOf(img.width, img.height)
+                val w = maxOf(1, (img.width * minOf(1.0, side)).toInt()); val h = maxOf(1, (img.height * minOf(1.0, side)).toInt())
+                val small = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+                small.createGraphics().apply {
+                    setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                    drawImage(img, 0, 0, w, h, null); dispose()
+                }
+                javax.imageio.ImageIO.write(small, "jpg", cached)
+            }
+            javax.imageio.ImageIO.read(cached).toComposeImageBitmap()
+        }.getOrNull()
+    }
     private val thumbDir get() = File(home, "thumbs").apply { mkdirs() }
 
     suspend fun objectThumbnail(t: app.fitsmate.core.LibraryTree.Target): ImageBitmap? {
         val out = libraryOutputs[t.name]?.firstOrNull()
         val sub = t.scopes.flatMap { it.nights }.maxByOrNull { it.subs }?.sets?.flatMap { it.lightFrames }?.sortedBy { it.name }?.let { it.getOrNull(it.size / 2) }
         val earlier = t.stacks.firstOrNull()?.file
-        // The newest finished picture wins: a signed one first, then any in Final.
-        val final = t.signed.firstOrNull() ?: t.finals.firstOrNull()
+        // The picture chosen for the object, else the newest in Final, so a new edit becomes the object's picture.
+        val final = thumbnailChoice(t) ?: t.finals.firstOrNull()
         val sourceKey = final?.let { "${it.absolutePath}|${it.lastModified()}" } ?: out?.let { "${it.file.absolutePath}|${it.file.lastModified()}" } ?: sub?.let { "$sourceName|${it.path}|${it.size}" }
             ?: earlier?.let { "${it.absolutePath}|${it.lastModified()}" } ?: return null
         val cacheKey = MessageDigest.getInstance("SHA-1").digest(sourceKey.toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
