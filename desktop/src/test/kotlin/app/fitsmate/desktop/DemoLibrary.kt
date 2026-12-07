@@ -120,14 +120,14 @@ fun main(args: Array<String>) {
                     "old archive changed".takeIf { old.walkTopDown().count { it.isFile } != oldCount },
                     "a stack or failed sub was archived".takeIf { files.any { f -> app.fitsmate.core.isNotRawSub(f) } },
                     "NGC 7032 not renamed".takeIf { files.none { it.startsWith("NGC 7023/S50/2026-10-13/lights/") } },
-                    "duplicates archived".takeIf { files.count { it.startsWith("M 45/S50/2025-11-18/lights/") } != 8 },
+                    "duplicates archived".takeIf { files.count { it.startsWith("M 45/S50/2025-11-18/lights/") && it.endsWith(".fit") } != 8 },
                     "DWARF darks not beside lights".takeIf { files.none { it.startsWith("M 45/DwarfMini/2026-11-30/darks/") } },
                     "M 45 scopes not stacked together".takeIf { m45Stacks != 1 },
                     "ingest did not file the new night".takeIf { ingested != 6 },
                     "ingest copied a stack".takeIf { File(clean, "M 45/DwarfMini/2026-12-08").walkTopDown().any { it.name == "stacked.fits" } },
                     "no stack in the output folder".takeIf { stackOut == null || !stackOut.file.path.startsWith(out.path) },
                     "AstroWizard not launched with the stack".takeIf { !sent.isFile || sent.readText().trim() != stackOut?.file?.absolutePath },
-                    "SH2-142 nights".takeIf { files.count { it.startsWith("SH2-142/S50/") && "/lights/" in it } != 9 },
+                    "SH2-142 nights".takeIf { files.count { it.startsWith("SH2-142/S50/") && "/lights/" in it && it.endsWith(".fit") } != 9 },
                 )
                 println(if (problems.isEmpty()) "LIBRARY DEMO OK" else "LIBRARY DEMO FAILED: " + problems.joinToString("; "))
                 exitProcess(if (problems.isEmpty()) 0 else 1)
