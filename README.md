@@ -1,10 +1,18 @@
 # FitsMate
 
-<img src="docs/icon.png" alt="FitsMate icon" width="96" align="right">
+<p align="center"><img src="docs/images/any-night-any-scope-one-stack.jpg" alt="FitsMate: any night, any scope, one stack. Several nights from a Seestar S50 and subs from DWARF telescopes align, calibrate and stack into one deeper image." width="900"></p>
 
 FitsMate gets your subs off a DWARF mini or ZWO Seestar S50 smart telescope before its small disk
 fills up. It copies them to your phone, a PC, or a USB-C NVMe drive over WiFi or a USB cable. It
 then helps you find the bad subs and stack the rest. The same app runs on Android and Windows.
+
+## Stack any night from any scope
+
+FitsMate's standout feature: point it at a target's folder and it stacks **every night from every
+telescope into one image**. A Seestar S50 night, a DWARF mini night and another S50 night a week
+later all go into the same stack. FitsMate checks each set for bad subs on its own, aligns them on
+the stars (whatever the pixel scale, rotation or sensor flip), and matches their brightness and
+colour, so you can keep adding data to a target for as long as you like.
 
 ## Download
 
@@ -35,6 +43,8 @@ The [latest release](../../releases/latest) is rebuilt on every change.
 
 ### Suggested folder layout
 
+<img src="docs/images/start.png" alt="Windows start screen with the suggested folder layout" width="640">
+
 Copies go into `Target\Scope\Date\lights` by default, for example `M31\S50\2026-12-02\lights` and
 `M31\DwarfMini\2026-12-03\lights`. Every night and scope of a target then groups together and can be
 stacked as one.
@@ -47,12 +57,16 @@ stacked as one.
 
 ### View FITS files
 
+<img src="docs/images/fits-viewer.png" alt="A single FITS sub, auto-stretched, with Analyse all subs in this folder" width="640">
+
 - Auto-stretched preview with zoom, the full FITS header, and Prev / Next.
 - Open single files: the file picker or **Open with** / Share on Android, **Open FITS files…** or
   double-click on Windows (the MSI registers `.fits`, `.fit` and `.fts`).
 - Night mode with an all-red theme on Android.
 
 ### Find bad subs
+
+<img src="docs/images/find-bad-subs.png" alt="The reviewer with the sortable table of FWHM, roundness, stars, sky and noise for every sub" width="640">
 
 - **Analyse all** measures every sub's FWHM, roundness, background and star count, on every CPU
   core.
@@ -71,8 +85,8 @@ stacked as one.
 - Rejection with **Winsorized sigma clipping** or **Generalized ESD**, and **Auto** test-stacks both
   and picks the better one.
 - Dark subtraction, debayering, and star alignment that handles field rotation.
-- **Mosaics, multiple nights and multiple telescopes** in one stack. Pixel scale, rotation, flipped
-  sensors, brightness and colour are matched from the stars.
+- **Mosaics, multiple nights and multiple telescopes** in one stack (see
+  [above](#stack-any-night-from-any-scope)).
 - The Stack screen checks every set going in for bad subs automatically and lists what was left out.
 - **Auto crop** trims ragged mosaic edges. You can also drag your own crop box, or choose **No crop**.
 - A **Save** dialog writes a 32-bit FITS and a JPG.
