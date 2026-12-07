@@ -10,6 +10,9 @@ This page groups the changes by feature, newest first, up to Build 79.
 The headline feature: one place to manage every object, telescope and night. See the
 [Star Archive guide](star-archive.md).
 
+- **Check archive…** finds subs in the wrong object or telescope folder and moves the ones you tick.
+- **What made each stack** is saved beside it (`_sources.csv`); **Stacked (n)** lists an object's stacks
+  with dates and sources, and **Final (n)** opens a window of its Final pictures.
 - **New stacks go in Stacked**, a **new Final edit becomes the picture** by itself, and **clicking the
   picture** chooses which Final version to show.
 - **Stacked and Final folders** in every object folder. Final holds your edited versions; the newest

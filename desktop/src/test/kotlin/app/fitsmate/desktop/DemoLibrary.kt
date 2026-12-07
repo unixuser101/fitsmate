@@ -182,6 +182,41 @@ fun main(args: Array<String>) {
                 shot("library-14-signed-picture")
                 state.chooseThumbnail(m45now, null)
 
+                // What made each stack, the Stacked list and the Final window.
+                val sourcesCsv = File(clean, "M 45/Stacked").listFiles().orEmpty().filter { it.name.endsWith("_sources.csv") }
+                val plusSources = app.fitsmate.core.StackSources.read(File(clean, "M 45/Stacked/FitsMate_M 45_26x_plus_1_stacks.fits"))
+                val rawSources = sourcesCsv.mapNotNull { f -> app.fitsmate.core.StackSources.parse(f.readText()).takeIf { l -> l.any { it.role == "sub" } } }.firstOrNull()
+                println("SOURCES " + sourcesCsv.map { it.name } + " plus=" + plusSources?.map { it.role + ":" + it.name } + " rawSubs=" + rawSources?.count { it.role == "sub" } + " rawNights=" + rawSources?.map { it.folder }?.distinct())
+                state.showingStacks = m45now
+                delay(1500)
+                shot("library-15-stacks")
+                state.showingStacks = null
+                state.showingFinals = m45now
+                delay(2500)
+                withContext(Dispatchers.IO) { javax.imageio.ImageIO.write(java.awt.Robot().createScreenCapture(java.awt.Rectangle(java.awt.Toolkit.getDefaultToolkit().screenSize)), "png", File(shots, "library-16-finals-window.png")) }
+                state.showingFinals = null
+
+                // Archive check: a DWARF sub put in the S50 folder, and an M 45 sub in SH2-142's folder.
+                val lightsS50 = File(clean, "M 45/S50/2025-11-18/lights")
+                val dwarfSub = File(clean, "M 45/DwarfMini").walkTopDown().first { it.isFile && it.name.startsWith("M45_") }
+                dwarfSub.copyTo(File(lightsS50, dwarfSub.name))
+                val seestarSub = lightsS50.listFiles()!!.first { it.name.startsWith("Light_") }
+                val strayPath = "SH2-142/S50/2025-12-07/lights/${seestarSub.name}"
+                seestarSub.copyTo(File(clean, strayPath))
+                state.startArchiveCheck()
+                while (state.archiveCheck?.issues == null) delay(200)
+                val found = state.archiveCheck!!.issues!!
+                println("CHECK " + found.map { it.entry.path + " | " + it.problems + " -> " + it.suggested })
+                shot("library-17-check")
+                val planted = setOf("M 45/S50/2025-11-18/lights/${dwarfSub.name}", strayPath)
+                state.archiveCheck = state.archiveCheck!!.copy(picked = state.archiveCheck!!.picked.filter { it in planted }.toSet())
+                state.fixArchiveIssues()
+                while (state.archiveCheck?.finished != true) delay(200)
+                val movedOk = File(clean, "M 45/DwarfMini/2025-11-18/lights/${dwarfSub.name}").isFile && File(clean, "M 45/S50/2025-12-07/lights/${seestarSub.name}").isFile &&
+                    !File(clean, strayPath).exists() && !File(lightsS50, dwarfSub.name).exists()
+                println("CHECK moved=" + state.archiveCheck?.moved + " ok=" + movedOk)
+                state.closeArchiveCheck()
+
                 val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.filter { !app.fitsmate.core.isInStacksFolder(it) && !app.fitsmate.core.isInFinalFolder(it) && !it.startsWith("M1/") }
                     // Stacks saved in an object's own folder (M 45/FitsMate_…) are outputs, not archived subs.
                     .filter { !(it.count { c -> c == '/' } == 1 && it.substringAfter('/').startsWith("FitsMate_")) }.toList()
@@ -203,6 +238,9 @@ fun main(args: Array<String>) {
                     },
                     "Library stacks not saved in Stacked".takeIf { !outputsInStacked || !ownNotAutoTicked },
                     "new Final edit not picked up".takeIf { newestFinal != "M45_v3.png" },
+                    "stack sources not recorded".takeIf { plusSources == null || plusSources.none { it.role == "stack" } || rawSources == null || rawSources.count { it.role == "sub" } < 20 },
+                    "archive check missed a misplaced sub".takeIf { planted.any { p -> found.none { it.entry.path == p && it.suggested != null } } },
+                    "archive check didn't move the subs".takeIf { !movedOk },
                     "picture choice not kept".takeIf { pickedName != "M45_v2_signed.jpg" },
                     "Final not listed".takeIf { m45final.finals.size != 1 || m45final.signed.size != 1 || !signed.isFile },
                     "earlier stacks not listed".takeIf { withStacks.stacks.size != 1 || m1 == null || m1.stacks.size != 2 || m1.subs != 0 || withStacks.subs != state.libraryTree.first { it.name == "M 45" }.subs },

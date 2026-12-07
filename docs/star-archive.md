@@ -135,6 +135,22 @@ for stacks: Seestar `Stacked_*`, DWARF `stacked*`, AstroWizard `*wizardstack*`, 
 FitsMate's own. It shows where each goes (`<object>\Stacked\`), then links or copies them. Edit
 steps (`_AW3_`), failed subs and stacks already in the archive are left out.
 
+### What made each stack
+
+Every stack FitsMate saves gets a `<stack>_sources.csv` beside it: each sub, dark and earlier stack
+that went in, with its full path and size, and the subs left out with the reason. **Stacked (n)** on
+an object's row lists all its stacks with the date each was made and what it was made from;
+**Show files** lists every source file by folder. Stacks made before Build 96 or by other apps say
+"not recorded".
+
+### Check archive
+
+**Check archive…** reads the header of every sub in `Object\Scope\Date\lights` (and darks, flats,
+bias) and lists any in the wrong object folder (by the sub's name, else the OBJECT card, with your
+renames applied) or the wrong telescope folder (by INSTRUME/TELESCOP, else the kind of name). Each
+shows where it belongs; tick the ones to move and click **Move**. Files are only moved inside the
+archive, never overwritten, and each move is listed in `fitsmate-check-<time>.csv`.
+
 ### Standard folders and Final
 
 Every object folder in a clean archive has a **Stacked** folder and a **Final** folder, made when the
@@ -142,7 +158,8 @@ archive is built or opened. Keep your finished, edited versions (from AstroWizar
 as many as you like; name your signed ones with `_signed`. The object card shows how many Final
 versions there are and uses the newest as the object's picture: a new edit saved in Final shows
 within a few seconds. Click the picture to choose a different Final version (or go back to
-Automatic). **Show Final** opens the folder.
+Automatic). **Final (n)** on the row opens a window with all the Final pictures; click one to see it
+large, or **Use as picture**.
 
 In a clean archive, new stacks from the Library are saved in the object's **Stacked** folder. They
 are listed there with the earlier stacks, but ticking the object doesn't tick FitsMate's own stacks,

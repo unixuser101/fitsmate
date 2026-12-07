@@ -89,6 +89,8 @@ data class StackJob(
     val startedAt: Long = 0,
     val stageStartedAt: Long = 0,
     val finishedAt: Long = 0,
+    /** Every file that went in, for the `_sources.csv` saved beside the stack. */
+    val sources: List<app.fitsmate.core.StackSources.Source> = emptyList(),
 )
 
 /** Everything the window shows, and the work behind it. Runs work off the UI thread. */
@@ -850,21 +852,27 @@ class AppState {
             for (f in folders) logLine("Folder ${f.id}: ${f.frames.size} subs from ${f.sessions} session(s).")
             try {
                 val inputs = ArrayList<Stacker.Input>()
-                for (f in files) inputs += Stacker.Input(f.name) { b -> f.inputStream().buffered(1 shl 16).use(b) }
+                val sources = ArrayList<app.fitsmate.core.StackSources.Source>()
+                fun where(e: RemoteEntry, c: ScopeClient? = client) = (c as? FileScopeClient)?.fileOf(e.path)?.absolutePath ?: (sourceName + e.path)
+                for (f in files) { inputs += Stacker.Input(f.name) { b -> f.inputStream().buffered(1 shl 16).use(b) }; sources += app.fitsmate.core.StackSources.Source(f.absolutePath, f.length(), app.fitsmate.core.StackSources.STACK, true) }
                 val darkNames = ArrayList<String>()
                 for (s in list) {
                     val d = runCatching { matchDark(s) }.getOrNull()
-                    d?.let { darkNames += it.dark.name }
+                    d?.let { darkNames += it.dark.name; sources += app.fitsmate.core.StackSources.Source(where(it.dark), it.dark.size, app.fitsmate.core.StackSources.DARK, true) }
                     val di = d?.dark?.let { input(it, null) }
-                    inputs += stackFrames(s).map { input(it, di) }
+                    val frames = stackFrames(s)
+                    inputs += frames.map { input(it, di) }
+                    sources += frames.map { app.fitsmate.core.StackSources.Source(where(it), it.size, app.fitsmate.core.StackSources.SUB, true) }
                 }
                 for (f in folders) {
                     val darkInputs = HashMap<String, Stacker.Input>()
                     for ((e, d) in f.frames) {
-                        val di = d?.let { dk -> darkNames += dk.name; darkInputs.getOrPut(dk.path) { Stacker.Input(dk.name) { b -> f.client.read(dk.path) { b(it) } } } }
+                        val di = d?.let { dk -> darkNames += dk.name; darkInputs.getOrPut(dk.path) { sources += app.fitsmate.core.StackSources.Source(where(dk, f.client), dk.size, app.fitsmate.core.StackSources.DARK, true); Stacker.Input(dk.name) { b -> f.client.read(dk.path) { b(it) } } } }
                         inputs += Stacker.Input(e.name, di) { b -> f.client.read(e.path) { b(it) } }
+                        sources += app.fitsmate.core.StackSources.Source(where(e, f.client), e.size, app.fitsmate.core.StackSources.SUB, true)
                     }
                 }
+                stack = stack.copy(sources = sources.distinctBy { it.path })
                 stack = stack.copy(darks = darkNames.distinct().joinToString(", ").ifEmpty { null })
                 if (files.isEmpty()) logLine("Darks: " + (stack.darks ?: "none matched"))
                 val result = withContext(Dispatchers.Default) {
@@ -879,6 +887,7 @@ class AppState {
                 val argb = withContext(Dispatchers.Default) { result.preview() }
                 val auto = withContext(Dispatchers.Default) { result.autoCrop() }
                 logLine("Auto crop: " + (auto?.let { "${it.w}×${it.h} at ${it.x},${it.y}" } ?: "none"))
+                stack = stack.copy(sources = app.fitsmate.core.StackSources.markSkipped(stack.sources, result.skipped))
                 stack = stack.copy(running = false, result = result, previewArgb = argb, preview = argbToImage(argb, result.width, result.height), crop = auto, autoCrop = auto)
                 logLine("Finished.")
             } catch (e: InterruptedException) {
@@ -929,8 +938,10 @@ class AppState {
         val log = File(fits.parentFile, fits.name.substringBeforeLast('.') + "_log.txt")
         val logText = stackLogText()
         val logSaved = io { runCatching { log.writeText(logText) }.isSuccess }
+        val sourcesFile = app.fitsmate.core.StackSources.fileFor(fits)
+        val sourcesSaved = st.sources.isNotEmpty() && io { runCatching { sourcesFile.writeText(app.fitsmate.core.StackSources.format(st.sources)) }.isSuccess }
         prefs.setProperty("stackDest", fits.parentFile.path); savePrefs()
-        stack = stack.copy(savedTo = fits.parentFile.path, savedFiles = listOf(fits.name, jpg.name) + if (logSaved) listOf(log.name) else emptyList())
+        stack = stack.copy(savedTo = fits.parentFile.path, savedFiles = listOf(fits.name, jpg.name) + (if (logSaved) listOf(log.name) else emptyList()) + (if (sourcesSaved) listOf(sourcesFile.name) else emptyList()))
         notice = "Saved ${c.w}×${c.h} stack:\n${fits.path}\n${jpg.path}" + if (logSaved) "\n${log.path}" else ""
         return fits
     }
@@ -1208,6 +1219,101 @@ class AppState {
             val names = obj.listFiles().orEmpty().filter { it.isDirectory }.map { it.name.trim().lowercase() }
             if (names.none { it in app.fitsmate.core.STACKS_FOLDER_NAMES }) File(obj, app.fitsmate.core.STACKED_FOLDER).mkdir()
             if (names.none { it in app.fitsmate.core.FINAL_FOLDER_NAMES }) File(obj, app.fitsmate.core.FINAL_FOLDER).mkdir()
+        }
+    }
+
+    // ---- Per object: its stacks (with what made them) and its Final pictures ----
+
+    /** The object whose stacks are listed, and the one whose Final pictures are shown. */
+    var showingStacks by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
+    var showingFinals by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
+
+    /** Every stack of [t]: its Stacked folder and FitsMate's saved stacks, newest first. */
+    fun stacksOf(t: app.fitsmate.core.LibraryTree.Target): List<File> =
+        (t.stacks.map { it.file } + libraryOutputs[t.name].orEmpty().map { it.file }).filter { it.isFile }
+            .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }.sortedByDescending { it.lastModified() }
+
+    // ---- Archive check: subs in the wrong object or telescope folder ----
+
+    data class ArchiveCheckJob(
+        val root: File,
+        val checked: Int = 0,
+        val total: Int = 0,
+        val issues: List<app.fitsmate.core.ArchiveCheck.Issue>? = null,
+        /** Issues (by path) ticked to move. */
+        val picked: Set<String> = emptySet(),
+        val moving: Boolean = false,
+        val moved: Int = 0,
+        val failed: Int = 0,
+        val firstProblem: String? = null,
+        val finished: Boolean = false,
+    )
+
+    var archiveCheck by mutableStateOf<ArchiveCheckJob?>(null)
+
+    /** Reads every sub's header in the archive and lists the ones in the wrong object or telescope folder. Moves nothing. */
+    fun startArchiveCheck() {
+        val root = (libraryRoot ?: archiveSource)?.absoluteFile ?: return
+        archiveCheck = ArchiveCheckJob(root)
+        scope.launch {
+            val files = withContext(Dispatchers.IO) {
+                root.walkTopDown().maxDepth(5).filter { it.isFile }.map { it to it.relativeTo(root).invariantSeparatorsPath }
+                    .filter { app.fitsmate.core.ArchiveCheck.isChecked(it.second) }.toList()
+            }
+            archiveCheck = archiveCheck?.copy(total = files.size)
+            val entries = ArrayList<app.fitsmate.core.ArchiveCheck.Entry>()
+            withContext(Dispatchers.IO) {
+                for ((n, pair) in files.withIndex()) {
+                    if (archiveCheck == null) return@withContext
+                    val (f, rel) = pair
+                    val h = runCatching { f.inputStream().buffered(8192).use { Fits.readHeader(it) } }.getOrNull()
+                    entries += app.fitsmate.core.ArchiveCheck.Entry(rel, f.length(), h?.string("OBJECT")?.trim()?.takeIf { it.isNotEmpty() },
+                        (h?.string("INSTRUME") ?: h?.string("TELESCOP"))?.trim()?.takeIf { it.isNotEmpty() })
+                    if (n % 50 == 0) { val k = n + 1; withContext(Dispatchers.Main) { archiveCheck = archiveCheck?.copy(checked = k) } }
+                }
+            }
+            val aliases = io { app.fitsmate.core.ArchivePlan.parseAliases(runCatching { targetNamesFile.readText() }.getOrDefault("")) }
+            val issues = withContext(Dispatchers.Default) { app.fitsmate.core.ArchiveCheck.check(entries, aliases) }
+            archiveCheck = archiveCheck?.copy(checked = files.size, issues = issues, picked = issues.filter { it.suggested != null }.map { it.entry.path }.toSet())
+        }
+    }
+
+    fun toggleCheckIssue(path: String) { archiveCheck = archiveCheck?.takeIf { !it.moving && !it.finished }?.let { j -> j.copy(picked = if (path in j.picked) j.picked - path else j.picked + path) } ?: archiveCheck }
+
+    fun closeArchiveCheck() { if (archiveCheck?.moving != true) archiveCheck = null }
+
+    /**
+     * Moves the ticked subs to their suggested folders inside the archive (a rename, nothing is
+     * copied or deleted). A file already at the destination is left where it is and reported.
+     * Each move is written to `fitsmate-check-<time>.csv` in the archive.
+     */
+    fun fixArchiveIssues() {
+        val j = archiveCheck ?: return
+        if (j.moving || j.finished || j.issues == null) return
+        val todo = j.issues.filter { it.entry.path in j.picked && it.suggested != null }
+        archiveCheck = j.copy(moving = true)
+        scope.launch {
+            var cur = archiveCheck!!
+            withContext(Dispatchers.IO) {
+                val log = File(j.root, "fitsmate-check-" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".csv")
+                runCatching { log.printWriter().use { w ->
+                    w.println("from,to,result")
+                    for (i in todo) {
+                        val from = File(j.root, i.entry.path.replace('/', File.separatorChar))
+                        val to = File(j.root, i.suggested!!.replace('/', File.separatorChar))
+                        val result = try {
+                            if (to.exists()) throw IOException("${to.path} already exists; left where it is")
+                            to.parentFile.mkdirs()
+                            java.nio.file.Files.move(from.toPath(), to.toPath())
+                            cur = cur.copy(moved = cur.moved + 1); "moved"
+                        } catch (e: Exception) {
+                            cur = cur.copy(failed = cur.failed + 1, firstProblem = cur.firstProblem ?: "${from.name}: ${e.message ?: e}"); "not moved: ${e.message ?: e}"
+                        }
+                        w.println("\"${i.entry.path}\",\"${i.suggested}\",\"$result\"")
+                    }
+                } }
+            }
+            archiveCheck = cur.copy(moving = false, finished = true)
         }
     }
 
@@ -1622,6 +1728,23 @@ class AppState {
         else { thumbnailPicks[t.name] = file.path; prefs.setProperty("thumbnail.${t.name}", file.path) }
         savePrefs()
         choosingThumbnail = null
+    }
+
+    /** [f] as a picture up to [maxSide] pixels, for looking at (not cached). */
+    suspend fun fileImage(f: File, maxSide: Int = 1600): ImageBitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            val img = if (f.extension.lowercase() !in setOf("fit", "fits", "fts")) javax.imageio.ImageIO.read(f)
+            else f.inputStream().buffered(1 shl 16).use { Fits.readPreview(it, maxSide) }.let { p ->
+                java.awt.image.BufferedImage(p.width, p.height, java.awt.image.BufferedImage.TYPE_INT_RGB).apply { setRGB(0, 0, p.width, p.height, p.pixels, 0, p.width) }
+            }
+            val side = maxSide.toDouble() / maxOf(img.width, img.height)
+            if (side >= 1.0) img.toComposeImageBitmap() else {
+                val w = maxOf(1, (img.width * side).toInt()); val h = maxOf(1, (img.height * side).toInt())
+                java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB).apply {
+                    createGraphics().apply { setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR); drawImage(img, 0, 0, w, h, null); dispose() }
+                }.toComposeImageBitmap()
+            }
+        }.getOrNull()
     }
 
     /** A small picture of any image or FITS file, cached by path and date. */
