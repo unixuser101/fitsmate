@@ -1,39 +1,96 @@
 # FitsMate
 
-An Android app for travelling with a DWARF mini or ZWO Seestar S50 smart telescope: browse its files, preview
-JPG and FITS images, and (coming next) copy or move them to phone storage or a USB-C NVMe drive.
+<img src="docs/icon.png" alt="FitsMate icon" width="96" align="right">
 
-## Status
+FitsMate gets your subs off a DWARF mini or ZWO Seestar S50 smart telescope before its small disk
+fills up. It copies them to your phone, a PC, or a USB-C NVMe drive over WiFi or a USB cable. It
+then helps you find the bad subs and stack the rest. The same app runs on Android and Windows.
 
-Milestone 1, read over WiFi:
+## Download
 
-- Connects to the telescope's FTP server (`192.168.88.1`, guest login) over its WiFi, routing
-  traffic over WiFi even when mobile data is on.
-- Lists captures as sessions (target, date, exposure, gain, size) with thumbnails and filters.
-- Previews JPG and PNG with pinch zoom, and FITS with an automatic stretch and the full header.
-- Night mode with an all-red theme.
+The [latest release](../../releases/latest) is rebuilt on every change.
 
-Google Drive as a destination needs a one-time setup: see [docs/google-drive-setup.md](docs/google-drive-setup.md).
+- **Android:** open that page on your phone, tap `fitsmate-debug.apk`, and open the download (allow
+  installs from your browser when Android asks). After that, use **Check for update** in the app.
+- **Windows:** install `FitsMate-windows.msi`, or unzip `FitsMate-windows.zip` and run
+  `FitsMate.exe` (no install needed). When a newer build is out, the app offers **Update now**.
 
-Planned: USB cable access and phone-to-drive backup.
+## Features
 
-## Install
+### Get files off the telescope
 
-Every push to `main` builds a debug APK and publishes it on the
-[latest release](../../releases/latest). On your phone, open that page, tap `fitsmate-debug.apk`,
-and open the download (allow installs from your browser when Android asks).
+- **DWARF mini** over FTP and **Seestar S50** over its SMB share, detected automatically.
+  **Find my telescope** also searches your home WiFi and the phone's hotspot.
+- Captures are listed as sessions (target, date, exposure, gain, temperature, size) with
+  thumbnails and filters.
+- **Copy** or **Move** sessions to the phone, a PC folder, or a USB-C NVMe drive. Files already
+  copied are skipped. Move deletes from the scope only after each copy is checked, and never deletes
+  the dark library.
+- Over a **USB cable**, open the telescope as a folder on the phone or PC.
+- Matching master darks (same exposure, gain and camera, closest temperature) are copied with each
+  session.
+- Optional **Google Drive** upload, straight from the scope or later from phone or USB copies once
+  you are online. This needs a one-time setup: see
+  [docs/google-drive-setup.md](docs/google-drive-setup.md).
+
+### Suggested folder layout
+
+Copies go into `Target\Scope\Date\lights` by default, for example `M31\S50\2026-12-02\lights` and
+`M31\DwarfMini\2026-12-03\lights`. Every night and scope of a target then groups together and can be
+stacked as one.
+
+- Dates can be year first (`2026-12-02`, `20261202`) or day first (`02-12-2026`, `02.12.2026`).
+- The `lights` folder is optional: subs can sit straight in the date folder.
+- `darks` and `flats` go in their own folders beside `lights`.
+- A night is the evening it started, so subs taken after midnight keep that evening's date.
+- Folders you named yourself (such as `M31\night1`) also work.
+
+### View FITS files
+
+- Auto-stretched preview with zoom, the full FITS header, and Prev / Next.
+- Open single files: the file picker or **Open with** / Share on Android, **Open FITS files…** or
+  double-click on Windows (the MSI registers `.fits`, `.fit` and `.fts`).
+- Night mode with an all-red theme on Android.
+
+### Find bad subs
+
+- **Analyse all** measures every sub's FWHM, roundness, background and star count, on every CPU
+  core.
+- Subs are flagged when they stand out from the night's median (median/MAD outlier scores), with the
+  reason shown.
+- **Gentle / Medium / Ruthless** set how strict the flagging is, and switching re-flags at once.
+- A sortable table with tooltips on every column, and **CSV export**.
+- Flagged subs are **left out of the stack**, and files are never touched. **Put all back** undoes
+  it.
+- To really remove subs, use the ⋮ menu: on a PC they go to the Recycle Bin.
+- Results are saved in `fitsmate-analysis.txt` beside the subs, so a folder is only measured once.
+  New or changed subs are measured again, and the file is safe to delete.
+
+### Stack
+
+- Rejection with **Winsorized sigma clipping** or **Generalized ESD**, and **Auto** test-stacks both
+  and picks the better one.
+- Dark subtraction, debayering, and star alignment that handles field rotation.
+- **Mosaics, multiple nights and multiple telescopes** in one stack. Pixel scale, rotation, flipped
+  sensors, brightness and colour are matched from the stars.
+- The Stack screen checks every set going in for bad subs automatically and lists what was left out.
+- **Auto crop** trims ragged mosaic edges. You can also drag your own crop box, or choose **No crop**.
+- A **Save** dialog writes a 32-bit FITS and a JPG.
+- A **progress window** shows the stage, time and a full log, which is saved next to the FITS.
 
 ## Build locally
 
-Needs JDK 17+ and the Android SDK (API 35).
+Needs JDK 17+, and the Android SDK (API 35) for the Android app.
 
 ```
-./gradlew :app:assembleDebug        # APK in app/build/outputs/apk/debug/
-FITSMATE_CORE_ONLY=1 ./gradlew :core:test   # core logic only, no Android SDK needed
+./gradlew :app:assembleDebug                 # Android APK in app/build/outputs/apk/debug/
+FITSMATE_DESKTOP_ONLY=1 ./gradlew :desktop:run   # Windows / desktop app, no Android SDK needed
+FITSMATE_CORE_ONLY=1 ./gradlew :core:test    # core logic only, no Android SDK needed
 ```
 
 ## Layout
 
-- `core/`: plain Kotlin, no Android. FTP client, DWARF folder parsing, `shotsInfo.json`, FITS
-  decoding and auto-stretch. Tested against a fake FTP server laid out like the telescope.
+- `core/`: plain Kotlin shared by both apps. Telescope clients (FTP, SMB), folder parsing, FITS
+  decoding, sub analysis and stacking.
 - `app/`: the Android app (Jetpack Compose).
+- `desktop/`: the Windows app (Compose for Desktop), packaged as an MSI and a portable zip.
