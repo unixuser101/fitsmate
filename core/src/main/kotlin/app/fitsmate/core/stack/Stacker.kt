@@ -79,6 +79,35 @@ class Stacker(private val workDir: File) {
             }
         }
 
+        /** The part of the stack inside [r] (output pixels), e.g. to trim ragged mosaic edges. */
+        fun crop(r: CropRect): Result {
+            val c = r.clampTo(width, height)
+            if (c.x == 0 && c.y == 0 && c.w == width && c.h == height) return this
+            fun cut(a: FloatArray) = FloatArray(c.w * c.h) { i -> a[(c.y + i / c.w) * width + c.x + i % c.w] }
+            return copy(
+                width = c.w, height = c.h, channels = channels.map(::cut),
+                coverage = if (coverage.size == width * height) IntArray(c.w * c.h) { i -> coverage[(c.y + i / c.w) * width + c.x + i % c.w] } else coverage,
+                originX = originX + c.x, originY = originY + c.y,
+            )
+        }
+
+        /**
+         * The largest rectangle where at least [fraction] of the typical number of frames overlap,
+         * which drops the thin, noisy edges of a mosaic or a drifting sequence.
+         */
+        fun autoCrop(fraction: Double = 0.5): CropRect {
+            val full = CropRect(0, 0, width, height)
+            if (coverage.size != width * height) return nanCrop() ?: full
+            val covered = coverage.filter { it > 0 }
+            if (covered.isEmpty()) return full
+            val sorted = covered.sorted()
+            val typical = sorted[sorted.size / 2]
+            val min = maxOf(1, kotlin.math.ceil(typical * fraction).toInt())
+            return largestRect(width, height) { i -> coverage[i] >= min && channels[0][i].isFinite() } ?: full
+        }
+
+        private fun nanCrop(): CropRect? = largestRect(width, height) { i -> channels[0][i].isFinite() }
+
         fun writeFits(out: OutputStream) = FitsWriter.write(out, width, height, channels, buildList {
             add("STACKCNT" to stacked)
             add("EXPTIME" to totalExposure)
@@ -536,4 +565,36 @@ object FitsWriter {
         data.write(ByteArray(pad))
         data.flush()
     }
+}
+
+/** A rectangle in output pixels: left, top, width, height. */
+data class CropRect(val x: Int, val y: Int, val w: Int, val h: Int) {
+    fun clampTo(width: Int, height: Int): CropRect {
+        val x0 = x.coerceIn(0, width - 1); val y0 = y.coerceIn(0, height - 1)
+        return CropRect(x0, y0, w.coerceIn(1, width - x0), h.coerceIn(1, height - y0))
+    }
+}
+
+/** Largest axis-aligned rectangle of pixels where [ok] holds (histogram method, O(w*h)). */
+fun largestRect(w: Int, h: Int, ok: (Int) -> Boolean): CropRect? {
+    val heights = IntArray(w)
+    var best: CropRect? = null
+    var bestArea = 0L
+    val stack = IntArray(w + 1)
+    for (y in 0 until h) {
+        for (x in 0 until w) heights[x] = if (ok(y * w + x)) heights[x] + 1 else 0
+        var sp = 0
+        for (x in 0..w) {
+            val cur = if (x == w) 0 else heights[x]
+            while (sp > 0 && heights[stack[sp - 1]] >= cur) {
+                val top = stack[--sp]
+                val ht = heights[top]
+                val left = if (sp == 0) 0 else stack[sp - 1] + 1
+                val area = ht.toLong() * (x - left)
+                if (ht > 0 && area > bestArea) { bestArea = area; best = CropRect(left, y - ht + 1, x - left, ht) }
+            }
+            stack[sp++] = x
+        }
+    }
+    return best
 }

@@ -88,7 +88,9 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
       - name: Run the desktop app on demo data
-        run: xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demo --stacktrace | tee demo.log
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demo --stacktrace | tee demo.log
       - name: Analyse subs in a folder the user named, and from Open FITS files
         run: |
           set -o pipefail

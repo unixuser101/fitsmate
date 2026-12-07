@@ -73,6 +73,11 @@ data class StackJob(
     val nights: Int = 1,
     val error: String? = null,
     val savedTo: String? = null,
+    /** The files written by the last save. */
+    val savedFiles: List<String> = emptyList(),
+    /** The part of the stack that is saved; starts as the auto crop. */
+    val crop: app.fitsmate.core.stack.CropRect? = null,
+    val autoCrop: app.fitsmate.core.stack.CropRect? = null,
 )
 
 /** Everything the window shows, and the work behind it. Runs work off the UI thread. */
@@ -630,7 +635,8 @@ class AppState {
                         isCancelled = { cancelFlag })
                 }
                 val argb = withContext(Dispatchers.Default) { result.preview() }
-                stack = stack.copy(running = false, result = result, previewArgb = argb, preview = argbToImage(argb, result.width, result.height))
+                val auto = withContext(Dispatchers.Default) { result.autoCrop() }
+                stack = stack.copy(running = false, result = result, previewArgb = argb, preview = argbToImage(argb, result.width, result.height), crop = auto, autoCrop = auto)
             } catch (e: InterruptedException) {
                 stack = stack.copy(running = false, error = "Stacking cancelled.")
             } catch (e: OutOfMemoryError) {
@@ -641,19 +647,33 @@ class AppState {
         }
     }
 
-    fun saveStack(session: Session, dir: File) = task {
-        val st = stack
-        val r = st.result ?: return@task
+    fun setCrop(c: app.fitsmate.core.stack.CropRect?) { stack.result?.let { r -> stack = stack.copy(crop = c?.clampTo(r.width, r.height), savedTo = null, savedFiles = emptyList()) } }
+
+    /** The name the save dialog suggests. */
+    fun stackFileName(session: Session): String {
+        val r = stack.result
         val safe = session.title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
-        val base = "FitsMate_${safe}${if (r.isMosaic) "_mosaic" else ""}_${r.stacked}x_${r.method.name.lowercase()}"
+        return "FitsMate_${safe}${if (r?.isMosaic == true) "_mosaic" else ""}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: ""}.fits"
+    }
+
+    /** Saves the (cropped) stack as [fitsFile] and a JPG with the same name next to it. */
+    fun saveStack(fitsFile: File) = task {
+        val st = stack
+        val full = st.result ?: return@task
+        val argb = st.previewArgb ?: return@task
+        val c = (st.crop ?: app.fitsmate.core.stack.CropRect(0, 0, full.width, full.height)).clampTo(full.width, full.height)
+        val fits = if (fitsFile.name.contains('.')) fitsFile else File(fitsFile.path + ".fits")
+        val jpg = File(fits.parentFile, fits.name.substringBeforeLast('.') + ".jpg")
         io {
-            File(dir, "$base.fits").outputStream().buffered().use { r.writeFits(it) }
-            val img = java.awt.image.BufferedImage(r.width, r.height, java.awt.image.BufferedImage.TYPE_INT_RGB)
-            img.setRGB(0, 0, r.width, r.height, st.previewArgb, 0, r.width)
-            javax.imageio.ImageIO.write(img, "jpg", File(dir, "$base.jpg"))
+            val r = full.crop(c)
+            fits.outputStream().buffered().use { r.writeFits(it) }
+            val img = java.awt.image.BufferedImage(c.w, c.h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            for (y in 0 until c.h) img.setRGB(0, y, c.w, 1, argb, (c.y + y) * full.width + c.x, full.width)
+            javax.imageio.ImageIO.write(img, "jpg", jpg)
         }
-        prefs.setProperty("stackDest", dir.path); savePrefs()
-        stack = stack.copy(savedTo = dir.path)
+        prefs.setProperty("stackDest", fits.parentFile.path); savePrefs()
+        stack = stack.copy(savedTo = fits.parentFile.path, savedFiles = listOf(fits.name, jpg.name))
+        notice = "Saved ${c.w}×${c.h} stack:\n${fits.path}\n${jpg.path}"
     }
 
     val lastStackFolder: File? get() = (prefs.getProperty("stackDest") ?: prefs.getProperty("dest"))?.let(::File)?.takeIf { it.isDirectory }

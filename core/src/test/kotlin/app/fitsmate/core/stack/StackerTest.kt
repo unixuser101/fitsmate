@@ -161,6 +161,26 @@ class StackerTest {
         assertTrue(r.isMosaic)
         assertTrue(r.width > 340 && r.height > 260, "canvas ${r.width}x${r.height}")
         check(r, bigSky, poses, noise / sqrt(2.0) / sqrt(5.0) * 1.6, "mosaic", minCoverage = 5)
+
+        // Auto crop keeps a big, fully covered middle and drops the ragged edges.
+        val c = r.autoCrop()
+        val cropped = r.crop(c)
+        println("mosaic ${r.width}x${r.height}, auto crop $c")
+        assertTrue(c.w * c.h > 0.6 * r.width * r.height, "crop too small: $c of ${r.width}x${r.height}")
+        assertTrue(c.w < r.width || c.h < r.height, "nothing trimmed")
+        val typical = r.coverage.filter { it > 0 }.sorted().let { it[it.size / 2] }
+        assertTrue(cropped.coverage.all { it * 2 >= typical } && cropped.channels.all { ch -> ch.all { it.isFinite() } })
+        assertEquals(r.originX + c.x, cropped.originX)
+        val buf = java.io.ByteArrayOutputStream(); cropped.writeFits(buf)
+        val back = Fits.readImage(buf.toByteArray().inputStream())
+        assertEquals(c.w to c.h, back.width to back.height)
+    }
+
+    @Test fun largestRectFindsTheBlock() {
+        // 10x8 with a hole at (2,2) and a full block on the right.
+        val w = 10; val h = 8
+        val r = largestRect(w, h) { i -> !(i % w == 2 && i / w == 2) && i % w != 0 }!!
+        assertEquals(CropRect(3, 0, 7, 8), r)
     }
 
     @Test fun combinesNightsWithTheirOwnDarks() {
