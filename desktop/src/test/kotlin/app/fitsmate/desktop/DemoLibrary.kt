@@ -35,7 +35,7 @@ fun main(args: Array<String>) {
     put("Seestar S50/Stacked/M 45_sub", (0 until 4).map { "Light_M 45_10.0s_IRCUT_20251118-2200%02d.fit".format(it * 10) })
     put("Seestar S50/Stacked/M 45", listOf("Stacked_8_M 45_10.0s_IRCUT_20251118-220100.fit", "DSO_Stacked_8_M 45.fit", "FitsMate_M 45_mosaic_684x_gesdt_AW3_stretch.fits"))
     put("M45/DwarfMini-2026-12-01", subs.take(12).map { it.name } + "failed_" + subs[12].name + "stacked-16_M45_15s60_Astro_20261201-043700000.fits")
-    subs.first().parentFile.walkTopDown().filter { it.name.startsWith("dark_") }.forEach { it.copyTo(File(old, "M45/DwarfMini-2026-12-01/Darks/${it.name}")) }
+    File("$base-src").walkTopDown().filter { it.isFile && it.name.startsWith("dark_") }.forEach { it.copyTo(File(old, "M45/DwarfMini-2026-12-01/Darks/${it.name}")) }
 
     val oldCount = old.walkTopDown().count { it.isFile }
     val shots = File(args.getOrElse(1) { "/tmp/fitsmate-shots" }).apply { mkdirs() }
@@ -60,6 +60,7 @@ fun main(args: Array<String>) {
                 shot("library-1-messy")
                 println("MESSY " + state.libraryTree.joinToString { t -> t.name + ":" + t.scopes.joinToString("/") { s -> s.name + "=" + s.nights.joinToString("+") { it.id + "x" + it.subs } } })
                 println("BATCH " + state.batchTargets().joinToString { it.first + "=" + it.second.sumOf { s -> s.lightFrames.size } })
+                val m45Stacks = state.batchTargets().count { it.first.replace(" ", "").startsWith("M45") }
                 state.planArchive(clean).join(); idle()
                 shot("library-2-plan")
                 state.runArchive()
@@ -78,6 +79,7 @@ fun main(args: Array<String>) {
                     "NGC 7032 not renamed".takeIf { files.none { it.startsWith("NGC 7023/S50/2026-10-13/lights/") } },
                     "duplicates archived".takeIf { files.count { it.startsWith("M 45/S50/2025-11-18/lights/") } != 8 },
                     "DWARF darks not beside lights".takeIf { files.none { it.startsWith("M 45/DwarfMini/2026-11-30/darks/") } },
+                    "M 45 scopes not stacked together".takeIf { m45Stacks != 1 },
                     "SH2-142 nights".takeIf { files.count { it.startsWith("SH2-142/S50/") && "/lights/" in it } != 9 },
                 )
                 println(if (problems.isEmpty()) "LIBRARY DEMO OK" else "LIBRARY DEMO FAILED: " + problems.joinToString("; "))

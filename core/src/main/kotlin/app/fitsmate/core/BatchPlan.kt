@@ -1,31 +1,37 @@
 package app.fitsmate.core
 
 /**
- * Turns the light sets of an archive into batch stacking groups, one per target, filter and
- * sub length. Built for archives that grew by hand:
+ * Turns the light sets of an archive into batch stacking groups, one per target and kind of
+ * filter. Built for archives that grew by hand:
  *
  * - A sub that appears in more than one folder (same file name and size) is used once.
- * - A folder that mixes filters (IRCUT and LP) or sub lengths (10 s and 20 s) is split, so each
- *   stack is made of like subs.
+ * - Broadband subs (Seestar IRCUT, DWARF Astro) and dual-band subs (Seestar LP, DWARF duo-band)
+ *   are stacked apart, even from one folder. Sub lengths and scopes are not split: the stacker
+ *   matches their brightness, so every night and scope of a target still goes into one stack.
  * - Groups with fewer than two subs are dropped.
  *
  * Sets keep their path, so dark matching, quality checks and saving work as for a whole folder.
  */
 object BatchPlan {
-    data class Group(val target: String, val filter: String?, val exposureSeconds: Double?, val sets: List<Session>) {
+    data class Group(val target: String, val filter: String?, val sets: List<Session>) {
         val subs: Int get() = sets.sumOf { it.lightFrames.size }
-        val label: String get() = listOfNotNull(filter, exposureSeconds?.let { if (it == Math.floor(it)) "${it.toInt()}s" else "${it}s" }).joinToString(" ")
+        val label: String get() = filter ?: ""
+    }
+
+    /** "dual-band" for light-pollution / duo-band filters, else "broadband"; null when unknown. */
+    fun filterClass(filter: String?): String? {
+        val f = filter?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+        return if (f == "lp" || "duo" in f || "dual" in f || f == "ir_2" || "nbz" in f || "l-e" in f || "l-pro" in f || "narrow" in f) "dual-band" else "broadband"
     }
 
     data class Plan(val groups: List<Group>, val duplicateSubs: Int)
 
-    private data class Capture(val filter: String?, val exposure: Double?)
 
     /** [targetKey] decides which sets are the same target (e.g. "M 31" and "M31"). */
     fun plan(sessions: List<Session>, targetKey: (Session) -> String): Plan {
         val seen = HashSet<String>()
         var duplicates = 0
-        val pieces = ArrayList<Pair<Session, Capture>>()
+        val pieces = ArrayList<Pair<Session, String?>>()
         for (s in sessions.filter { it.kind == SessionKind.ASTRO }.sortedBy { it.path }) {
             val lights = s.lightFrames
             if (lights.isEmpty()) continue
@@ -33,15 +39,12 @@ object BatchPlan {
             duplicates += lights.size - unique.size
             if (unique.isEmpty()) continue
             val others = s.files - lights.toSet()
-            val byCapture = unique.groupBy { f ->
-                DwarfNames.parseFrame(f.name)?.let { Capture(it.filter.uppercase(), it.exposureSeconds) } ?: Capture(null, null)
-            }
+            val byCapture = unique.groupBy { f -> filterClass(DwarfNames.parseFrame(f.name)?.filter) }
             for ((c, files) in byCapture) pieces += s.copy(files = others + files) to c
         }
         val groups = pieces.groupBy { (s, c) -> targetKey(s) to c }.values.map { list ->
-            val c = list.first().second
-            Group(list.first().first.title, c.filter, c.exposure, list.map { it.first })
+            Group(list.first().first.title, list.first().second, list.map { it.first })
         }.filter { it.subs >= 2 }
-        return Plan(groups.sortedWith(compareBy({ it.target.lowercase() }, { it.filter ?: "" }, { it.exposureSeconds ?: 0.0 })), duplicates)
+        return Plan(groups.sortedWith(compareBy({ it.target.lowercase() }, { it.filter ?: "" })), duplicates)
     }
 }

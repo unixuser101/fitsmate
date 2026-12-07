@@ -78,7 +78,8 @@ For an archive that grew by hand over many nights. Open the folder, then press *
   - The plan is saved as `fitsmate-archive-plan.csv` in the new folder.
 - **Stacks go to** a folder of your choice instead of each object's folder. **Copy for
   AstroWizard** also puts each finished stack's FITS in a folder AstroWizard can pick up from.
-- Batch stacking over a whole folder makes one stack per object, filter and sub length.
+- Batch stacking over a whole folder makes one stack per object, with broadband (IRCUT, Astro) and
+  dual-band (LP, duo-band) subs stacked apart. Nights, scopes and sub lengths still combine.
 
 ### View FITS files
 

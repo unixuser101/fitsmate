@@ -19,9 +19,20 @@ object ScopeIdentity {
         }
     }
 
+    private val TRAILING_DATE = Regex("""[\s_-]+(\d{4}[-_.]?\d{2}[-_.]?\d{2}|\d{1,2}[-_.]\d{1,2}[-_.]\d{4})$""")
+
+    /**
+     * A folder named after the scope, alone or with the date: "Seestar S50", "Dwarf Mini",
+     * "DwarfMini-2026-11-30", "S50-2025-10-21". The deepest one wins.
+     */
+    fun scopeFolderName(path: String): String? = path.trim('/').split('/').asReversed().firstNotNullOfOrNull { seg ->
+        val name = seg.replace(TRAILING_DATE, "").trim()
+        name.takeIf { it.length in 2..24 && kindOf(it) != null && (it.lowercase().startsWith("dwarf") || kindOf(it) == Kind.SEESTAR) && !it.lowercase().startsWith("dwarf_") }
+    }
+
     /** [header] is the first sub's header when it was cheap to read, else null. */
     fun of(session: Session, header: FitsHeader? = null): Scope? {
-        val fromFolder = FolderScheme.parse(session.path)?.scope?.takeIf { it.isNotBlank() }
+        val fromFolder = FolderScheme.parse(session.path)?.scope?.takeIf { it.isNotBlank() } ?: scopeFolderName(session.path)
         val fromHeader = header?.let { h -> (h.string("INSTRUME") ?: h.string("TELESCOP"))?.trim()?.takeIf { it.isNotBlank() } }
         val names = session.lightFrames.take(5).map { it.name }
         val fromNames = when {

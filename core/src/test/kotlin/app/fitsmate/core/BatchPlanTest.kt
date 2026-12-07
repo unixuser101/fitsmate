@@ -54,7 +54,7 @@ class BatchPlanTest {
     }
 
     @Test
-    fun mixedFiltersAndSubLengthsAreStackedApart() {
+    fun broadbandAndDualBandAreStackedApart() {
         val s = set("/Seestar S50/Raw Data/SH2-142_sub",
             "Light_SH2-142_20.0s_IRCUT_20251207-230000.fit",
             "Light_SH2-142_20.0s_IRCUT_20251207-230020.fit",
@@ -63,8 +63,19 @@ class BatchPlanTest {
             "Light_SH2-142_10.0s_LP_20261012-220020.fit",
             "SH2-142_LP_10s_wizardstack_323f.fits")
         val groups = BatchPlan.plan(listOf(s), key).groups
-        assertEquals(listOf("IRCUT 20s" to 2, "LP 10s" to 3), groups.map { it.label to it.subs })
+        assertEquals(listOf("broadband" to 2, "dual-band" to 3), groups.map { it.label to it.subs })
         assertTrue(groups.all { it.sets.single().path == s.path })
+    }
+
+    @Test
+    fun scopesAndSubLengthsOfOneTargetStackTogether() {
+        val dwarf = set("/M45/DwarfMini-2026-12-01", "M45_15s60_Astro_20261201-043710742_17C.fits", "M45_15s60_Astro_20261201-043726101_16C.fits")
+        val s50 = set("/Seestar S50/Raw Data/M 45_sub", "Light_M 45_10.0s_IRCUT_20251118-220000.fit", "Light_M 45_20.0s_IRCUT_20251119-220000.fit")
+        val groups = BatchPlan.plan(listOf(dwarf, s50), key).groups
+        assertEquals(1, groups.size)
+        assertEquals(4, groups.single().subs)
+        assertEquals("DwarfMini", ScopeIdentity.of(dwarf)?.label)
+        assertEquals(ScopeIdentity.Kind.SEESTAR, ScopeIdentity.of(s50)?.kind)
     }
 
     @Test
