@@ -70,6 +70,7 @@ fun main(args: Array<String>) {
                 state.runArchive()
                 while (state.archiveJob?.finished != true) delay(200)
                 shot("library-3-built")
+                val standardFolders = listOf("M 45", "SH2-142", "NGC 7023").all { File(clean, "$it/Stacked").isDirectory && File(clean, "$it/Final").isDirectory }
                 println("CLEAN " + clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).path }.sorted().joinToString("\n"))
                 state.openArchive()
                 delay(1000); idle(); while (state.screen != Screen.Library) delay(200)
@@ -140,7 +141,30 @@ fun main(args: Array<String>) {
                     shot("library-10-m1-combined")
                 }
 
-                val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.filter { !app.fitsmate.core.isInStacksFolder(it) && !it.startsWith("M1/") }
+                // Copy the old archive's stacks into each object's Stacked folder, and a signed final picture into M 45/Final.
+                val signed = File(clean, "M 45/Final/M45_v2_signed.jpg").apply {
+                    javax.imageio.ImageIO.write(java.awt.image.BufferedImage(64, 48, java.awt.image.BufferedImage.TYPE_INT_RGB).apply {
+                        createGraphics().apply { color = java.awt.Color(40, 90, 200); fillRect(0, 0, 64, 48); color = java.awt.Color.WHITE; fillOval(20, 14, 20, 20); dispose() }
+                    }, "jpg", this)
+                }
+                state.back(); delay(500); idle()
+                state.planStackImport(old)
+                delay(500); while (state.stackImport?.scanning == true) delay(200)
+                val imp = state.stackImport
+                println("IMPORT plan " + imp?.todo?.map { it.relativePath } + " already=" + imp?.already + " edits=" + imp?.plan?.editSteps + " unknown=" + imp?.plan?.unknown?.map { it.path })
+                shot("library-11-import-plan")
+                state.runStackImport()
+                while (state.stackImport?.finished != true) delay(200)
+                println("IMPORT done linked=" + state.stackImport?.linked + " copied=" + state.stackImport?.copied + " failed=" + state.stackImport?.failed + " " + state.stackImport?.firstProblem)
+                state.finishStackImport()
+                delay(500); idle(); while (state.screen != Screen.Library) delay(200)
+                val m45final = state.libraryTree.first { it.name == "M 45" }
+                println("FINAL " + m45final.finals.map { it.name } + " signed=" + m45final.signed.size + " stacks=" + m45final.stacks.map { it.file.name })
+                state.libraryOpen = setOf("M 45")
+                delay(2000)
+                shot("library-12-final")
+
+                val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.filter { !app.fitsmate.core.isInStacksFolder(it) && !app.fitsmate.core.isInFinalFolder(it) && !it.startsWith("M1/") }
                     // Stacks saved in an object's own folder (M 45/FitsMate_…) are outputs, not archived subs.
                     .filter { !(it.count { c -> c == '/' } == 1 && it.substringAfter('/').startsWith("FitsMate_")) }.toList()
                 val problems = listOfNotNull(
@@ -153,6 +177,13 @@ fun main(args: Array<String>) {
                     "ingest did not file the new night".takeIf { ingested != 6 },
                     "ingest copied a stack".takeIf { File(clean, "M 45/DwarfMini/2026-12-08").walkTopDown().any { it.name == "stacked.fits" } },
                     "selection not cleared after the stack".takeIf { state.librarySelected.isNotEmpty() },
+                    "object folders lack Stacked and Final".takeIf { !standardFolders },
+                    "old stacks not copied in".takeIf {
+                        listOf("M 45/Stacked/Stacked_8_M 45_10.0s_IRCUT_20251118-220100.fit", "M 45/Stacked/DSO_Stacked_8_M 45.fit",
+                            "M 45/Stacked/stacked-16_M45_15s60_Astro_20261201-043700000.fits", "SH2-142/Stacked/SH2-142_LP_10s_wizardstack_323f.fits")
+                            .any { !File(clean, it).isFile } || imp?.plan?.editSteps != 1 || File(clean, "M 45/Stacked").list()!!.any { "_AW3_" in it }
+                    },
+                    "Final not listed".takeIf { m45final.finals.size != 1 || m45final.signed.size != 1 || !signed.isFile },
                     "earlier stacks not listed".takeIf { withStacks.stacks.size != 1 || m1 == null || m1.stacks.size != 2 || m1.subs != 0 || withStacks.subs != state.libraryTree.first { it.name == "M 45" }.subs },
                     "new subs not combined with the earlier stack".takeIf { plusStatus == null || !plusStatus.startsWith("Done") || "_plus_1_stacks" !in plusStatus },
                     "earlier stacks alone not combined".takeIf { m1Status == null || !m1Status.startsWith("Done") || !m1Status.endsWith(File(clean, "M1/FitsMate_M1_combined_2_stacks.fits").path) },

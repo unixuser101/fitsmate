@@ -34,8 +34,12 @@ class BatchPlanTest {
     @Test
     fun anythingInAnObjectsStackedFolderIsAStackNotASub() {
         val s = set("/Star Archive/M 1/Stacked", "M1.fits", "Light_M 1_10.0s_IRCUT_20241130-203044.fit")
-        assertTrue(s.lightFrames.isEmpty())
+        // Seestar keeps subs under its own Stacked folder, so a sub's name still makes it a sub.
+        assertEquals(listOf("Light_M 1_10.0s_IRCUT_20241130-203044.fit"), s.lightFrames.map { it.name })
+        assertTrue(isNotRawSub("/Star Archive/M 1/Stacked/M1.fits"))
+        assertFalse(isNotRawSub("/Seestar S50/Stacked/M 1_sub/Light_M 1_10.0s_IRCUT_20241130-203044.fit"))
         assertTrue(isInStacksFolder("M 1/Old stacks/m1_final.fit"))
+        assertFalse(isInStacksFolder("M 1/Stacked/old/m1_final.fit"))
         assertFalse(isInStacksFolder("M 1/S50/2024-11-30/lights/Light_M 1_10.0s_IRCUT_20241130-203044.fit"))
         assertFalse(isNotRawSub("Stacked Nights/M 1/S50/Light_M 1_10.0s_IRCUT_20241130-203044.fit"))
     }

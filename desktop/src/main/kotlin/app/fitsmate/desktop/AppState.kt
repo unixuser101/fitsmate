@@ -1119,8 +1119,9 @@ class AppState {
         val sets = sessions.filter { it.kind == SessionKind.ASTRO && it.lightFrames.isNotEmpty() }
         sets.forEach { identifyScope(it) }
         val tree = withContext(Dispatchers.Default) { app.fitsmate.core.LibraryTree.build(sessions, ::targetKey) { scopes[it.path] } }
-        val earlier = io { findStackFolders(libraryRoot ?: archiveSource) }
-        libraryTree = app.fitsmate.core.LibraryTree.withStacks(tree, earlier, ::nameKey)
+        val root = libraryRoot ?: archiveSource
+        val (earlier, finals) = io { ensureObjectFolders(root); findStackFolders(root) to findFinals(root) }
+        libraryTree = app.fitsmate.core.LibraryTree.withStacks(tree, earlier, ::nameKey, finals)
         val valid = libraryTree.flatMap(::libraryIds).toSet()
         librarySelected = librarySelected.filter { it in valid }.toSet()
         libraryOutputs = io { findOutputs(libraryTree) }
@@ -1144,11 +1145,134 @@ class AppState {
         val out = LinkedHashMap<String, MutableList<File>>()
         for (obj in root.listFiles().orEmpty().filter { it.isDirectory }) {
             for (d in obj.listFiles().orEmpty().filter { it.isDirectory && it.name.trim().lowercase() in app.fitsmate.core.STACKS_FOLDER_NAMES }) {
-                val files = stackedFitsIn(d)
+                val files = stackedFitsIn(d).filter { app.fitsmate.core.isInStacksFolder(it.path) }
                 if (files.isNotEmpty()) out.getOrPut(obj.name) { ArrayList() } += files
             }
         }
         return out
+    }
+
+    private val FINAL_TYPES = setOf("fit", "fits", "fts", "jpg", "jpeg", "png", "tif", "tiff")
+
+    /** Pictures in each object's Final folder (and folders inside it), keyed by the object folder's name. */
+    private fun findFinals(root: File?): Map<String, List<File>> {
+        if (root == null || !root.isDirectory) return emptyMap()
+        return root.listFiles().orEmpty().filter { it.isDirectory }.associate { obj ->
+            obj.name to obj.listFiles().orEmpty().filter { it.isDirectory && it.name.trim().lowercase() in app.fitsmate.core.FINAL_FOLDER_NAMES }
+                .flatMap { d -> d.walkTopDown().maxDepth(3).filter { it.isFile && it.extension.lowercase() in FINAL_TYPES && !it.name.startsWith(".") }.toList() }
+        }.filterValues { it.isNotEmpty() }
+    }
+
+    /** Is [root] a clean archive FitsMate built (it has the archive plan beside the object folders)? */
+    fun isCleanArchive(root: File?): Boolean = root != null && File(root, "fitsmate-archive-plan.csv").isFile
+
+    /**
+     * Gives every object folder of a clean archive its standard Stacked and Final folders, beside
+     * the scope folders. Other folders (an old archive opened in the Library) are left as they are.
+     */
+    fun ensureObjectFolders(root: File?) {
+        if (!isCleanArchive(root)) return
+        for (obj in root!!.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("_") && !it.name.startsWith(".") }) {
+            val names = obj.listFiles().orEmpty().filter { it.isDirectory }.map { it.name.trim().lowercase() }
+            if (names.none { it in app.fitsmate.core.STACKS_FOLDER_NAMES }) File(obj, app.fitsmate.core.STACKED_FOLDER).mkdir()
+            if (names.none { it in app.fitsmate.core.FINAL_FOLDER_NAMES }) File(obj, app.fitsmate.core.FINAL_FOLDER).mkdir()
+        }
+    }
+
+    // ---- Copying old stacks into the archive's Stacked folders ----
+
+    data class StackImportJob(
+        val source: File,
+        val dest: File,
+        val plan: app.fitsmate.core.StackImport.Plan? = null,
+        /** Planned stacks not yet in the archive (same name and size there counts as there). */
+        val todo: List<app.fitsmate.core.StackImport.Item> = emptyList(),
+        val already: Int = 0,
+        val examples: List<Pair<String, String>> = emptyList(),
+        val link: Boolean = true,
+        val scanning: Boolean = true,
+        val running: Boolean = false,
+        val done: Int = 0,
+        val linked: Int = 0,
+        val copied: Int = 0,
+        val failed: Int = 0,
+        val firstProblem: String? = null,
+        val finished: Boolean = false,
+    )
+
+    var stackImport by mutableStateOf<StackImportJob?>(null)
+
+    /** Where old stacks were looked for last time; else a "Star Data" folder beside the archive. */
+    val stackImportSource: File? get() = prefs.getProperty("stackImportSource")?.let(::File)?.takeIf { it.isDirectory }
+        ?: (libraryRoot ?: archiveSource)?.parentFile?.listFiles()?.firstOrNull { it.isDirectory && it.name.replace(" ", "").equals("StarData", true) }
+
+    /**
+     * Looks through [source] (the old archive, only read) for stacks and plans copying each into
+     * its object's Stacked folder in the open archive. Shows the plan; nothing is copied yet.
+     */
+    fun planStackImport(source: File) {
+        val dest = (libraryRoot ?: archiveSource)?.absoluteFile ?: run { error = "Open the archive in the Library first."; return }
+        val src = source.absoluteFile
+        prefs.setProperty("stackImportSource", src.path); savePrefs()
+        stackImport = StackImportJob(src, dest)
+        task {
+            val canonDest = io { dest.canonicalFile }
+            val plan = io {
+                val sessions = SessionScanner(FileScopeClient(src), maxDepth = 6).scan("/")
+                val existing = dest.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("_") && !it.name.startsWith(".") }.map { it.name }
+                val aliases = app.fitsmate.core.ArchivePlan.parseAliases(runCatching { targetNamesFile.readText() }.getOrDefault(""))
+                app.fitsmate.core.StackImport.plan(sessions, existing, aliases)
+            }
+            val c = FileScopeClient(src)
+            // Leave out anything already inside the archive (when the old folder holds it), and stacks already copied.
+            val inside = plan.items.filter { io { c.fileOf(it.source.path).canonicalPath.startsWith(canonDest.path + File.separator) } }.toSet()
+            val (there, todo) = (plan.items - inside).partition { i -> File(dest, i.relativePath.replace('/', File.separatorChar)).let { it.isFile && it.length() == i.source.size } }
+            val sameDrive = io { runCatching { java.nio.file.Files.getFileStore(src.toPath()) == java.nio.file.Files.getFileStore(dest.toPath()) }.getOrDefault(false) }
+            val examples = todo.groupBy { it.target }.values.take(8).map { items ->
+                c.fileOf(items.first().source.path).path to File(dest, items.first().relativePath.replace('/', File.separatorChar)).path
+            }
+            stackImport = stackImport?.copy(plan = plan, todo = todo, already = there.size + inside.size, examples = examples, link = sameDrive, scanning = false)
+        }.invokeOnCompletion { if (stackImport?.scanning == true) stackImport = null }
+    }
+
+    fun setStackImportLink(link: Boolean) { stackImport = stackImport?.takeIf { !it.running && !it.finished }?.copy(link = link) ?: stackImport }
+
+    fun cancelStackImport() { if (stackImport?.running != true) stackImport = null }
+
+    /** Links (same drive) or copies each planned stack into its object's Stacked folder; the old folder is only read. */
+    fun runStackImport() {
+        val job = stackImport ?: return
+        if (job.running || job.scanning || job.finished) return
+        val c = FileScopeClient(job.source)
+        stackImport = job.copy(running = true)
+        scope.launch {
+            var j = stackImport!!
+            withContext(Dispatchers.IO) {
+                for ((n, item) in j.todo.withIndex()) {
+                    val src = c.fileOf(item.source.path).toPath()
+                    val out = File(j.dest, item.relativePath.replace('/', File.separatorChar)).toPath()
+                    try {
+                        java.nio.file.Files.createDirectories(out.parent)
+                        if (java.nio.file.Files.exists(out)) throw IOException("${out.fileName} is already in ${out.parent} with a different size; left as it is.")
+                        val linked = j.link && runCatching { java.nio.file.Files.createLink(out, src) }.isSuccess
+                        if (linked) j = j.copy(linked = j.linked + 1)
+                        else { java.nio.file.Files.copy(src, out, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES); j = j.copy(copied = j.copied + 1) }
+                    } catch (e: Exception) {
+                        j = j.copy(failed = j.failed + 1, firstProblem = j.firstProblem ?: "${item.source.name}: ${e.message ?: e}")
+                    }
+                    j = j.copy(done = n + 1)
+                    val snap = j; withContext(Dispatchers.Main) { stackImport = snap }
+                }
+                ensureObjectFolders(j.dest)
+            }
+            stackImport = j.copy(running = false, finished = true)
+        }
+    }
+
+    /** Closes the finished import and shows the archive again, with the new earlier stacks listed. */
+    fun finishStackImport() {
+        stackImport = null
+        openLibrary()
     }
 
     /** The ticked earlier stacks of [t]. */
@@ -1294,6 +1418,7 @@ class AppState {
                     if (n % 50 == 0 || n == j.plan.items.lastIndex) { val snap = j; withContext(Dispatchers.Main) { archiveJob = snap } }
                 }
             }
+            withContext(Dispatchers.IO) { runCatching { ensureObjectFolders(j.dest) } }
             archiveJob = j.copy(running = false, finished = true)
         }
     }
@@ -1451,14 +1576,20 @@ class AppState {
         val out = libraryOutputs[t.name]?.firstOrNull()
         val sub = t.scopes.flatMap { it.nights }.maxByOrNull { it.subs }?.sets?.flatMap { it.lightFrames }?.sortedBy { it.name }?.let { it.getOrNull(it.size / 2) }
         val earlier = t.stacks.firstOrNull()?.file
-        val sourceKey = out?.let { "${it.file.absolutePath}|${it.file.lastModified()}" } ?: sub?.let { "$sourceName|${it.path}|${it.size}" }
+        // The newest finished picture wins: a signed one first, then any in Final.
+        val final = t.signed.firstOrNull() ?: t.finals.firstOrNull()
+        val sourceKey = final?.let { "${it.absolutePath}|${it.lastModified()}" } ?: out?.let { "${it.file.absolutePath}|${it.file.lastModified()}" } ?: sub?.let { "$sourceName|${it.path}|${it.size}" }
             ?: earlier?.let { "${it.absolutePath}|${it.lastModified()}" } ?: return null
         val cacheKey = MessageDigest.getInstance("SHA-1").digest(sourceKey.toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
         val cached = File(thumbDir, "$cacheKey.jpg")
         return withContext(Dispatchers.IO) {
             runCatching {
                 if (!cached.isFile) {
-                    val img: java.awt.image.BufferedImage = if (out != null && out.jpg.isFile) javax.imageio.ImageIO.read(out.jpg)
+                    val img: java.awt.image.BufferedImage = if (final != null && final.extension.lowercase() !in setOf("fit", "fits", "fts")) javax.imageio.ImageIO.read(final)
+                    else if (final != null) final.inputStream().buffered(1 shl 16).use { Fits.readPreview(it, 320) }.let { p ->
+                        java.awt.image.BufferedImage(p.width, p.height, java.awt.image.BufferedImage.TYPE_INT_RGB).apply { setRGB(0, 0, p.width, p.height, p.pixels, 0, p.width) }
+                    }
+                    else if (out != null && out.jpg.isFile) javax.imageio.ImageIO.read(out.jpg)
                     else {
                         val f = sub?.let { local(it) } ?: earlier!!
                         val p = f.inputStream().buffered(1 shl 16).use { Fits.readPreview(it, 320) }

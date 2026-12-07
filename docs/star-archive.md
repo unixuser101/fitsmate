@@ -130,6 +130,19 @@ object as **Earlier stacks**, each with its own tick box. The folder names Stack
   to combine them into `FitsMate_<object>_combined_<n>_stacks.fits` in the object's folder.
 - Files in a Stacked folder are never treated as subs, and Build clean archive leaves them out.
 
+**Copy old stacks in…** looks through another folder (such as your old `Star Data`, only read)
+for stacks: Seestar `Stacked_*`, DWARF `stacked*`, AstroWizard `*wizardstack*`, Siril-style and
+FitsMate's own. It shows where each goes (`<object>\Stacked\`), then links or copies them. Edit
+steps (`_AW3_`), failed subs and stacks already in the archive are left out.
+
+### Standard folders and Final
+
+Every object folder in a clean archive has a **Stacked** folder and a **Final** folder, made when the
+archive is built or opened. Keep your finished, edited versions (from AstroWizard) in **Final**,
+as many as you like; name your signed ones with `_signed`. The object card shows how many Final
+versions there are, uses the newest signed one (else the newest) as the object's picture, and
+**Show Final** opens the folder.
+
 ## 6. Output and AstroWizard
 
 The settings above the object list decide where stacks go:
