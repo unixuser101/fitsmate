@@ -105,3 +105,44 @@ class StrictnessTest {
         assertTrue(n[SequenceFlagger.Strictness.MEDIUM]!!.containsAll(n[SequenceFlagger.Strictness.GENTLE]!!))
     }
 }
+
+class FolderSchemeTest {
+    @Test
+    fun parsesTheScheme() {
+        assertEquals(FolderScheme.Parts("M31", "S50", java.time.LocalDate.of(2026, 12, 2), "lights"), FolderScheme.parse("/M31/S50/2026-12-02/lights"))
+        assertEquals(FolderScheme.Parts("M31", "DwarfMini", java.time.LocalDate.of(2026, 12, 3), "darks"), FolderScheme.parse("/Astro/M31/DwarfMini/2026-12-03/darks"))
+        assertEquals(FolderScheme.Parts("M31", null, java.time.LocalDate.of(2026, 12, 3), "lights"), FolderScheme.parse("/M31/20261203"))
+        assertEquals(null, FolderScheme.parse("/M31/night1"))
+        assertEquals("M31", SessionScanner.targetFromPath("/M31/S50/2026-12-02/lights"))
+    }
+
+    @Test
+    fun nightsAndScopesOfATargetGroupAndDarksStayApart() {
+        val root = Files.createTempDirectory("scheme").toFile()
+        for (p in listOf("M31/S50/2026-12-02/lights", "M31/DwarfMini/2026-12-03/lights", "M31/DwarfMini/2026-12-03/darks", "M42/S50/2026-12-04/lights"))
+            File(root, p).mkdirs().also { File(root, "$p/a.fits").writeBytes(fitsBytes(8, 8) { _, _, _ -> 1000 }); File(root, "$p/b.fits").writeBytes(fitsBytes(8, 8) { _, _, _ -> 1000 }) }
+        val s = SessionScanner(FileScopeClient(root)).scan("/")
+        val lights = s.filter { it.kind == SessionKind.ASTRO }
+        assertEquals(listOf("M31", "M31", "M42"), lights.map { it.title }.sorted())
+        assertEquals(java.time.LocalDate.of(2026, 12, 3), lights.first { it.path.contains("DwarfMini") }.info.takenAt?.toLocalDate())
+        assertTrue(s.single { it.path.endsWith("darks") }.kind != SessionKind.ASTRO)
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun copyFilesIntoTheScheme() {
+        val files = listOf(
+            RemoteEntry("/Astronomy/DWARF_RAW_TELE_M 31_EXP_15_GAIN_60_2026-12-03-01-10-00-000/M 31_15s60_Astro_20261203-011000000_17C.fits", false, 1, 0),
+            RemoteEntry("/Astronomy/DWARF_RAW_TELE_M 31_EXP_15_GAIN_60_2026-12-03-01-10-00-000/stacked.fits", false, 1, 0),
+        )
+        val session = Session("/Astronomy/DWARF_RAW_TELE_M 31_EXP_15_GAIN_60_2026-12-03-01-10-00-000", SessionKind.ASTRO,
+            DwarfNames.parse("DWARF_RAW_TELE_M 31_EXP_15_GAIN_60_2026-12-03-01-10-00-000"), files)
+        val dark = RemoteEntry("/DWARF_DARK/dark_exp_15.000000_gain_60_bin_1_17C_stack_20.fits", false, 1, 0)
+        val plan = CopyPlan.organised(listOf(session), "DwarfMini", darks = mapOf(session.path to listOf(dark)))
+        val where = plan.items.associate { it.name to it.folders.joinToString("/") }
+        // 01:10 on the 3rd belongs to the night of the 2nd.
+        assertEquals("M 31/DwarfMini/2026-12-02/lights", where["M 31_15s60_Astro_20261203-011000000_17C.fits"])
+        assertEquals("M 31/DwarfMini/2026-12-02", where["stacked.fits"])
+        assertEquals("M 31/DwarfMini/2026-12-02/darks", where["dark_exp_15.000000_gain_60_bin_1_17C_stack_20.fits"])
+    }
+}

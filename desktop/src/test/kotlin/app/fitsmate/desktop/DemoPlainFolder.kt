@@ -112,7 +112,23 @@ fun main(args: Array<String>) {
                 val stacked = state.stack.result?.stacked
                 println("TWO NIGHTS: stacked=$stacked error=${state.stack.error}")
                 val nightsOk = n1.title == "M45" && nights.size == 1 && (stacked ?: 0) > 8
-                val ok = folderOk && filesOk && removeOk && putBackOk && nightsOk
+                // The suggested layout: two scopes and nights of one target, plus darks.
+                val schemeRoot = File(root.parentFile, root.name + "-scheme").apply { deleteRecursively() }
+                dwarf.walkTopDown().filter { it.name.startsWith("M45_") }.sortedBy { it.name }.forEachIndexed { i, f ->
+                    f.copyTo(File(schemeRoot, (if (i < 8) "M45/S50/2026-12-01/lights" else "M45/DwarfMini/2026-12-02/lights") + "/sub_%02d.fits".format(i + 1)))
+                }
+                dwarf.walkTopDown().first { it.name.startsWith("dark_") }.copyTo(File(schemeRoot, "M45/DwarfMini/2026-12-02/darks/dark.fits"))
+                state.openLocal(schemeRoot)
+                delay(300)
+                while (state.busy) delay(200)
+                val lightSets = state.sessions.filter { it.kind == app.fitsmate.core.SessionKind.ASTRO }
+                println("SCHEME: ${state.sessions.map { "${it.title}/${it.kind}@${it.path}" }}")
+                val schemeOk = lightSets.size == 2 && lightSets.all { it.title == "M45" } && state.otherNights(lightSets[0]).size == 1
+                shot("plain-7-scheme")
+                state.screen = Screen.Connect
+                shot("plain-8-start")
+                println("SCHEME CHECK: $schemeOk")
+                val ok = folderOk && filesOk && removeOk && putBackOk && nightsOk && schemeOk
                 println(if (ok) "PLAIN FOLDER CHECK: OK" else "PLAIN FOLDER CHECK: FAILED")
                 exitProcess(if (ok) 0 else 1)
             }

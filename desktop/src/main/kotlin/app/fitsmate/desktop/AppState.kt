@@ -102,6 +102,11 @@ class AppState {
     var selected by mutableStateOf<Set<String>>(emptySet())
     var includeDarks by mutableStateOf(true)
     var stackedOnly by mutableStateOf(false)
+    /** Copy into Target\Scope\Date\lights instead of the scope's own layout. */
+    var organise by mutableStateOf(prefs.getProperty("organise", "true") == "true")
+    /** The scope's name in that layout, remembered per kind of telescope. */
+    var scopeName by mutableStateOf("")
+    fun defaultScopeName(): String = prefs.getProperty("scopeName.$brand") ?: when (brand) { "DWARF" -> "DwarfMini"; "Seestar" -> "S50"; else -> brand.replace(" ", "") }
     var scanProgress by mutableStateOf<Float?>(null)
     var scanResults by mutableStateOf<List<ScopeFinder.Found>?>(null)
     var update by mutableStateOf<Int?>(null)
@@ -368,7 +373,12 @@ class AppState {
         scope.launch {
             try {
                 val darks = if (includeDarks) chosen.associate { s -> s.path to listOfNotNull(matchDark(s)?.dark) } else emptyMap()
-                val plan = CopyPlan.of(chosen, includeThumbnails = true, skipLightFrames = stackedOnly, darks = darks)
+                val scopeLabel = scopeName.trim().ifEmpty { defaultScopeName() }
+                prefs.setProperty("organise", organise.toString())
+                if (organise) prefs.setProperty("scopeName.$brand", scopeLabel)
+                savePrefs()
+                val plan = (if (organise) CopyPlan.organised(chosen, scopeLabel, includeThumbnails = true, skipLightFrames = stackedOnly, darks = darks)
+                    else CopyPlan.of(chosen, includeThumbnails = true, skipLightFrames = stackedOnly, darks = darks))
                     .let { p -> p.copy(items = p.items.filter { it.entry.path !in badFrames }) }
                 val deletable = if (move) chosen.flatMap { it.files }.map { it.path }.toSet() else emptySet()
                 val result = withContext(Dispatchers.IO) {

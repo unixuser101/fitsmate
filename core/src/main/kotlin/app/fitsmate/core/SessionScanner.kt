@@ -94,6 +94,14 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
             val lights = s.lightFrames
             if (lights.isEmpty()) return s
             val frames = lights.mapNotNull { DwarfNames.parseFrame(it.name) }
+            FolderScheme.parse(s.path)?.let { sc ->
+                return s.copy(kind = SessionKind.ASTRO, info = s.info.copy(
+                    target = s.info.target ?: sc.target,
+                    takenAt = s.info.takenAt ?: frames.mapNotNull { it.takenAt }.minOrNull() ?: sc.night?.atTime(21, 0),
+                    exposureSeconds = s.info.exposureSeconds ?: frames.firstOrNull()?.exposureSeconds,
+                    gain = s.info.gain ?: frames.firstOrNull()?.gain,
+                ))
+            }
             val info = if (s.info.target != null) s.info else s.info.copy(
                 target = frames.firstOrNull()?.target ?: targetFromPath(s.path),
                 exposureSeconds = s.info.exposureSeconds ?: frames.firstOrNull()?.exposureSeconds,
@@ -112,6 +120,7 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
          * "M31 2026-12-02" both give "M31", and nights of one target match.
          */
         fun targetFromPath(path: String): String? {
+            FolderScheme.parse(path)?.let { return it.target }
             val parts = path.trim('/').split('/').filter { it.isNotBlank() }
             for (p in parts.asReversed()) {
                 if (GENERIC.matches(p.trim())) continue

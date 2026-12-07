@@ -233,6 +233,14 @@ fun ConnectScreen(state: AppState) {
             }
             HorizontalDivider()
             Text("Or work on copies already on this computer or a USB drive:", style = MaterialTheme.typography.bodyMedium)
+            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Suggested folder layout", style = MaterialTheme.typography.titleSmall)
+                    Text("Target\\Scope\\Date\\lights   (darks and flats folders beside lights)", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    Text("M31\\S50\\2026-12-02\\lights\nM31\\DwarfMini\\2026-12-03\\lights\nM31\\DwarfMini\\2026-12-03\\darks", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    Text("Use the date the night started. Open the top folder (or the target's folder) and FitsMate groups every night and scope of a target, so you can stack them together. Copying from a telescope files subs this way for you.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
             OutlinedButton(onClick = { pickFolder("Open a folder of telescope files", state.lastFolder)?.let { state.openLocal(it) } }, enabled = !state.busy) { Text("Open a folder…") }
             state.lastFolder?.let { f -> TextButton(onClick = { state.openLocal(f) }) { Text("Reopen ${f.path}") } }
             OutlinedButton(onClick = { state.openFiles(pickFitsFiles(state.lastFileFolder)) }) { Text("Open FITS files…") }
@@ -303,6 +311,13 @@ fun SessionsScreen(state: AppState) {
                     Text("${chosen.size} selected, ${formatBytes(chosen.sumOf { it.totalBytes })}", Modifier.weight(1f))
                     Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(state.includeDarks, { state.includeDarks = it }); Text("Matching darks") }
                     Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(state.stackedOnly, { state.stackedOnly = it }); Text("Stacked results only") }
+                    if (!state.isLocal) {
+                        Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(state.organise, { state.organise = it }); Text("File as Target\\Scope\\Date") }
+                        if (state.organise) {
+                            LaunchedEffect(state.brand) { if (state.scopeName.isBlank()) state.scopeName = state.defaultScopeName() }
+                            OutlinedTextField(state.scopeName, { state.scopeName = it }, label = { Text("Scope name") }, singleLine = true, modifier = Modifier.width(150.dp))
+                        }
+                    }
                     val lightSel = chosen.filter { it.lightFrames.isNotEmpty() }
                     if (lightSel.size >= 2) Button(onClick = { state.openStack(lightSel.first(), lightSel.drop(1)) }) { Text("Stack ${lightSel.size} together") }
                     Button(onClick = { pickFolder("Copy to…", state.lastDestination)?.let { state.copySelected(it, move = false) } }) { Text("Copy to folder…") }
