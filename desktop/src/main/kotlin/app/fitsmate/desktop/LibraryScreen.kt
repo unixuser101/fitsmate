@@ -90,6 +90,7 @@ fun LibraryScreen(state: AppState) {
                 OutlinedButton(onClick = {
                     pickFolder("Folder with your old stacks (only read), e.g. Star Data", state.stackImportSource)?.let(state::planStackImport)
                 }, enabled = state.isLocal && !state.batchRunning) { Text("Copy old stacks in…") }
+                OutlinedButton(onClick = { state.startArchiveCheck() }, enabled = state.isLocal && state.isCleanArchive(state.libraryRoot ?: state.archiveSource)) { Text("Check archive…") }
                 OutlinedButton(onClick = { state.startArchive() }, enabled = state.isLocal) { Text("Build clean archive…") }
             }
             OutputFolders(state)
@@ -160,6 +161,152 @@ fun LibraryScreen(state: AppState) {
     ArchiveDialog(state)
     StackImportDialog(state)
     ThumbnailDialog(state)
+    StacksDialog(state)
+    FinalsWindow(state)
+    ArchiveCheckDialog(state)
+}
+
+/** An object's stacks: name, when it was made, and what it was made from (its `_sources.csv`). */
+@Composable
+fun StacksDialog(state: AppState) {
+    val t = state.showingStacks ?: return
+    val stacks = remember(t) { state.stacksOf(t) }
+    var open by remember(t) { mutableStateOf<String?>(null) }
+    val fmt = remember { java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm") }
+    AlertDialog(
+        onDismissRequest = { state.showingStacks = null },
+        title = { Text("Stacks of ${t.name}") },
+        text = {
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (stacks.isEmpty()) Text("No stacks yet. Stacks you make here are saved in ${t.name}\\Stacked.")
+                stacks.firstOrNull()?.parentFile?.let { Text("Folder: ${it.path}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                for (f in stacks) {
+                    val sources = remember(f.path) { app.fitsmate.core.StackSources.read(f) }
+                    val made = java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).format(fmt)
+                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small).padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(f.name, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
+                                Text("Made $made · %.0f MB".format(f.length() / 1e6) + (if (f.parentFile.path != stacks.first().parentFile.path) " · in ${f.parentFile.path}" else ""),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { state.sendToAstroWizard(f) }) { Text("AstroWizard") }
+                            TextButton(onClick = { state.openFolder(f.parentFile) }) { Text("Folder") }
+                        }
+                        if (sources == null) Text("Made from: not recorded (made before Build 96, or by another app).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else {
+                            val used = sources.filter { it.used }
+                            val subs = used.filter { it.role == app.fitsmate.core.StackSources.SUB }
+                            val nights = subs.map { it.folder }.distinct()
+                            Text("Made from: " + listOfNotNull(
+                                "${subs.size} subs in ${nights.size} folder(s)".takeIf { subs.isNotEmpty() },
+                                "${used.count { it.role == app.fitsmate.core.StackSources.STACK }} earlier stack(s)".takeIf { used.any { it.role == app.fitsmate.core.StackSources.STACK } },
+                                "${used.count { it.role == app.fitsmate.core.StackSources.DARK }} dark(s)".takeIf { used.any { it.role == app.fitsmate.core.StackSources.DARK } },
+                                "${sources.count { !it.used }} left out".takeIf { sources.any { !it.used } },
+                            ).joinToString(", "), style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { open = if (open == f.path) null else f.path }) { Text(if (open == f.path) "Hide files" else "Show files") }
+                            if (open == f.path) {
+                                for ((folder, list) in sources.groupBy { it.folder }) {
+                                    Text("$folder  (${list.size})", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+                                    for (src in list) Text("   " + src.name + (if (src.role != app.fitsmate.core.StackSources.SUB) "  [${src.role}]" else "") + (if (!src.used) "  left out: ${src.note}" else ""),
+                                        style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                                        color = if (src.used) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { state.showingStacks = null }) { Text("Close") } },
+    )
+}
+
+/** A window with all of an object's Final pictures; click one to see it large. */
+@Composable
+fun FinalsWindow(state: AppState) {
+    val t = state.showingFinals ?: return
+    var big by remember(t) { mutableStateOf(t.finals.firstOrNull()) }
+    androidx.compose.ui.window.Window(onCloseRequest = { state.showingFinals = null }, title = "Final pictures: ${t.name}",
+        state = androidx.compose.ui.window.rememberWindowState(size = androidx.compose.ui.unit.DpSize(1200.dp, 800.dp))) {
+        MaterialTheme(colorScheme = MaterialTheme.colorScheme) {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(150.dp), Modifier.width(340.dp).fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(t.finals.size) { i ->
+                            val f = t.finals[i]
+                            val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, f.path) { value = state.fileThumbnail(f) }
+                            Column(Modifier.clickable { big = f }.background(if (big == f) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, MaterialTheme.shapes.small).padding(4.dp)) {
+                                Box(Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 110.dp).background(Color(0xFF0B1020), MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
+                                    img?.let { Image(it, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                                }
+                                Text(f.name + if ("signed" in f.name.lowercase()) " ✍" else "", style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            }
+                        }
+                    }
+                    Column(Modifier.weight(1f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val f = big
+                        if (f == null) Text("No pictures in Final yet.")
+                        else {
+                            val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, f.path, f.lastModified()) { value = null; value = state.fileImage(f, 1800) }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(f.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                Text(java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(), style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = { state.chooseThumbnail(t, f) }) { Text("Use as picture") }
+                                TextButton(onClick = { state.openFolder(f.parentFile) }) { Text("Folder") }
+                            }
+                            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                                img?.let { Image(it, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } ?: Text("Loading…", color = Color.Gray)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The archive check: what's in the wrong object or telescope folder, and where it belongs. */
+@Composable
+fun ArchiveCheckDialog(state: AppState) {
+    val j = state.archiveCheck ?: return
+    val issues = j.issues
+    AlertDialog(
+        onDismissRequest = { state.closeArchiveCheck() },
+        title = { Text(if (j.finished) "Archive check: moved" else "Check archive") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Archive: ${j.root.path}", fontWeight = FontWeight.SemiBold)
+                if (issues == null) {
+                    Text("Reading each sub's header: ${j.checked} of ${j.total}")
+                    LinearProgressIndicator(progress = { if (j.total == 0) 0f else j.checked.toFloat() / j.total }, modifier = Modifier.fillMaxWidth())
+                    return@Column
+                }
+                Text(if (issues.isEmpty()) "All ${j.total} subs are in the right object and telescope folders."
+                    else "${j.total} subs checked: ${issues.size} look misplaced. Ticked ones move to the folder shown; nothing is copied or deleted.")
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (i in issues) Row(verticalAlignment = Alignment.Top) {
+                        Checkbox(i.entry.path in j.picked, onCheckedChange = { state.toggleCheckIssue(i.entry.path) }, enabled = i.suggested != null && !j.moving && !j.finished)
+                        Column(Modifier.weight(1f)) {
+                            Text(i.entry.path, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                            Text(i.problems.joinToString("; "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            Text(i.suggested?.let { "→ $it" } ?: "No clear place for it: move it by hand.", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                }
+                if (j.moving || j.finished) Text("Moved ${j.moved}" + (if (j.failed > 0) ", ${j.failed} not moved" else "") + ". Each move is listed in fitsmate-check-….csv in the archive.")
+                j.firstProblem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            when {
+                j.finished -> Button(onClick = { state.closeArchiveCheck(); state.openLibrary() }) { Text("Refresh the Library") }
+                issues != null && issues.isNotEmpty() -> Button(onClick = { state.fixArchiveIssues() }, enabled = j.picked.isNotEmpty() && !j.moving) { Text("Move ${j.picked.size} file(s)") }
+            }
+        },
+        dismissButton = { if (!j.moving) TextButton(onClick = { state.closeArchiveCheck() }) { Text("Close") } },
+    )
 }
 
 /** Click an object's picture: choose which of its Final pictures is shown, or the newest. */
@@ -288,14 +435,12 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                     state.staleReason(t)?.let { Text("$it: stack again to include them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 }
             }
-            if (latest != null || t.finals.isNotEmpty()) Column(horizontalAlignment = Alignment.End) {
-                if (latest != null) {
-                    Button(onClick = { state.sendToAstroWizard(latest.file) }) { Text("Open in AstroWizard") }
-                    TextButton(onClick = { state.openFolder(latest.file.parentFile) }) { Text("Show stack") }
-                }
-                t.finals.firstOrNull()?.let { f ->
-                    val dir = generateSequence(f.parentFile) { it.parentFile }.firstOrNull { it.name.trim().lowercase() in app.fitsmate.core.FINAL_FOLDER_NAMES } ?: f.parentFile
-                    TextButton(onClick = { state.openFolder(dir) }) { Text("Show Final") }
+            Column(horizontalAlignment = Alignment.End) {
+                if (latest != null) Button(onClick = { state.sendToAstroWizard(latest.file) }) { Text("Open in AstroWizard") }
+                Row {
+                    val nStacks = remember(t, state.libraryOutputs[t.name]) { state.stacksOf(t).size }
+                    TextButton(onClick = { state.showingStacks = t }) { Text("Stacked ($nStacks)") }
+                    TextButton(onClick = { state.showingFinals = t }, enabled = t.finals.isNotEmpty()) { Text("Final (${t.finals.size})") }
                 }
             }
         }
