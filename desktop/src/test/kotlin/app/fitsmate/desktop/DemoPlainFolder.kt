@@ -178,13 +178,32 @@ fun main(args: Array<String>) {
                 val batchOk = targets.size == 1 && state.batch.all { it.ok } && saved != null && saved.isFile && saved.parentFile.name == "M45" &&
                     File(saved.parentFile, saved.nameWithoutExtension + ".jpg").isFile && File(saved.parentFile, saved.nameWithoutExtension + "_log.txt").isFile
                 println("BATCH OK: $batchOk")
+                // Combine stacked images: two stacks in one folder, aligned and averaged.
+                var combineOk = false
+                if (saved != null && saved.isFile) {
+                    val cdir = File(root.parentFile, root.name + "-combine").apply { deleteRecursively(); mkdirs() }
+                    saved.copyTo(File(cdir, "night1_stack.fits")); saved.copyTo(File(cdir, "night2_stack.fits"))
+                    state.openCombine(cdir)
+                    val cs = state.screen as? Screen.Combine
+                    if (cs != null) {
+                        state.startCombine(cs.files)
+                        delay(500)
+                        while (state.stack.running) delay(200)
+                        shot("plain-7e-combine")
+                        val r = state.stack.result
+                        println("COMBINE: stacked=${r?.stacked} ${r?.width}x${r?.height} reason=${r?.reason} error=${state.stack.error}")
+                        combineOk = r != null && r.stacked == 2 && "Weighted average" in r.reason
+                    }
+                    state.showStackLog = false
+                }
+                println("COMBINE OK: $combineOk")
                 state.startOver()
                 val startOverOk = state.screen == Screen.Connect
                 println("START OVER OK: $startOverOk")
                 state.screen = Screen.Connect
                 shot("plain-8-start")
                 println("SCHEME CHECK: $schemeOk")
-                val ok = folderOk && filesOk && removeOk && putBackOk && nightsOk && schemeOk && checksOk && savedOk && batchOk && startOverOk
+                val ok = folderOk && filesOk && removeOk && putBackOk && nightsOk && schemeOk && checksOk && savedOk && batchOk && startOverOk && combineOk
                 println(if (ok) "PLAIN FOLDER CHECK: OK" else "PLAIN FOLDER CHECK: FAILED")
                 exitProcess(if (ok) 0 else 1)
             }
