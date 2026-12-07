@@ -238,7 +238,7 @@ fun ConnectScreen(state: AppState) {
                     Text("Suggested folder layout", style = MaterialTheme.typography.titleSmall)
                     Text("Target\\Scope\\Date\\lights   (darks and flats folders beside lights)", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
                     Text("M31\\S50\\2026-12-02\\lights\nM31\\DwarfMini\\2026-12-03\\lights\nM31\\DwarfMini\\2026-12-03\\darks", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                    Text("Use the date the night started. Open the top folder (or the target's folder) and FitsMate groups every night and scope of a target, so you can stack them together. Copying from a telescope files subs this way for you.", style = MaterialTheme.typography.bodySmall)
+                    Text("Use the date the night started, year first (2026-12-02) or day first (02-12-2026). Open the top folder (or the target's folder) and FitsMate groups every night and scope of a target, so you can stack them together. Copying from a telescope files subs this way for you.", style = MaterialTheme.typography.bodySmall)
                 }
             }
             OutlinedButton(onClick = { pickFolder("Open a folder of telescope files", state.lastFolder)?.let { state.openLocal(it) } }, enabled = !state.busy) { Text("Open a folder…") }

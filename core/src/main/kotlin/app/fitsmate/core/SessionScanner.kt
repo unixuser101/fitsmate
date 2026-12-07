@@ -112,7 +112,7 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
         }
 
         private val GENERIC = Regex("""^(lights?|subs?|raw|fits?|frames?|data|images?|night\s*\d*|session\s*\d*|\d{4}[-_.]?\d{2}[-_.]?\d{2}.*|\d+)$""", RegexOption.IGNORE_CASE)
-        private val TRAILING_DATE = Regex("""[\s_-]*(night\s*\d+|\d{4}[-_.]?\d{2}[-_.]?\d{2}.*)$""", RegexOption.IGNORE_CASE)
+        private val TRAILING_DATE = Regex("""[\s_-]*(night\s*\d+|\d{4}[-_.]?\d{2}[-_.]?\d{2}.*|\d{1,2}[-_.]\d{1,2}[-_.]\d{4}.*)$""", RegexOption.IGNORE_CASE)
 
         /**
          * The target from a folder path the user made: the deepest folder whose name isn't generic
@@ -123,7 +123,7 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
             FolderScheme.parse(path)?.let { return it.target }
             val parts = path.trim('/').split('/').filter { it.isNotBlank() }
             for (p in parts.asReversed()) {
-                if (GENERIC.matches(p.trim())) continue
+                if (GENERIC.matches(p.trim()) || FolderScheme.parseDate(p) != null) continue
                 return p.replace(TRAILING_DATE, "").trim().ifEmpty { p }
             }
             return parts.lastOrNull()

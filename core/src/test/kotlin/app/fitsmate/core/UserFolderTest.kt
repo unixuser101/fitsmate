@@ -113,6 +113,17 @@ class FolderSchemeTest {
         assertEquals(FolderScheme.Parts("M31", "DwarfMini", java.time.LocalDate.of(2026, 12, 3), "darks"), FolderScheme.parse("/Astro/M31/DwarfMini/2026-12-03/darks"))
         assertEquals(FolderScheme.Parts("M31", null, java.time.LocalDate.of(2026, 12, 3), "lights"), FolderScheme.parse("/M31/20261203"))
         assertEquals(null, FolderScheme.parse("/M31/night1"))
+        val d = java.time.LocalDate.of(2026, 12, 2)
+        for (name in listOf("2026-12-02", "2026_12_02", "2026.12.02", "20261202", "2026-12-2", "02-12-2026", "02.12.2026", "2.12.2026", "02_12_2026", "02122026"))
+            assertEquals(d, FolderScheme.parseDate(name), name)
+        // Day first unless that can't be a date: 12-25-2026 can only be month-day.
+        assertEquals(java.time.LocalDate.of(2026, 12, 25), FolderScheme.parseDate("12-25-2026"))
+        assertEquals(java.time.LocalDate.of(2026, 3, 4), FolderScheme.parseDate("04-03-2026"))
+        assertEquals(null, FolderScheme.parseDate("M31"))
+        assertEquals(FolderScheme.Parts("M31", "S50", d, "lights"), FolderScheme.parse("/M31/S50/02-12-2026/lights"))
+        assertEquals("M31", SessionScanner.targetFromPath("/M31 02-12-2026"))
+        // Subs straight in the date folder, without a lights folder.
+        assertEquals(FolderScheme.Parts("M31", "S50", d, "lights"), FolderScheme.parse("/M31/S50/2026-12-02"))
         assertEquals("M31", SessionScanner.targetFromPath("/M31/S50/2026-12-02/lights"))
     }
 
