@@ -128,6 +128,14 @@ fun pickFolder(title: String, start: File? = null): File? {
     return if (c.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) c.selectedFile else null
 }
 
+/** Swing picker for one file; null if cancelled. */
+fun pickFile(title: String, start: File? = null): File? {
+    val c = JFileChooser(start?.takeIf { it.isDirectory } ?: File(System.getProperty("user.home")))
+    c.dialogTitle = title
+    c.fileSelectionMode = JFileChooser.FILES_ONLY
+    return if (c.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) c.selectedFile else null
+}
+
 /** Swing picker for one or more FITS files; empty if cancelled. */
 fun pickFitsFiles(start: File? = null): List<File> {
     val c = JFileChooser(start ?: File(System.getProperty("user.home")))
@@ -216,6 +224,16 @@ fun Page(title: String, state: AppState, back: Boolean = true, actions: @Composa
 fun ConnectScreen(state: AppState) {
     Page("FitsMate", state, back = false) { mod ->
         Column(mod.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp).width(640.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            state.ingestInto?.let { into ->
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.small) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Adding new subs to ${into.path}", fontWeight = FontWeight.SemiBold)
+                        Text("Connect your telescope below (or open its USB folder), tick the nights to add, then press Add to archive. " +
+                            "They are filed as Object\\Scope\\Date\\lights with matching darks; stacks and failed subs are skipped.", style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { state.cancelIngest(); state.libraryRoot?.let(state::openLibraryAt) }) { Text("Cancel, back to Library") }
+                    }
+                }
+            }
             Text("Copy, review and stack your DWARF and Seestar images.", style = MaterialTheme.typography.titleMedium)
             Text("Join the telescope's WiFi on this computer (or the network it uses in station mode), then find it or type its address.", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -348,6 +366,7 @@ fun SessionsScreen(state: AppState) {
                     }
                     val lightSel = chosen.filter { it.lightFrames.isNotEmpty() }
                     if (lightSel.size >= 2) Button(onClick = { state.openStack(lightSel.first(), lightSel.drop(1)) }) { Text("Stack ${lightSel.size} together") }
+                    state.ingestInto?.let { into -> Button(onClick = { state.ingestSelected() }) { Text("Add ${chosen.size} to archive ${into.name}") } }
                     Button(onClick = { pickFolder("Copy to…", state.lastDestination)?.let { state.copySelected(it, move = false) } }) { Text("Copy to folder…") }
                     OutlinedButton(onClick = { pickFolder("Move to…", state.lastDestination)?.let { state.copySelected(it, move = true) } }, enabled = !state.isLocal) { Text("Move to folder…") }
                     TextButton(onClick = { state.selected = emptySet() }) { Text("Clear") }
@@ -381,6 +400,7 @@ fun CopyDialog(state: AppState, job: CopyJob) {
         },
         confirmButton = {
             if (done) Row {
+                if (state.ingestInto != null && job.result != null) Button(onClick = { state.finishIngest() }) { Text("Back to Library") }
                 TextButton(onClick = { state.openFolder(File(job.destination)) }) { Text("Open folder") }
                 TextButton(onClick = { state.copyJob = null }) { Text("Close") }
             } else TextButton(onClick = { state.cancel() }) { Text("Cancel") }
@@ -962,6 +982,7 @@ fun BatchScreen(state: AppState) {
                             })
                             it.output?.let { o -> Text(o, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
+                        it.output?.let { o -> TextButton(onClick = { state.sendToAstroWizard(File(o)) }) { Text("Open in AstroWizard") } }
                         it.output?.let { o -> TextButton(onClick = { state.openFolder(File(o).parentFile) }) { Text("Open folder") } }
                     }
                 }

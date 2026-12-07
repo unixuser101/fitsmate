@@ -1011,6 +1011,7 @@ class AppState {
                         }
                         val r = stack.result
                         update { it.copy(status = "Done: ${r?.stacked} subs, %.0f min".format((r?.totalExposure ?: 0.0) / 60), done = true, ok = true, output = fits?.path) }
+                        if (fits != null && batch.size == 1 && openInAstroWizard && File(astroWizardExe).isFile) sendToAstroWizard(fits)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Throwable) {
@@ -1038,7 +1039,7 @@ class AppState {
             is Screen.Detail -> Screen.Sessions
             Screen.Sessions -> { disconnect(); Screen.Connect }
             Screen.Connect -> Screen.Connect
-            Screen.Batch -> if (batchRunning) s else if (libraryTree.isNotEmpty() && client != null) Screen.Library else Screen.Sessions
+            Screen.Batch -> if (batchRunning) s else if (libraryTree.isNotEmpty() && client != null) { libraryOutputs = findOutputs(libraryTree); Screen.Library } else Screen.Sessions
             Screen.Library -> Screen.Sessions
             is Screen.Combine -> if (stack.running) s else { stack = StackJob(); Screen.Connect }
         }
@@ -1081,6 +1082,7 @@ class AppState {
         sets.forEach { identifyScope(it) }
         libraryTree = withContext(Dispatchers.Default) { app.fitsmate.core.LibraryTree.build(sessions, ::targetKey) { scopes[it.path] } }
         librarySelected = librarySelected.filter { id -> libraryTree.any { t -> t.scopes.any { s -> s.nights.any { libraryId(t, s, it) == id } } } }.toSet()
+        libraryOutputs = io { findOutputs(libraryTree) }
         screen = Screen.Library
     }
 
@@ -1224,6 +1226,163 @@ class AppState {
         val d = archiveJob?.dest ?: return
         archiveJob = null
         openLibraryAt(d)
+    }
+
+    // ---- Workflow: ingest new subs, outputs, AstroWizard, thumbnails ----
+
+    /** While set, the telescope screens copy ticked sessions straight into this archive. */
+    var ingestInto by mutableStateOf<File?>(null)
+
+    /** From the Library: connect a telescope (or open its USB folder) and file new subs into the archive. */
+    fun startIngest() {
+        val archive = libraryRoot ?: archiveSource ?: return
+        if (stack.running || batchRunning) return
+        ingestInto = archive
+        disconnect()
+    }
+
+    fun cancelIngest() { ingestInto = null }
+
+    /**
+     * Copies the ticked sessions into the archive as Object/Scope/Date/lights (darks beside them),
+     * joining the archive's existing object folders. Stacks, failed subs and bad subs are skipped.
+     */
+    fun ingestSelected() {
+        val dest = ingestInto ?: return
+        val chosen = selectedSessions
+        if (chosen.isEmpty()) return
+        cancelFlag = false
+        copyJob = CopyJob(destination = dest.path)
+        scope.launch {
+            try {
+                val darks = if (includeDarks) chosen.associate { s -> s.path to listOfNotNull(runCatching { matchDark(s) }.getOrNull()?.dark) } else emptyMap()
+                val scopeLabel = scopeName.trim().ifEmpty { defaultScopeName() }
+                if (!isLocal) { prefs.setProperty("scopeName.$brand", scopeLabel); savePrefs() }
+                chosen.forEach { identifyScope(it) }
+                val aliases = io { app.fitsmate.core.ArchivePlan.parseAliases(runCatching { targetNamesFile.readText() }.getOrDefault("")) }
+                val existing = io { dest.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("_") }.map { it.name } }
+                // Scope folders the archive already uses, so "DWARF" from sub names joins "DwarfMini".
+                val existingScopes = io { dest.listFiles().orEmpty().filter { it.isDirectory }.flatMap { d -> d.listFiles().orEmpty().filter { it.isDirectory }.map { it.name } }.distinct() }
+                fun known(folder: String): String {
+                    if (folder != "Dwarf") return folder
+                    return existingScopes.filter { it.startsWith("Dwarf", ignoreCase = true) && !it.contains("mosaic", true) }.singleOrNull() ?: folder
+                }
+                val plan = app.fitsmate.core.ArchivePlan.plan(chosen, aliases, existing, darks) { s ->
+                    if (isLocal) app.fitsmate.core.ArchivePlan.scopeFolder(scopes[s.path]).takeIf { it != "UnknownScope" }?.let(::known) ?: scopeLabel else scopeLabel
+                }
+                val copy = CopyPlan(plan.items.filter { it.source.path !in badFrames }.map { app.fitsmate.core.CopyItem(it.source, it.folders) })
+                val result = withContext(Dispatchers.IO) {
+                    lock.withLock {
+                        val c = client ?: throw IOException("Not connected"); c.ensureAlive()
+                        Copier(c).copy(copy, dest, emptySet(), { cancelFlag }) { p -> scope.launch { copyJob = copyJob?.copy(progress = p) } }
+                    }
+                }
+                copyJob = copyJob?.copy(result = result)
+            } catch (e: InterruptedException) {
+                copyJob = copyJob?.copy(error = "Cancelled. Start again to carry on; files already copied are skipped.")
+            } catch (e: Exception) {
+                copyJob = copyJob?.copy(error = e.message ?: e.toString())
+            }
+        }
+    }
+
+    /** After an ingest: back to the archive's Library, which now includes the new nights. */
+    fun finishIngest() {
+        val dest = ingestInto ?: return
+        ingestInto = null
+        copyJob = null
+        openLibraryAt(dest)
+    }
+
+    /** A stack FitsMate saved for an object. [subs] is from its name (`…_805x_…`). */
+    data class StackOutput(val file: File, val subs: Int?, val savedAt: java.time.LocalDateTime) {
+        val jpg: File get() = File(file.parentFile, file.name.substringBeforeLast('.') + ".jpg")
+    }
+
+    /** Stacks per object (Library object name), newest first. */
+    var libraryOutputs by mutableStateOf<Map<String, List<StackOutput>>>(emptyMap())
+
+    private val STACK_COUNT = Regex("""_(\d+)x_""")
+
+    /** Looks for FitsMate_*.fits of each object in the stacks folder and in the archive's object folder. */
+    private fun findOutputs(tree: List<app.fitsmate.core.LibraryTree.Target>): Map<String, List<StackOutput>> {
+        val roots = listOfNotNull(batchOutput.takeIf { it.isNotBlank() }?.let(::File), libraryRoot ?: archiveSource)
+        return tree.associate { t ->
+            val folder = app.fitsmate.core.FolderScheme.clean(t.name)
+            val files = roots.flatMap { r ->
+                listOf(File(r, folder), File(r, t.name)).distinct().flatMap { d ->
+                    d.listFiles().orEmpty().filter { it.isFile && it.name.startsWith("FitsMate_") && (it.name.endsWith(".fits", true) || it.name.endsWith(".fit", true)) }
+                }
+            }.distinctBy { it.absolutePath }
+            t.name to files.map { f ->
+                StackOutput(f, STACK_COUNT.find(f.name)?.groupValues?.get(1)?.toIntOrNull(),
+                    java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(f.lastModified()), java.time.ZoneId.systemDefault()))
+            }.sortedByDescending { it.savedAt }
+        }
+    }
+
+    /** Why the newest stack of [t] is out of date, or null when it covers everything. */
+    fun staleReason(t: app.fitsmate.core.LibraryTree.Target): String? {
+        val latest = libraryOutputs[t.name]?.firstOrNull() ?: return null
+        val newestNight = t.scopes.flatMap { it.nights }.mapNotNull { it.night }.maxOrNull()
+        return when {
+            newestNight != null && !newestNight.isBefore(latest.savedAt.toLocalDate()) -> "Subs from $newestNight are newer than this stack"
+            latest.subs != null && t.subs > latest.subs -> "${t.subs - latest.subs} more subs than this stack"
+            else -> null
+        }
+    }
+
+    // AstroWizard: launched with the FITS as its argument (the same as dropping the file on the exe).
+    var astroWizardExe by mutableStateOf(prefs.getProperty("astroWizardExe", "D:\\Astronomy\\Astrowizard\\astrowizard.exe"))
+        private set
+    fun chooseAstroWizardExe(path: String) { astroWizardExe = path.trim(); prefs.setProperty("astroWizardExe", astroWizardExe); savePrefs() }
+    /** Open a finished stack in AstroWizard straight away, when one object is stacked. */
+    var openInAstroWizard by mutableStateOf(prefs.getProperty("openInAstroWizard", "true") == "true")
+        private set
+    fun chooseOpenInAstroWizard(on: Boolean) { openInAstroWizard = on; prefs.setProperty("openInAstroWizard", on.toString()); savePrefs() }
+
+    /** Opens [fits] in AstroWizard. Also copies it to the AstroWizard folder when one is set. */
+    fun sendToAstroWizard(fits: File) = task {
+        io {
+            if (astroWizardFolder.isNotBlank()) runCatching { fits.copyTo(File(File(astroWizardFolder).apply { mkdirs() }, fits.name), overwrite = true) }
+            val exe = File(astroWizardExe)
+            if (!exe.isFile) throw IOException("AstroWizard isn't at $astroWizardExe. Set its path in the Library under AstroWizard.")
+            ProcessBuilder(exe.path, fits.absolutePath).directory(exe.parentFile).start()
+        }
+        notice = "Opening ${fits.name} in AstroWizard."
+    }
+
+    // Thumbnails: the newest stack's JPG, else a stretched preview of a sub from the biggest night.
+    val thumbnails = mutableStateMapOf<String, ImageBitmap?>()
+    private val thumbDir get() = File(home, "thumbs").apply { mkdirs() }
+
+    suspend fun objectThumbnail(t: app.fitsmate.core.LibraryTree.Target): ImageBitmap? {
+        val out = libraryOutputs[t.name]?.firstOrNull()
+        val sub = t.scopes.flatMap { it.nights }.maxByOrNull { it.subs }?.sets?.flatMap { it.lightFrames }?.sortedBy { it.name }?.let { it.getOrNull(it.size / 2) }
+        val sourceKey = out?.let { "${it.file.absolutePath}|${it.file.lastModified()}" } ?: sub?.let { "$sourceName|${it.path}|${it.size}" } ?: return null
+        val cacheKey = MessageDigest.getInstance("SHA-1").digest(sourceKey.toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
+        val cached = File(thumbDir, "$cacheKey.jpg")
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                if (!cached.isFile) {
+                    val img: java.awt.image.BufferedImage = if (out != null && out.jpg.isFile) javax.imageio.ImageIO.read(out.jpg)
+                    else {
+                        val f = local(sub!!)
+                        val p = f.inputStream().buffered(1 shl 16).use { Fits.readPreview(it, 320) }
+                        java.awt.image.BufferedImage(p.width, p.height, java.awt.image.BufferedImage.TYPE_INT_RGB).apply { setRGB(0, 0, p.width, p.height, p.pixels, 0, p.width) }
+                    }
+                    val side = 240.0 / maxOf(img.width, img.height)
+                    val w = maxOf(1, (img.width * minOf(1.0, side)).toInt()); val h = maxOf(1, (img.height * minOf(1.0, side)).toInt())
+                    val small = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+                    small.createGraphics().apply {
+                        setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                        drawImage(img, 0, 0, w, h, null); dispose()
+                    }
+                    javax.imageio.ImageIO.write(small, "jpg", cached)
+                }
+                javax.imageio.ImageIO.read(cached).toComposeImageBitmap()
+            }.getOrNull()
+        }
     }
 
 }

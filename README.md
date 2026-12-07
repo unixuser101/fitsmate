@@ -82,6 +82,15 @@ already open, **Library** is at the top right.
   - The plan is saved as `fitsmate-archive-plan.csv` in the new folder.
 - **Stacks go to** a folder of your choice instead of each object's folder. **Copy for
   AstroWizard** also puts each finished stack's FITS in a folder AstroWizard can pick up from.
+- Each object shows a picture (its newest stack, or a sub when there is none yet), its telescopes
+  and nights, and its newest stack. It warns when newer subs aren't in that stack yet.
+- **Ingest new subs…** goes to the telescope screen. Connect the S50 or DWARF over WiFi, or open its
+  USB folder, tick the nights and press **Add to archive**. The subs and matching darks are filed
+  straight into the archive's `Object\Scope\Date\lights`, joining the existing object folders.
+- **Open in AstroWizard** starts AstroWizard with the stack, which works the same as dropping the
+  file on `astrowizard.exe`. Set the program's path in the Library (it defaults to
+  `D:\Astronomy\Astrowizard\astrowizard.exe`). With **Open each new stack in AstroWizard** ticked,
+  a stack made from the Library opens there as soon as it's saved.
 - Batch stacking over a whole folder makes one stack per object, with broadband (IRCUT, Astro) and
   dual-band (LP, duo-band) subs stacked apart. Nights, scopes and sub lengths still combine.
 

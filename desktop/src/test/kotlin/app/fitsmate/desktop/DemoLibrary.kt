@@ -76,6 +76,45 @@ fun main(args: Array<String>) {
                 state.libraryOpen = state.libraryTree.map { it.name }.toSet()
                 shot("library-4-clean")
                 println("TREE " + state.libraryTree.joinToString { t -> t.name + ":" + t.scopes.joinToString("/") { s -> s.name + "=" + s.nights.joinToString("+") { it.id + "x" + it.subs } } })
+                // Workflow: ingest a new night from a telescope's USB folder into the clean archive.
+                val usb = File("$base-usb").apply { deleteRecursively() }
+                val night = "Astronomy/DWARF_RAW_TELE_M 45_EXP_15_GAIN_60_2026-12-08-20-00-00-000"
+                subs.take(6).forEachIndexed { i, f -> f.copyTo(File(usb, "$night/M 45_15s60_Astro_20261208-2001%02d000_9C.fits".format(i * 15))) }
+                subs.first().copyTo(File(usb, "$night/stacked.fits"))
+                state.startIngest()
+                delay(500)
+                shot("library-5-ingest")
+                state.openLocal(usb).join(); idle()
+                state.selected = state.sessions.filter { it.lightFrames.isNotEmpty() }.map { it.path }.toSet()
+                state.screen = Screen.Sessions
+                shot("library-6-ingest-pick")
+                state.ingestSelected()
+                while (state.copyJob?.result == null && state.copyJob?.error == null) delay(200)
+                println("INGEST " + (state.copyJob?.result ?: state.copyJob?.error))
+                state.finishIngest()
+                delay(1000); idle(); while (state.screen != Screen.Library) delay(200)
+                val ingested = File(clean, "M 45/DwarfMini/2026-12-08/lights").list()?.size ?: 0
+
+                // Stack M 45 from the Library and send it to "AstroWizard" (a script that records its argument).
+                val out = File("$base-stacks").apply { deleteRecursively(); mkdirs() }
+                val sent = File("$base-astrowizard.txt").apply { delete() }
+                val fake = File("$base-astrowizard.sh").apply { writeText("#!/bin/sh\necho \"$1\" > '${sent.path}'\n"); setExecutable(true) }
+                state.chooseBatchOutput(out); state.chooseAstroWizardExe(fake.path); state.chooseOpenInAstroWizard(true)
+                val m45clean = state.libraryTree.first { it.name == "M 45" }
+                state.librarySelected = m45clean.scopes.flatMap { sc -> sc.nights.map { state.libraryId(m45clean, sc, it) } }.toSet()
+                state.stackLibrarySelection()
+                delay(500); while (state.batchRunning) delay(300)
+                println("BATCH " + state.batch.map { it.target + ": " + it.status + " -> " + it.output })
+                shot("library-7-stacked")
+                delay(1500)
+                state.back(); delay(500); idle()
+                state.libraryOpen = emptySet()
+                delay(3000)
+                shot("library-8-outputs")
+                val stackOut = state.libraryOutputs["M 45"]?.firstOrNull()
+                println("OUTPUT " + stackOut?.file + " stale=" + state.libraryTree.firstOrNull { it.name == "M 45" }?.let(state::staleReason) + " sent=" + sent.takeIf { it.isFile }?.readText()?.trim())
+                state.chooseBatchOutput(null); state.chooseAstroWizardExe("D:\\Astronomy\\Astrowizard\\astrowizard.exe")
+
                 val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.toList()
                 val problems = listOfNotNull(
                     "old archive changed".takeIf { old.walkTopDown().count { it.isFile } != oldCount },
@@ -84,6 +123,10 @@ fun main(args: Array<String>) {
                     "duplicates archived".takeIf { files.count { it.startsWith("M 45/S50/2025-11-18/lights/") } != 8 },
                     "DWARF darks not beside lights".takeIf { files.none { it.startsWith("M 45/DwarfMini/2026-11-30/darks/") } },
                     "M 45 scopes not stacked together".takeIf { m45Stacks != 1 },
+                    "ingest did not file the new night".takeIf { ingested != 6 },
+                    "ingest copied a stack".takeIf { File(clean, "M 45/DwarfMini/2026-12-08").walkTopDown().any { it.name == "stacked.fits" } },
+                    "no stack in the output folder".takeIf { stackOut == null || !stackOut.file.path.startsWith(out.path) },
+                    "AstroWizard not launched with the stack".takeIf { !sent.isFile || sent.readText().trim() != stackOut?.file?.absolutePath },
                     "SH2-142 nights".takeIf { files.count { it.startsWith("SH2-142/S50/") && "/lights/" in it } != 9 },
                 )
                 println(if (problems.isEmpty()) "LIBRARY DEMO OK" else "LIBRARY DEMO FAILED: " + problems.joinToString("; "))
