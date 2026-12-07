@@ -77,3 +77,10 @@ tasks.register<JavaExec>("demoPlainFolder") {
     mainClass.set("app.fitsmate.desktop.DemoPlainFolderKt")
     args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path)
 }
+
+// Windows CI: updates a copy of the app folder from the latest release's ZIP.
+tasks.register<JavaExec>("updaterCheck") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("app.fitsmate.desktop.UpdaterCheckKt")
+    args(project.findProperty("appDir")?.toString() ?: "", project.findProperty("expectFile")?.toString() ?: "")
+}

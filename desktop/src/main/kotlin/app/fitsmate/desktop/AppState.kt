@@ -31,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -99,6 +100,9 @@ class AppState {
     var scanProgress by mutableStateOf<Float?>(null)
     var scanResults by mutableStateOf<List<ScopeFinder.Found>?>(null)
     var update by mutableStateOf<Int?>(null)
+    private var latestRelease: Updater.Release? = null
+    /** Download progress while updating, 0..1; null when not updating. */
+    var updating by mutableStateOf<Float?>(null)
     var copyJob by mutableStateOf<CopyJob?>(null)
     var badFrames by mutableStateOf(prefs.getProperty("badFrames", "").split('\n').filter { it.isNotBlank() }.toSet())
     val metrics = mutableStateMapOf<String, FrameMetrics>()
@@ -130,18 +134,39 @@ class AppState {
 
     // ---- Connecting ----
 
-    fun checkForUpdate() {
+    /** Checks GitHub for a newer build; [manual] also says so when this one is the latest. */
+    fun checkForUpdate(manual: Boolean = false) {
         scope.launch {
-            val latest = io {
-                runCatching {
-                    val c = URI("https://api.github.com/repos/${BuildInfo.REPO}/releases/tags/latest").toURL().openConnection() as java.net.HttpURLConnection
-                    c.setRequestProperty("Accept", "application/vnd.github+json")
-                    c.connectTimeout = 8000; c.readTimeout = 8000
-                    val body = c.inputStream.bufferedReader().readText()
-                    Regex("build: ?(\\d+)").find(org.json.JSONObject(body).optString("body"))?.groupValues?.get(1)?.toInt()
-                }.getOrNull()
+            val r = io { runCatching { Updater.latest() } }
+            r.getOrNull()?.let { latestRelease = it }
+            val latest = r.getOrNull()?.build
+            when {
+                latest != null && latest > BuildInfo.BUILD -> update = latest
+                !manual -> {}
+                r.isFailure -> error = "Couldn't check for updates: ${r.exceptionOrNull()?.message}"
+                else -> notice = "You have the latest build (${BuildInfo.BUILD})."
             }
-            if (latest != null && latest > BuildInfo.BUILD) update = latest
+        }
+    }
+
+    val canSelfUpdate get() = Updater.canSelfUpdate
+
+    /** Downloads and installs the new build, then closes so it can restart as the new version. */
+    fun updateNow(exit: () -> Unit) {
+        val r = latestRelease ?: return openDownloadPage()
+        if (!Updater.canSelfUpdate) return openDownloadPage()
+        if (stack.running) { error = "Wait for the stack to finish, then update."; return }
+        updating = 0f
+        scope.launch {
+            try {
+                io { Updater.downloadAndApply(r) { p -> scope.launch { updating = p } } }
+                updating = 1f
+                delay(1500)
+                exit()
+            } catch (e: Exception) {
+                updating = null
+                error = "Update failed: ${e.message ?: e}. You can download it instead."
+            }
         }
     }
 

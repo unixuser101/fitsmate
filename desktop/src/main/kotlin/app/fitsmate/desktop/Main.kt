@@ -57,6 +57,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -101,10 +103,13 @@ fun main(args: Array<String>) = application {
         icon = runCatching { painterResource("icon.png") }.getOrNull(),
     ) {
         MaterialTheme(colorScheme = darkColorScheme()) {
-            Surface(Modifier.fillMaxSize()) { App(state) }
+            Surface(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalExit provides ::exitApplication) { App(state) } }
         }
     }
 }
+
+/** Closes the app; the update script waits for this before installing. */
+val LocalExit = staticCompositionLocalOf<() -> Unit> { { kotlin.system.exitProcess(0) } }
 
 /** Swing folder picker; returns null if cancelled. */
 fun pickFolder(title: String, start: File? = null): File? {
@@ -143,9 +148,19 @@ fun formatBytes(b: Long): String = when {
 fun App(state: AppState) {
     Column(Modifier.fillMaxSize()) {
         state.update?.let { n ->
+            val exit = LocalExit.current
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("FitsMate build $n is available (you have ${BuildInfo.BUILD}).", Modifier.weight(1f))
-                TextButton(onClick = { state.openDownloadPage() }) { Text("Download") }
+                val p = state.updating
+                if (p != null) {
+                    Text(if (p < 1f) "Downloading build $n… ${(p * 100).toInt()}%" else "Installing build $n. FitsMate will restart.", Modifier.weight(1f))
+                    LinearProgressIndicator(progress = { p }, modifier = Modifier.width(200.dp))
+                } else {
+                    Text("FitsMate build $n is available (you have ${BuildInfo.BUILD}).", Modifier.weight(1f))
+                    if (state.canSelfUpdate) {
+                        Button(onClick = { state.updateNow(exit) }) { Text("Update now") }
+                        TextButton(onClick = { state.openDownloadPage() }) { Text("What's new") }
+                    } else TextButton(onClick = { state.openDownloadPage() }) { Text("Download") }
+                }
             }
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -210,7 +225,10 @@ fun ConnectScreen(state: AppState) {
             state.lastFolder?.let { f -> TextButton(onClick = { state.openLocal(f) }) { Text("Reopen ${f.path}") } }
             OutlinedButton(onClick = { state.openFiles(pickFitsFiles(state.lastFileFolder)) }) { Text("Open FITS files…") }
             Spacer(Modifier.height(16.dp))
-            Text("Build ${BuildInfo.BUILD}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Build ${BuildInfo.BUILD}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { state.checkForUpdate(manual = true) }) { Text("Check for update") }
+            }
         }
     }
 }
