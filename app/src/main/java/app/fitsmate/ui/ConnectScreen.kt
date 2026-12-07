@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import app.fitsmate.core.FtpScopeClient
 
 @Composable
-fun ConnectScreen(state: UiState, vm: ScopeViewModel) {
+fun ConnectScreen(state: UiState, vm: ScopeViewModel, onOpenFiles: () -> Unit) {
     val context = LocalContext.current
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).safeDrawingPadding().padding(24.dp),
@@ -91,6 +91,9 @@ fun ConnectScreen(state: UiState, vm: ScopeViewModel) {
         ) { uri -> if (uri != null) vm.openLocal(uri) }
         OutlinedButton(onClick = { openFolder.launch(null) }, modifier = Modifier.fillMaxWidth()) {
             Text("Open a phone or USB folder (review copies)")
+        }
+        OutlinedButton(onClick = onOpenFiles, modifier = Modifier.fillMaxWidth()) {
+            Text("View FITS files (pick one or more)")
         }
         OutlinedButton(onClick = vm::checkForUpdate) { Text("Check for update") }
         Text("Build ${app.fitsmate.BuildConfig.VERSION_CODE}", style = MaterialTheme.typography.bodySmall)

@@ -275,6 +275,17 @@ class ScopeRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Opens a single FITS file the user picked or shared from another app (Files, a USB drive,
+     * Drive...). Streams it straight from Android, so no telescope connection is needed.
+     */
+    suspend fun fitsPreview(uri: android.net.Uri, maxSide: Int = 2000): FitsImage = withContext(Dispatchers.IO) {
+        val preview = (context.contentResolver.openInputStream(uri) ?: throw IOException("Android could not open that file"))
+            .buffered(1 shl 16).use { Fits.readPreview(it, maxSide) }
+        val bmp = Bitmap.createBitmap(preview.pixels, preview.width, preview.height, Bitmap.Config.ARGB_8888)
+        FitsImage(bmp, preview.header, preview.stats)
+    }
+
     private fun key(entry: RemoteEntry): String {
         val digest = MessageDigest.getInstance("SHA-1").digest("${entry.path}|${entry.size}".toByteArray())
         return digest.joinToString("") { "%02x".format(it) }.take(24)

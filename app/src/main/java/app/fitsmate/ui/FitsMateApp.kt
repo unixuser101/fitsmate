@@ -28,17 +28,21 @@ fun FitsMateApp(vm: ScopeViewModel = viewModel()) {
     LaunchedEffect(consent) {
         consent?.let { consentLauncher.launch(IntentSenderRequest.Builder(it.intentSender).build()) }
     }
+    // Single FITS files from the phone or a USB drive. "*/*" because Android rarely knows the
+    // FITS type, and a narrower filter greys the files out in the picker.
+    val openFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.openFiles(uris) }
     FitsMateTheme(night = state.nightMode) {
         Surface(Modifier.fillMaxSize()) {
             BackHandler(enabled = state.screen != Screen.Connect) { vm.back() }
             Box(Modifier.fillMaxSize()) {
                 when (val s = state.screen) {
-                    Screen.Connect -> ConnectScreen(state, vm)
+                    Screen.Connect -> ConnectScreen(state, vm) { openFiles.launch(arrayOf("*/*")) }
                     Screen.Sessions -> SessionsScreen(state, vm)
                     is Screen.SessionDetail -> SessionDetailScreen(s.session, state, vm)
                     is Screen.Preview -> PreviewScreen(s.session, s.entry, vm)
                     is Screen.Review -> ReviewScreen(s.session, s.index, state, vm)
                     is Screen.Stack -> StackScreen(s.session, state, vm)
+                    is Screen.Files -> FileViewerScreen(s.files, s.index, vm) { openFiles.launch(arrayOf("*/*")) }
                 }
             }
             state.notice?.let { msg ->

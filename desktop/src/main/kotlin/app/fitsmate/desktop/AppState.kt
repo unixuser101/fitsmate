@@ -52,6 +52,8 @@ sealed interface Screen {
     data class Detail(val session: Session) : Screen
     data class Review(val session: Session, val index: Int) : Screen
     data class Stack(val session: Session) : Screen
+    /** FITS files opened one by one (Open FITS files…, or "Open with" from Explorer). */
+    data class Files(val files: List<File>, val index: Int, val back: Screen) : Screen
 }
 
 class FitsView(val image: ImageBitmap, val header: FitsHeader, val width: Int, val height: Int)
@@ -202,6 +204,27 @@ class AppState {
         prefs.setProperty("lastFolder", dir.path); savePrefs()
         sourceName = dir.path
         rescan(Screen.Sessions)
+    }
+
+    /** Shows single FITS files without opening a telescope or a whole folder. */
+    fun openFiles(files: List<File>) {
+        val ok = files.filter { it.isFile }
+        if (ok.isEmpty()) { if (files.isNotEmpty()) error = "Can't find ${files.first().path}"; return }
+        ok.first().parentFile?.let { prefs.setProperty("lastFileFolder", it.path); savePrefs() }
+        val back = (screen as? Screen.Files)?.back ?: screen
+        screen = Screen.Files(ok, 0, back)
+    }
+
+    fun showFile(index: Int) {
+        val s = screen as? Screen.Files ?: return
+        screen = s.copy(index = index.coerceIn(0, s.files.lastIndex))
+    }
+
+    val lastFileFolder: File? get() = prefs.getProperty("lastFileFolder")?.let(::File)?.takeIf { it.isDirectory }
+
+    suspend fun fits(f: File, maxSide: Int = 2000): FitsView = withContext(Dispatchers.IO) {
+        val p = f.inputStream().buffered(1 shl 16).use { Fits.readPreview(it, maxSide) }
+        FitsView(argbToImage(p.pixels, p.width, p.height), p.header, p.width, p.height)
     }
 
     val lastFolder: File? get() = prefs.getProperty("lastFolder")?.let(::File)?.takeIf { it.isDirectory }
@@ -474,6 +497,7 @@ class AppState {
 
     fun back() {
         screen = when (val s = screen) {
+            is Screen.Files -> s.back
             is Screen.Review -> { stopAnalysing(); Screen.Detail(s.session) }
             is Screen.Stack -> if (stack.running) s else Screen.Detail(s.session)
             is Screen.Detail -> Screen.Sessions

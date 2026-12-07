@@ -52,6 +52,8 @@ compose.desktop {
                 "java.naming", "java.management", "java.logging", "java.security.jgss", "java.sql", "java.net.http",
                 "java.prefs", "jdk.crypto.ec", "jdk.unsupported", "jdk.charsets", "jdk.localedata", "jdk.zipfs",
             )
+            // Explorer's "Open with" and double-click for FITS files open them straight in the viewer.
+            for (ext in listOf("fits", "fit", "fts")) fileAssociation("image/fits", ext, "FITS image")
             windows {
                 iconFile.set(project.file("icon.ico"))
                 menuGroup = "FitsMate"
