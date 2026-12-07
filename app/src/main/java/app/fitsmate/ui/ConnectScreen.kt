@@ -95,6 +95,7 @@ fun ConnectScreen(state: UiState, vm: ScopeViewModel, onOpenFiles: () -> Unit) {
         OutlinedButton(onClick = onOpenFiles, modifier = Modifier.fillMaxWidth()) {
             Text("View FITS files (pick one or more)")
         }
+        Text(app.fitsmate.core.FolderScheme.HELP, style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = vm::checkForUpdate) { Text("Check for update") }
         Text("Build ${app.fitsmate.BuildConfig.VERSION_CODE}", style = MaterialTheme.typography.bodySmall)
         state.update?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
