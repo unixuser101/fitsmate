@@ -21,10 +21,53 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- "Open with FitsMate" for FITS files. Android has no fixed FITS type, so file
+                 managers send image/fits, application/fits or a generic binary type. -->
+            <intent-filter android:label="View in FitsMate">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="image/fits" />
+                <data android:mimeType="application/fits" />
+                <data android:mimeType="image/x-fits" />
+                <data android:mimeType="application/x-fits" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <!-- Files whose type is unknown but whose name ends in .fits / .fit / .fts. -->
+            <intent-filter android:label="View in FitsMate">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.fits" />
+                <data android:pathPattern=".*\\.FITS" />
+                <data android:pathPattern=".*\\.fit" />
+                <data android:pathPattern=".*\\.FIT" />
+                <data android:pathPattern=".*\\.fts" />
+                <data android:pathPattern=".*\\.FTS" />
+                <data android:pathPattern=".*\\..*\\.fits" />
+                <data android:pathPattern=".*\\..*\\.fit" />
+            </intent-filter>
+            <!-- Share to FitsMate from Files, Drive, a USB drive app... -->
+            <intent-filter android:label="View in FitsMate">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/fits" />
+                <data android:mimeType="application/fits" />
+                <data android:mimeType="image/x-fits" />
+                <data android:mimeType="application/x-fits" />
+                <data android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>
         <!-- "Upload to Drive later" runs as a WorkManager foreground job so long uploads are not killed. -->

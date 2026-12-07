@@ -55,7 +55,12 @@ sealed interface Screen {
     data class Preview(val session: Session, val entry: RemoteEntry) : Screen
     data class Review(val session: Session, val index: Int) : Screen
     data class Stack(val session: Session) : Screen
+    /** FITS (or image) files opened one by one from the phone, a USB drive or another app. */
+    data class Files(val files: List<OpenedFile>, val index: Int, val back: Screen) : Screen
 }
+
+/** A file opened with the file picker or "Open with" / Share from another app. */
+data class OpenedFile(val uri: Uri, val name: String, val size: Long)
 
 data class StackFolderInfo(val id: String, val name: String, val frames: Int, val sessions: Int, val darks: Int)
 
@@ -660,6 +665,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         if (s.screen == Screen.Sessions && (s.selected.isNotEmpty() || s.selectionMode)) { clearSelection(); return true }
         val next = when (val sc = s.screen) {
+            is Screen.Files -> sc.back
             is Screen.Preview -> Screen.SessionDetail(sc.session)
             is Screen.Review -> { stopAnalysing(); Screen.SessionDetail(sc.session) }
             is Screen.Stack -> { if (s.stack.running) return true; Screen.SessionDetail(sc.session) }
@@ -673,6 +679,40 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(screen = next) }
         return true
     }
+
+    /**
+     * Shows single files picked with the file picker or sent by another app ("Open with" or
+     * Share), without connecting to a telescope or opening a whole folder.
+     */
+    fun openFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val resolver = getApplication<Application>().contentResolver
+        val files = uris.distinct().map { uri ->
+            var name: String? = null
+            var size = -1L
+            runCatching {
+                resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        name = c.getString(0)
+                        if (!c.isNull(1)) size = c.getLong(1)
+                    }
+                }
+            }
+            OpenedFile(uri, name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file.fits", size)
+        }
+        _state.update { st ->
+            // Opening more files from the viewer replaces them rather than stacking viewers up.
+            val back = (st.screen as? Screen.Files)?.back ?: st.screen
+            st.copy(screen = Screen.Files(files, 0, back))
+        }
+    }
+
+    fun showFile(index: Int) = _state.update { st ->
+        val sc = st.screen as? Screen.Files ?: return@update st
+        st.copy(screen = sc.copy(index = index.coerceIn(0, sc.files.lastIndex)))
+    }
+
+    suspend fun fits(file: OpenedFile): FitsImage = repo.fitsPreview(file.uri)
 
     suspend fun cached(entry: RemoteEntry): File = repo.cached(entry)
     suspend fun fits(entry: RemoteEntry): FitsImage = repo.fitsPreview(entry)

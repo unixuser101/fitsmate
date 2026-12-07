@@ -3,7 +3,13 @@ package app.fitsmate.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -60,7 +66,7 @@ fun PreviewScreen(session: Session, entry: RemoteEntry, vm: ScopeViewModel) {
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.Center) {
             when (kind) {
-                FileKind.FITS -> FitsView(entry, vm, showHeader)
+                FileKind.FITS -> FitsView(entry.path, entry.name, "Downloading ${formatBytes(entry.size)} and stretching…", showHeader) { vm.fits(entry) }
                 FileKind.JPG, FileKind.PNG -> {
                     val file by produceState<Result<File>?>(null, entry.path) { value = runCatching { vm.cached(entry) } }
                     val f = file
@@ -89,11 +95,11 @@ fun PreviewScreen(session: Session, entry: RemoteEntry, vm: ScopeViewModel) {
 }
 
 @Composable
-private fun FitsView(entry: RemoteEntry, vm: ScopeViewModel, showHeader: Boolean) {
-    val result by produceState<Result<FitsImage>?>(null, entry.path) { value = runCatching { vm.fits(entry) } }
+private fun FitsView(key: String, name: String, loadingLabel: String, showHeader: Boolean, load: suspend () -> FitsImage) {
+    val result by produceState<Result<FitsImage>?>(null, key) { value = runCatching { load() } }
     val r = result
     when {
-        r == null -> Loading("Downloading ${formatBytes(entry.size)} and stretching…")
+        r == null -> Loading(loadingLabel)
         r.isFailure -> Text("Could not open this FITS file: ${r.exceptionOrNull()?.message}", Modifier.padding(24.dp))
         showHeader -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
             r.getOrThrow().header.cards.forEach { c ->
@@ -107,7 +113,56 @@ private fun FitsView(entry: RemoteEntry, vm: ScopeViewModel, showHeader: Boolean
             val img = r.getOrThrow()
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Auto-stretched preview, ${img.header.axis(1)} × ${img.header.axis(2)}", style = MaterialTheme.typography.bodySmall)
-                Zoomable { Image(img.bitmap.asImageBitmap(), entry.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                Zoomable { Image(img.bitmap.asImageBitmap(), name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            }
+        }
+    }
+}
+
+/**
+ * Views FITS files opened one at a time (file picker, or "Open with" / Share from a file manager),
+ * with no telescope or folder needed. Several files can be stepped through with Prev and Next.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FileViewerScreen(files: List<OpenedFile>, index: Int, vm: ScopeViewModel, onOpenMore: () -> Unit) {
+    val file = files[index.coerceIn(0, files.lastIndex)]
+    val kind = fileKindOf(file.name)
+    // Shared files often arrive without an extension; try them as FITS unless they are clearly images.
+    val asFits = kind != FileKind.JPG && kind != FileKind.PNG
+    var showHeader by remember(file.uri) { mutableStateOf(false) }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (files.size > 1) Text("${index + 1} of ${files.size}", style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                actions = {
+                    if (asFits) IconButton(onClick = { showHeader = !showHeader }) { Icon(Icons.Outlined.Info, "FITS header") }
+                    TextButton(onClick = onOpenMore) { Text("Open…") }
+                },
+            )
+        },
+        bottomBar = {
+            if (files.size > 1) Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                OutlinedButton(onClick = { vm.showFile(index - 1) }, enabled = index > 0) { Text("◀ Prev") }
+                OutlinedButton(onClick = { vm.showFile(index + 1) }, enabled = index < files.lastIndex) { Text("Next ▶") }
+            }
+        },
+    ) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (asFits) {
+                val label = if (file.size > 0) "Reading ${formatBytes(file.size)} and stretching…" else "Reading and stretching…"
+                FitsView(file.uri.toString(), file.name, label, showHeader) { vm.fits(file) }
+            } else {
+                Zoomable { AsyncImage(file.uri, file.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             }
         }
     }

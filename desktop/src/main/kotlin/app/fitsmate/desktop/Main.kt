@@ -70,6 +70,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
@@ -88,8 +89,9 @@ import javax.swing.JFileChooser
 
 private val dateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm")
 
-fun main() = application {
-    val state = remember { AppState() }
+fun main(args: Array<String>) = application {
+    // Explorer's "Open with FitsMate" (and double-clicking a .fits file) passes the file paths here.
+    val state = remember { AppState().apply { openFiles(args.filter { !it.startsWith("-") }.map(::File)) } }
     Window(
         onCloseRequest = ::exitApplication,
         title = "FitsMate",
@@ -108,6 +110,16 @@ fun pickFolder(title: String, start: File? = null): File? {
     c.dialogTitle = title
     c.fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
     return if (c.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) c.selectedFile else null
+}
+
+/** Swing picker for one or more FITS files; empty if cancelled. */
+fun pickFitsFiles(start: File? = null): List<File> {
+    val c = JFileChooser(start ?: File(System.getProperty("user.home")))
+    c.dialogTitle = "Open FITS files"
+    c.fileSelectionMode = JFileChooser.FILES_ONLY
+    c.isMultiSelectionEnabled = true
+    c.fileFilter = javax.swing.filechooser.FileNameExtensionFilter("FITS images (*.fits, *.fit, *.fts)", "fits", "fit", "fts")
+    return if (c.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) c.selectedFiles.toList() else emptyList()
 }
 
 fun pickSaveFile(title: String, name: String): File? {
@@ -142,6 +154,7 @@ fun App(state: AppState) {
                 is Screen.Detail -> DetailScreen(state, s.session)
                 is Screen.Review -> ReviewScreen(state, s.session, s.index)
                 is Screen.Stack -> StackScreen(state, s.session)
+                is Screen.Files -> FilesScreen(state, s.files, s.index)
             }
         }
     }
@@ -193,6 +206,7 @@ fun ConnectScreen(state: AppState) {
             Text("Or work on copies already on this computer or a USB drive:", style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(onClick = { pickFolder("Open a folder of telescope files", state.lastFolder)?.let { state.openLocal(it) } }, enabled = !state.busy) { Text("Open a folder…") }
             state.lastFolder?.let { f -> TextButton(onClick = { state.openLocal(f) }) { Text("Reopen ${f.path}") } }
+            OutlinedButton(onClick = { state.openFiles(pickFitsFiles(state.lastFileFolder)) }) { Text("Open FITS files…") }
             Spacer(Modifier.height(16.dp))
             Text("Build ${BuildInfo.BUILD}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -384,6 +398,52 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
                         if (isBad) Text("✕ BAD", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Views FITS files opened on their own, with Prev / Next and the arrow keys for several. */
+@Composable
+fun FilesScreen(state: AppState, files: List<File>, index: Int) {
+    val i = index.coerceIn(0, files.lastIndex)
+    val file = files[i]
+    var showHeader by remember { mutableStateOf(false) }
+    val view by produceState<Result<FitsView>?>(null, file.path) { value = runCatching { state.fits(file) } }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val title = if (files.size > 1) "${file.name} (${i + 1} of ${files.size})" else file.name
+    Page(title, state, actions = {
+        TextButton(onClick = { showHeader = !showHeader }) { Text(if (showHeader) "Image" else "FITS header") }
+        TextButton(onClick = { state.openFiles(pickFitsFiles(file.parentFile)) }) { Text("Open…") }
+    }) { mod ->
+        Column(mod.fillMaxSize().padding(12.dp).onKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown) false else when (e.key) {
+                Key.DirectionRight, Key.DirectionDown, Key.Spacebar -> { state.showFile(i + 1); true }
+                Key.DirectionLeft, Key.DirectionUp -> { state.showFile(i - 1); true }
+                else -> false
+            }
+        }.focusRequester(focus).focusable()) {
+            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
+                when (val v = view) {
+                    null -> CircularProgressIndicator()
+                    else -> v.fold(
+                        { img ->
+                            if (showHeader) Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).verticalScroll(rememberScrollState()).padding(12.dp)) {
+                                img.header.cards.forEach { c ->
+                                    Text("${c.key.padEnd(8)} ${c.value ?: ""}${c.comment?.let { "  / $it" } ?: ""}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                                }
+                            } else Image(img.image, file.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        },
+                        { Text("Could not open this FITS file: ${it.message}", color = MaterialTheme.colorScheme.error) },
+                    )
+                }
+            }
+            view?.getOrNull()?.let { Text("Auto-stretched preview, ${it.header.axis(1)} × ${it.header.axis(2)} · ${formatBytes(file.length())} · ${file.parent ?: ""}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
+            if (files.size > 1) Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { state.showFile(i - 1) }, enabled = i > 0) { Text("◀ Prev") }
+                OutlinedButton(onClick = { state.showFile(i + 1) }, enabled = i < files.lastIndex) { Text("Next ▶") }
+                Text("Arrow keys step through files.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.CenterVertically))
             }
         }
     }
