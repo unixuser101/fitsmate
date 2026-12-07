@@ -51,7 +51,7 @@ private fun folderNames(path: String) = path.replace('\\', '/').split('/').dropL
 fun isInStacksFolder(path: String): Boolean {
     if (folderNames(path).lastOrNull() !in STACKS_FOLDER_NAMES) return false
     val n = path.substringAfterLast('/').substringAfterLast('\\')
-    return !n.startsWith("Light_", ignoreCase = true) && DwarfNames.parseFrame(n) == null
+    return nameSaysNotRawSub(n) || (!n.startsWith("Light_", ignoreCase = true) && DwarfNames.parseFrame(n) == null)
 }
 
 /** True when a folder above the file in [path] is a Final folder ([FINAL_FOLDER_NAMES]). */
@@ -68,6 +68,11 @@ fun isEditStep(path: String): Boolean = EDIT_STEP.containsMatchIn(path.substring
  */
 fun isNotRawSub(path: String): Boolean {
     if (isInStacksFolder(path) || isInFinalFolder(path)) return true
+    return nameSaysNotRawSub(path)
+}
+
+/** [isNotRawSub] from the file name alone. */
+private fun nameSaysNotRawSub(path: String): Boolean {
     val n = path.substringAfterLast('/')
     val l = n.lowercase()
     return isStackedResult(path) || "stacked" in l || "wizardstack" in l || l.startsWith("failed_") ||
