@@ -76,3 +76,20 @@ class UserFolderTest {
         assertEquals(2.3548 * 1.6, m.fwhm, 0.8)
     }
 }
+
+class StrictnessTest {
+    @Test
+    fun stricterFlagsMoreAndGentlerFewer() {
+        val rnd = kotlin.random.Random(3)
+        // 30 subs with a spread of seeing, plus one wrecked frame.
+        val seq = (0 until 30).map { i ->
+            val fwhm = if (i == 17) 9.0 else 3.0 + rnd.nextDouble(-0.4, 0.4) + if (i % 7 == 0) 0.6 else 0.0
+            "f$i" to FrameMetrics(stars = 200 + rnd.nextInt(-30, 30), fwhm = fwhm, roundness = 0.9 + rnd.nextDouble(-0.08, 0.05), background = 1000.0 + rnd.nextDouble(-5.0, 5.0), noise = 10.0, flux = 1000.0)
+        }
+        val n = SequenceFlagger.Strictness.entries.associateWith { SequenceFlagger.flag(seq, it.thresholds).reasons.keys }
+        assertTrue("f17" in n[SequenceFlagger.Strictness.GENTLE]!!, n.toString())
+        assertTrue(n[SequenceFlagger.Strictness.GENTLE]!!.size <= n[SequenceFlagger.Strictness.MEDIUM]!!.size)
+        assertTrue(n[SequenceFlagger.Strictness.MEDIUM]!!.size < n[SequenceFlagger.Strictness.RUTHLESS]!!.size, n.toString())
+        assertTrue(n[SequenceFlagger.Strictness.MEDIUM]!!.containsAll(n[SequenceFlagger.Strictness.GENTLE]!!))
+    }
+}

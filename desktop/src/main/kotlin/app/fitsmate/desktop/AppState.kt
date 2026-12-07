@@ -105,6 +105,9 @@ class AppState {
     var updating by mutableStateOf<Float?>(null)
     var copyJob by mutableStateOf<CopyJob?>(null)
     var badFrames by mutableStateOf(prefs.getProperty("badFrames", "").split('\n').filter { it.isNotBlank() }.toSet())
+    /** Subs left out by the analysis (not by hand), so a stricter or gentler setting can redo them. */
+    private var autoFlagged = prefs.getProperty("autoFlagged", "").split('\n').filter { it.isNotBlank() }.toSet()
+    var strictness by mutableStateOf(runCatching { SequenceFlagger.Strictness.valueOf(prefs.getProperty("strictness", "MEDIUM")) }.getOrDefault(SequenceFlagger.Strictness.MEDIUM))
     val metrics = mutableStateMapOf<String, FrameMetrics>()
     val flagReasons = mutableStateMapOf<String, List<String>>()
     var analysing by mutableStateOf<Pair<Int, Int>?>(null)
@@ -390,10 +393,47 @@ class AppState {
         prefs.setProperty("badFrames", set.joinToString("\n")); savePrefs()
     }
 
-    /** Puts every left-out sub of [session] back in the stack. Files were never touched. */
-    fun putAllBack(session: Session) = setBad(badFrames - session.lightFrames.map { it.path }.toSet())
+    fun toggleBad(path: String) {
+        setAuto(autoFlagged - path) // a choice made by hand stays until the next analysis
+        setBad(if (path in badFrames) badFrames - path else badFrames + path)
+    }
 
-    fun toggleBad(path: String) = setBad(if (path in badFrames) badFrames - path else badFrames + path)
+    private fun setAuto(set: Set<String>) {
+        autoFlagged = set
+        prefs.setProperty("autoFlagged", set.joinToString("\n")); savePrefs()
+    }
+
+    /**
+     * Flags [session]'s measured subs at the current strictness. Subs the analysis left out before
+     * are put back first; subs left out by hand stay out. Files are never touched.
+     */
+    private fun reflag(session: Session): SequenceFlagger.Result? {
+        val seq = sequence(session)
+        if (seq.isEmpty()) return null
+        val r = SequenceFlagger.flag(seq, strictness.thresholds)
+        val paths = session.lightFrames.map { it.path }.toSet()
+        paths.forEach { flagReasons.remove(it) }
+        flagReasons.putAll(r.reasons)
+        val previousAuto = autoFlagged.filter { it in paths }.toSet()
+        val manual = badFrames.filter { it in paths && it !in previousAuto }.toSet()
+        val newAuto = r.reasons.keys - manual
+        setBad(badFrames - previousAuto + newAuto)
+        setAuto(autoFlagged - previousAuto + newAuto)
+        return r
+    }
+
+    /** Gentle / Medium / Ruthless: re-flags at once from the numbers already measured. */
+    fun changeStrictness(session: Session, s: SequenceFlagger.Strictness) {
+        strictness = s
+        prefs.setProperty("strictness", s.name); savePrefs()
+        reflag(session)
+    }
+
+    fun putAllBack(session: Session) {
+        val paths = session.lightFrames.map { it.path }.toSet()
+        setAuto(autoFlagged - paths)
+        setBad(badFrames - paths)
+    }
 
     /** Opens the frame reviewer on [session] and starts measuring every sub straight away. */
     fun reviewAndAnalyse(session: Session) {
@@ -445,11 +485,9 @@ class AppState {
                 }
                 val seq = sequence(session)
                 val problems = if (failed > 0) "\n\nCould not measure $failed of ${frames.size} frames. First problem: $firstProblem" else ""
-                if (seq.isNotEmpty()) {
-                    val r = SequenceFlagger.flag(seq)
-                    flagReasons.putAll(r.reasons)
-                    setBad(badFrames + r.reasons.keys)
-                    notice = ("Measured ${seq.size} frames. Typical: FWHM %.2f px, b/a %.2f, %.0f stars. Flagged %d and left them out of the stack (shown in red). " +
+                val r = reflag(session)
+                if (r != null) {
+                    notice = ("Measured ${seq.size} frames. Typical: FWHM %.2f px, b/a %.2f, %.0f stars. ${strictness.label}: flagged %d and left them out of the stack (shown in red). " +
                         "Your files are not touched. Check them, and press B or Put all back for any you want to keep.")
                         .format(r.medianFwhm, r.medianRoundness, r.medianStars, r.reasons.size) + problems
                 } else {
@@ -468,7 +506,7 @@ class AppState {
     fun saveCsv(session: Session, file: File) {
         val seq = sequence(session)
         if (seq.isEmpty()) { error = "Analyse the frames first."; return }
-        file.writeText(SequenceFlagger.csv(seq, SequenceFlagger.flag(seq)))
+        file.writeText(SequenceFlagger.csv(seq, SequenceFlagger.flag(seq, strictness.thresholds)))
         notice = "Saved ${file.name}."
     }
 

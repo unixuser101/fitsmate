@@ -47,7 +47,18 @@ fun main(args: Array<String>) {
                 while (state.analysing != null) delay(200)
                 println("NOTICE: ${state.notice} ERROR: ${state.error}")
                 println("METRICS: ${state.metrics.size} FLAGGED: ${state.flagReasons.keys.map { it.substringAfterLast('/') }}")
-                val folderOk = s.kind == app.fitsmate.core.SessionKind.ASTRO && state.metrics.size == 16
+                val noticeOk = state.notice?.contains("%") == false
+                val counts = app.fitsmate.core.SequenceFlagger.Strictness.entries.associateWith { st ->
+                    state.changeStrictness(s, st); state.stackFrames(s).size
+                }
+                println("STRICTNESS (subs kept): $counts")
+                state.changeStrictness(s, app.fitsmate.core.SequenceFlagger.Strictness.RUTHLESS)
+                state.notice = null
+                shot("plain-2b-ruthless")
+                state.changeStrictness(s, app.fitsmate.core.SequenceFlagger.Strictness.MEDIUM)
+                val strictOk = counts.values.toList().let { it[0] >= it[1] && it[1] >= it[2] }
+                val folderOk = s.kind == app.fitsmate.core.SessionKind.ASTRO && state.metrics.size == 16 && noticeOk && strictOk
+                println("NOTICE OK: $noticeOk STRICT OK: $strictOk")
                 shot("plain-2-analysed")
                 state.notice = null
                 shot("plain-3-review")

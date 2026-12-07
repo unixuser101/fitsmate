@@ -358,6 +358,7 @@ fun DetailScreen(state: AppState, session: Session) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReviewScreen(state: AppState, session: Session, index: Int) {
     val frames = session.lightFrames.sortedBy { it.name }
@@ -386,6 +387,15 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
             Text("  Analysed ${a.first} of ${a.second}")
             TextButton(onClick = { state.stopAnalysing() }) { Text("Stop") }
         } else OutlinedButton(onClick = { state.analyse(session) }) { Text("Analyse all ${frames.size} subs") }
+        Spacer(Modifier.width(8.dp))
+        for (st in app.fitsmate.core.SequenceFlagger.Strictness.entries) {
+            androidx.compose.foundation.TooltipArea(tooltip = {
+                Surface(tonalElevation = 4.dp, shape = MaterialTheme.shapes.small) { Text(st.describe, Modifier.padding(8.dp).width(320.dp), style = MaterialTheme.typography.bodySmall) }
+            }) {
+                FilterChip(selected = state.strictness == st, onClick = { state.changeStrictness(session, st) }, enabled = a == null,
+                    label = { Text(st.label) }, modifier = Modifier.padding(horizontal = 2.dp))
+            }
+        }
         Spacer(Modifier.width(8.dp))
         Button(onClick = { state.openStack(session) }, enabled = a == null && frames.size - marked >= 2) { Text("Stack ${frames.size - marked} subs") }
         TextButton(onClick = { pickSaveFile("Save report", "FitsMate frames - ${session.title}.csv")?.let { state.saveCsv(session, it) } }) { Text("Save CSV") }
