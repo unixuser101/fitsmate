@@ -67,7 +67,7 @@ fun main(args: Array<String>) {
                 state.screen = Screen.Connect
                 state.openFiles(listOf(File(lights, "sub_03.fits")))
                 shot("plain-4-files")
-                state.analyseFiles(lights.listFiles()!!.sortedBy { it.name })
+                state.analyseFiles(lights.listFiles()!!.filter { it.extension == "fits" }.sortedBy { it.name })
                 delay(800)
                 while (state.analysing != null || state.busy) delay(200)
                 println("FILES NOTICE: ${state.notice} ERROR: ${state.error} METRICS: ${state.metrics.size}")
@@ -79,7 +79,7 @@ fun main(args: Array<String>) {
                 s2.lightFrames.take(3).forEach { if (it.path !in state.badFrames) state.toggleBad(it.path) }
                 val leftOut = state.stackFrames(s2).size
                 state.putAllBack(s2)
-                val putBackOk = leftOut == 13 && state.stackFrames(s2).size == 16 && lights.listFiles()!!.count { it.isFile } == 16
+                val putBackOk = leftOut == 13 && state.stackFrames(s2).size == 16 && lights.listFiles()!!.count { it.isFile && it.extension == "fits" } == 16
                 println("PUT BACK CHECK: leftOut=$leftOut after=${state.stackFrames(s2).size} ok=$putBackOk")
                 // Removing a left-out frame from a PC folder must not delete it for good.
                 val victim = s2.lightFrames.sortedBy { it.name }.first()
@@ -138,10 +138,28 @@ fun main(args: Array<String>) {
                     shot("plain-7b-stack-checks")
                 }
                 println("SET CHECKS OK: $checksOk")
+                // Reopening the folder reuses the saved results: nothing is measured again.
+                var savedOk = false
+                if (first != null) {
+                    val saved = schemeRoot.walkTopDown().filter { it.name == app.fitsmate.core.AnalysisCache.FILE_NAME }.toList()
+                    val handSub = first.lightFrames.sortedBy { it.name }.first { it.path !in state.badFrames }.path
+                    state.toggleBad(handSub)
+                    state.openLocal(schemeRoot)
+                    delay(300)
+                    while (state.busy) delay(200)
+                    val again = state.sessions.filter { it.kind == app.fitsmate.core.SessionKind.ASTRO }
+                    val a0 = again.first { it.path == first.path }
+                    state.openStack(a0, state.otherNights(a0))
+                    val restored = state.stackSessions(a0).map { state.setChecks[it.path]?.measured }
+                    println("SAVED ANALYSIS: files=${saved.map { it.parentFile.name }} restored=$restored handLeftOut=${handSub in state.badFrames} measuring=${state.analysing}")
+                    savedOk = saved.size == 2 && restored.all { it == 8 } && handSub in state.badFrames && state.analysing == null
+                    shot("plain-7c-restored")
+                }
+                println("SAVED ANALYSIS OK: $savedOk")
                 state.screen = Screen.Connect
                 shot("plain-8-start")
                 println("SCHEME CHECK: $schemeOk")
-                val ok = folderOk && filesOk && removeOk && putBackOk && nightsOk && schemeOk && checksOk
+                val ok = folderOk && filesOk && removeOk && putBackOk && nightsOk && schemeOk && checksOk && savedOk
                 println(if (ok) "PLAIN FOLDER CHECK: OK" else "PLAIN FOLDER CHECK: FAILED")
                 exitProcess(if (ok) 0 else 1)
             }

@@ -13,6 +13,7 @@ import app.fitsmate.core.DwarfNames
 import app.fitsmate.core.FileScopeClient
 import app.fitsmate.core.Fits
 import app.fitsmate.core.FitsHeader
+import app.fitsmate.core.AnalysisCache
 import app.fitsmate.core.FrameAnalyzer
 import app.fitsmate.core.FrameMetrics
 import app.fitsmate.core.FtpScopeClient
@@ -117,6 +118,8 @@ class AppState {
     var badFrames by mutableStateOf(prefs.getProperty("badFrames", "").split('\n').filter { it.isNotBlank() }.toSet())
     /** Subs left out by the analysis (not by hand), so a stricter or gentler setting can redo them. */
     private var autoFlagged = prefs.getProperty("autoFlagged", "").split('\n').filter { it.isNotBlank() }.toSet()
+    /** Subs the analysis flagged but that were put back by hand, so re-flagging leaves them in. */
+    private var keptFrames = prefs.getProperty("keptFrames", "").split('\n').filter { it.isNotBlank() }.toSet()
     var strictness by mutableStateOf(runCatching { SequenceFlagger.Strictness.valueOf(prefs.getProperty("strictness", "MEDIUM")) }.getOrDefault(SequenceFlagger.Strictness.MEDIUM))
     val metrics = mutableStateMapOf<String, FrameMetrics>()
     val flagReasons = mutableStateMapOf<String, List<String>>()
@@ -233,12 +236,14 @@ class AppState {
             }
         }
         prefs.setProperty("host", host); savePrefs()
+        forgetAnalysis()
         sourceName = "${brand} at $host"
         rescan(Screen.Sessions)
     }
 
     fun openLocal(dir: File) = task {
         io { runBlocking { lock.withLock { client?.close(); client = FileScopeClient(dir) } } }
+        forgetAnalysis()
         prefs.setProperty("lastFolder", dir.path); savePrefs()
         sourceName = dir.path
         rescan(Screen.Sessions)
@@ -274,6 +279,7 @@ class AppState {
             RemoteEntry("/$rel", false, f.length(), f.lastModified())
         }
         io { runBlocking { lock.withLock { client?.close(); client = FileScopeClient(root) } } }
+        forgetAnalysis()
         sourceName = root.path
         val name = root.name.ifEmpty { root.path }
         val session = SessionScanner.refine(Session("/", SessionKind.OTHER, app.fitsmate.core.FolderInfo(), entries)).let { s ->
@@ -409,8 +415,77 @@ class AppState {
     }
 
     fun toggleBad(path: String) {
-        setAuto(autoFlagged - path) // a choice made by hand stays until the next analysis
-        setBad(if (path in badFrames) badFrames - path else badFrames + path)
+        setAuto(autoFlagged - path) // a choice made by hand stays, whatever the strictness
+        if (path in badFrames) { setBad(badFrames - path); setKept(keptFrames + path) }
+        else { setBad(badFrames + path); setKept(keptFrames - path) }
+        saveAnalysis(listOf(path))
+    }
+
+    private fun setKept(set: Set<String>) {
+        keptFrames = set
+        prefs.setProperty("keptFrames", set.joinToString("\n")); savePrefs()
+    }
+
+    /** Another folder or telescope: paths are relative to it, so earlier numbers no longer apply. */
+    private fun forgetAnalysis() {
+        analyseJob?.cancel()
+        metrics.clear(); flagReasons.clear(); setChecks.clear()
+    }
+
+    /**
+     * Loads the results saved beside [session]'s subs (see [AnalysisCache]) for the subs that are
+     * unchanged since, with the choices made by hand. Returns how many subs it found numbers for.
+     */
+    private fun loadSaved(session: Session): Int {
+        val c = client as? FileScopeClient ?: return 0
+        var n = 0
+        val bad = badFrames.toMutableSet(); val kept = keptFrames.toMutableSet(); val auto = autoFlagged.toMutableSet()
+        session.lightFrames.groupBy { c.fileOf(it.path).parentFile }.forEach { (dir, frames) ->
+            val saved = runCatching { AnalysisCache.read(dir) }.getOrDefault(emptyMap())
+            if (saved.isEmpty()) return@forEach
+            for (f in frames) {
+                val e = saved[f.name] ?: continue
+                if (!e.matches(c.fileOf(f.path))) continue
+                e.metrics?.let { metrics[f.path] = it; n++ }
+                // The saved file is the record for this folder: its choices win over old settings.
+                auto.remove(f.path)
+                when (e.choice) {
+                    AnalysisCache.Choice.LEFT_OUT -> { bad += f.path; kept -= f.path }
+                    AnalysisCache.Choice.KEPT -> { bad -= f.path; kept += f.path }
+                    AnalysisCache.Choice.NONE -> { bad -= f.path; kept -= f.path }
+                }
+            }
+        }
+        if (bad != badFrames) setBad(bad)
+        if (kept != keptFrames) setKept(kept)
+        if (auto != autoFlagged) setAuto(auto)
+        return n
+    }
+
+    /** Saves the numbers and hand choices for [paths] beside the subs, if the folder is writable. */
+    private fun saveAnalysis(paths: Collection<String>) {
+        val c = client as? FileScopeClient ?: return
+        paths.map { c.fileOf(it) to it }.filter { it.first.isFile }.groupBy { it.first.parentFile }.forEach { (dir, files) ->
+            AnalysisCache.write(dir, files.map { (f, p) ->
+                val choice = when {
+                    p in badFrames && p !in autoFlagged -> AnalysisCache.Choice.LEFT_OUT
+                    p in keptFrames -> AnalysisCache.Choice.KEPT
+                    else -> AnalysisCache.Choice.NONE
+                }
+                AnalysisCache.Entry(f.name, f.length(), f.lastModified(), metrics[p], choice)
+            })
+        }
+    }
+
+    /**
+     * Shows a set's saved analysis without measuring anything: the red marks in the reviewer and
+     * the summary on the Stack screen. Does nothing for a set that was never analysed.
+     */
+    fun restore(session: Session) {
+        if (session.path in setChecks || loadSaved(session) == 0) return
+        val r = reflag(session)
+        val frames = session.lightFrames
+        setChecks[session.path] = SetCheck(sequence(session).size, frames.size, frames.count { it.path in badFrames }, 0, null, r)
     }
 
     private fun setAuto(set: Set<String>) {
@@ -431,7 +506,7 @@ class AppState {
         flagReasons.putAll(r.reasons)
         val previousAuto = autoFlagged.filter { it in paths }.toSet()
         val manual = badFrames.filter { it in paths && it !in previousAuto }.toSet()
-        val newAuto = r.reasons.keys - manual
+        val newAuto = r.reasons.keys - manual - keptFrames
         setBad(badFrames - previousAuto + newAuto)
         setAuto(autoFlagged - previousAuto + newAuto)
         return r
@@ -459,8 +534,10 @@ class AppState {
 
     fun putAllBack(session: Session) {
         val paths = session.lightFrames.map { it.path }.toSet()
+        setKept(keptFrames + (badFrames intersect paths))
         setAuto(autoFlagged - paths)
         setBad(badFrames - paths)
+        saveAnalysis(paths)
     }
 
     /** Opens the frame reviewer on [session] and starts measuring every sub straight away. */
@@ -521,6 +598,7 @@ class AppState {
         val frames = session.lightFrames.sortedBy { it.name }
         var failed = 0
         var firstProblem: String? = null
+        loadSaved(session)
         val todo = frames.filter { it.path !in metrics }
         var done = frames.size - todo.size
         analysing = done to frames.size
@@ -557,6 +635,7 @@ class AppState {
             }
         }
         val r = reflag(session)
+        withContext(Dispatchers.IO) { saveAnalysis(frames.map { it.path }) }
         val check = SetCheck(sequence(session).size, frames.size, frames.count { it.path in badFrames }, failed, firstProblem, r)
         setChecks[session.path] = check
         return check
@@ -637,6 +716,7 @@ class AppState {
 
     fun openStack(s: Session, with: Collection<Session> = emptyList()) {
         if (!stack.running) { stack = StackJob(); stackExtra = with.map { it.path }.toSet() - s.path; stackFolders = emptyList() }
+        (listOf(s) + lightSets(s)).forEach(::restore)
         screen = Screen.Stack(s)
     }
 
