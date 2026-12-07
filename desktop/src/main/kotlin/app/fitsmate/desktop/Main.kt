@@ -57,6 +57,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -79,6 +81,8 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import app.fitsmate.core.DwarfNames
+import app.fitsmate.core.FileKind
+import app.fitsmate.core.fileKindOf
 import app.fitsmate.core.RemoteEntry
 import app.fitsmate.core.Session
 import app.fitsmate.core.SessionKind
@@ -99,10 +103,13 @@ fun main(args: Array<String>) = application {
         icon = runCatching { painterResource("icon.png") }.getOrNull(),
     ) {
         MaterialTheme(colorScheme = darkColorScheme()) {
-            Surface(Modifier.fillMaxSize()) { App(state) }
+            Surface(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalExit provides ::exitApplication) { App(state) } }
         }
     }
 }
+
+/** Closes the app; the update script waits for this before installing. */
+val LocalExit = staticCompositionLocalOf<() -> Unit> { { kotlin.system.exitProcess(0) } }
 
 /** Swing folder picker; returns null if cancelled. */
 fun pickFolder(title: String, start: File? = null): File? {
@@ -141,9 +148,19 @@ fun formatBytes(b: Long): String = when {
 fun App(state: AppState) {
     Column(Modifier.fillMaxSize()) {
         state.update?.let { n ->
+            val exit = LocalExit.current
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("FitsMate build $n is available (you have ${BuildInfo.BUILD}).", Modifier.weight(1f))
-                TextButton(onClick = { state.openDownloadPage() }) { Text("Download") }
+                val p = state.updating
+                if (p != null) {
+                    Text(if (p < 1f) "Downloading build $n… ${(p * 100).toInt()}%" else "Installing build $n. FitsMate will restart.", Modifier.weight(1f))
+                    LinearProgressIndicator(progress = { p }, modifier = Modifier.width(200.dp))
+                } else {
+                    Text("FitsMate build $n is available (you have ${BuildInfo.BUILD}).", Modifier.weight(1f))
+                    if (state.canSelfUpdate) {
+                        Button(onClick = { state.updateNow(exit) }) { Text("Update now") }
+                        TextButton(onClick = { state.openDownloadPage() }) { Text("What's new") }
+                    } else TextButton(onClick = { state.openDownloadPage() }) { Text("Download") }
+                }
             }
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -208,7 +225,10 @@ fun ConnectScreen(state: AppState) {
             state.lastFolder?.let { f -> TextButton(onClick = { state.openLocal(f) }) { Text("Reopen ${f.path}") } }
             OutlinedButton(onClick = { state.openFiles(pickFitsFiles(state.lastFileFolder)) }) { Text("Open FITS files…") }
             Spacer(Modifier.height(16.dp))
-            Text("Build ${BuildInfo.BUILD}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Build ${BuildInfo.BUILD}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { state.checkForUpdate(manual = true) }) { Text("Check for update") }
+            }
         }
     }
 }
@@ -321,7 +341,8 @@ fun DetailScreen(state: AppState, session: Session) {
                 if (session.kind == SessionKind.ASTRO) Text(dark?.let { "Matching dark: $it" } ?: "Matching dark: none found for these settings.", style = MaterialTheme.typography.bodySmall)
                 if (session.lightFrames.isNotEmpty()) {
                     val marked = session.lightFrames.count { it.path in state.badFrames }
-                    Button(onClick = { state.screen = Screen.Review(session, 0) }) { Text("Review ${session.lightFrames.size} light frames" + if (marked > 0) " ($marked marked bad)" else "") }
+                    Button(onClick = { state.reviewAndAnalyse(session) }) { Text("Find bad subs: analyse ${session.lightFrames.size} light frames") }
+                    OutlinedButton(onClick = { state.screen = Screen.Review(session, 0) }) { Text("Review ${session.lightFrames.size} light frames" + if (marked > 0) " ($marked marked bad)" else "") }
                     OutlinedButton(onClick = { state.openStack(session) }, enabled = state.stackFrames(session).size >= 2) { Text("Stack ${state.stackFrames(session).size} good frames") }
                 }
                 OutlinedButton(onClick = { state.selected = setOf(session.path); pickFolder("Copy to…", state.lastDestination)?.let { state.copySelected(it, false) } }) { Text("Copy this session to a folder…") }
@@ -356,8 +377,11 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
     )
     Page("${session.title}: frame ${i + 1} of ${frames.size}", state, actions = {
         val a = state.analysing
-        if (a != null) { Text("Analysing ${a.first + 1}/${a.second}"); TextButton(onClick = { state.stopAnalysing() }) { Text("Stop") } }
-        else TextButton(onClick = { state.analyse(session) }) { Text("Analyse all") }
+        if (a != null) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Text("  Analysing ${a.first + 1} of ${a.second}")
+            TextButton(onClick = { state.stopAnalysing() }) { Text("Stop") }
+        } else Button(onClick = { state.analyse(session) }) { Text("Analyse all ${frames.size} subs") }
         TextButton(onClick = { pickSaveFile("Save report", "FitsMate frames - ${session.title}.csv")?.let { state.saveCsv(session, it) } }) { Text("Save CSV") }
         TextButton(onClick = { confirm = true }, enabled = marked > 0) { Text("Delete $marked marked") }
     }) { mod ->
@@ -414,6 +438,11 @@ fun FilesScreen(state: AppState, files: List<File>, index: Int) {
     LaunchedEffect(Unit) { focus.requestFocus() }
     val title = if (files.size > 1) "${file.name} (${i + 1} of ${files.size})" else file.name
     Page(title, state, actions = {
+        if (files.size >= 2) Button(onClick = { state.analyseFiles(files) }, enabled = !state.busy) { Text("Analyse these ${files.size} subs") }
+        else {
+            val siblings = remember(file.path) { file.absoluteFile.parentFile?.listFiles { f -> f.isFile && fileKindOf(f.name) == FileKind.FITS }.orEmpty().sortedBy { it.name } }
+            if (siblings.size >= 2) Button(onClick = { state.analyseFiles(siblings) }, enabled = !state.busy) { Text("Analyse all ${siblings.size} subs in this folder") }
+        }
         TextButton(onClick = { showHeader = !showHeader }) { Text(if (showHeader) "Image" else "FITS header") }
         TextButton(onClick = { state.openFiles(pickFitsFiles(file.parentFile)) }) { Text("Open…") }
     }) { mod ->

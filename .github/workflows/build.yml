@@ -45,6 +45,23 @@ jobs:
       - name: Zip it
         shell: pwsh
         run: Compress-Archive -Path desktop/build/compose/binaries/main/app/FitsMate -DestinationPath FitsMate-windows.zip
+      - name: Check the no-install update (applies the latest release over a copy of this build)
+        shell: pwsh
+        run: |
+          $t = Join-Path $env:RUNNER_TEMP "FitsMateTest"
+          Copy-Item -Recurse desktop/build/compose/binaries/main/app/FitsMate $t
+          "old" | Out-File (Join-Path $t "marker.txt")
+          ./gradlew :desktop:updaterCheck "-PappDir=$t" "-PexpectFile=$(Join-Path $env:RUNNER_TEMP 'expect.txt')"
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep 2
+            if (-not (Test-Path (Join-Path $t "marker.txt")) -and (Test-Path (Join-Path $t "FitsMate.exe"))) { $ok = $true; break }
+          }
+          Start-Sleep 5
+          $restarted = Get-Process FitsMate -ErrorAction SilentlyContinue
+          Write-Host "Update applied: $ok; FitsMate restarted: $([bool]$restarted)"
+          $restarted | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not $ok -or -not $restarted) { Write-Error "The self-update did not apply or restart"; exit 1 }
       - name: Build the installer
         continue-on-error: true
         shell: bash
@@ -72,6 +89,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Run the desktop app on demo data
         run: xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demo --stacktrace | tee demo.log
+      - name: Analyse subs in a folder the user named, and from Open FITS files
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demoPlainFolder --stacktrace | tee -a demo.log
       - name: Collect screenshots
         run: |
           mkdir shots

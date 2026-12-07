@@ -31,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -99,6 +100,9 @@ class AppState {
     var scanProgress by mutableStateOf<Float?>(null)
     var scanResults by mutableStateOf<List<ScopeFinder.Found>?>(null)
     var update by mutableStateOf<Int?>(null)
+    private var latestRelease: Updater.Release? = null
+    /** Download progress while updating, 0..1; null when not updating. */
+    var updating by mutableStateOf<Float?>(null)
     var copyJob by mutableStateOf<CopyJob?>(null)
     var badFrames by mutableStateOf(prefs.getProperty("badFrames", "").split('\n').filter { it.isNotBlank() }.toSet())
     val metrics = mutableStateMapOf<String, FrameMetrics>()
@@ -130,18 +134,39 @@ class AppState {
 
     // ---- Connecting ----
 
-    fun checkForUpdate() {
+    /** Checks GitHub for a newer build; [manual] also says so when this one is the latest. */
+    fun checkForUpdate(manual: Boolean = false) {
         scope.launch {
-            val latest = io {
-                runCatching {
-                    val c = URI("https://api.github.com/repos/${BuildInfo.REPO}/releases/tags/latest").toURL().openConnection() as java.net.HttpURLConnection
-                    c.setRequestProperty("Accept", "application/vnd.github+json")
-                    c.connectTimeout = 8000; c.readTimeout = 8000
-                    val body = c.inputStream.bufferedReader().readText()
-                    Regex("build: ?(\\d+)").find(org.json.JSONObject(body).optString("body"))?.groupValues?.get(1)?.toInt()
-                }.getOrNull()
+            val r = io { runCatching { Updater.latest() } }
+            r.getOrNull()?.let { latestRelease = it }
+            val latest = r.getOrNull()?.build
+            when {
+                latest != null && latest > BuildInfo.BUILD -> update = latest
+                !manual -> {}
+                r.isFailure -> error = "Couldn't check for updates: ${r.exceptionOrNull()?.message}"
+                else -> notice = "You have the latest build (${BuildInfo.BUILD})."
             }
-            if (latest != null && latest > BuildInfo.BUILD) update = latest
+        }
+    }
+
+    val canSelfUpdate get() = Updater.canSelfUpdate
+
+    /** Downloads and installs the new build, then closes so it can restart as the new version. */
+    fun updateNow(exit: () -> Unit) {
+        val r = latestRelease ?: return openDownloadPage()
+        if (!Updater.canSelfUpdate) return openDownloadPage()
+        if (stack.running) { error = "Wait for the stack to finish, then update."; return }
+        updating = 0f
+        scope.launch {
+            try {
+                io { Updater.downloadAndApply(r) { p -> scope.launch { updating = p } } }
+                updating = 1f
+                delay(1500)
+                exit()
+            } catch (e: Exception) {
+                updating = null
+                error = "Update failed: ${e.message ?: e}. You can download it instead."
+            }
         }
     }
 
@@ -204,6 +229,16 @@ class AppState {
         prefs.setProperty("lastFolder", dir.path); savePrefs()
         sourceName = dir.path
         rescan(Screen.Sessions)
+        showLightsIfAny()
+    }
+
+    /** Lights filter when there are light frames, else everything, so a folder never looks empty. */
+    private fun showLightsIfAny() {
+        val lights = sessions.filter { it.kind == SessionKind.ASTRO || it.kind == SessionKind.RESTACK }
+        filter = if (lights.isNotEmpty()) "Lights" else "All"
+        // One folder of subs: go straight to it.
+        val withSubs = sessions.filter { it.lightFrames.isNotEmpty() }
+        if (withSubs.size == 1) screen = Screen.Detail(withSubs.first())
     }
 
     /** Shows single FITS files without opening a telescope or a whole folder. */
@@ -213,6 +248,33 @@ class AppState {
         ok.first().parentFile?.let { prefs.setProperty("lastFileFolder", it.path); savePrefs() }
         val back = (screen as? Screen.Files)?.back ?: screen
         screen = Screen.Files(ok, 0, back)
+    }
+
+    /**
+     * Treats FITS files opened one by one as a session, so the reviewer can measure and flag them.
+     * Uses the folder they share as the source; frames are read in place, never copied.
+     */
+    fun analyseFiles(files: List<File>) = task {
+        val root = commonFolder(files) ?: throw IOException("These files are on different drives. Open them from one folder.")
+        val entries = files.map { f ->
+            val rel = root.toPath().relativize(f.absoluteFile.toPath()).joinToString("/")
+            RemoteEntry("/$rel", false, f.length(), f.lastModified())
+        }
+        io { runBlocking { lock.withLock { client?.close(); client = FileScopeClient(root) } } }
+        sourceName = root.path
+        val name = root.name.ifEmpty { root.path }
+        val session = SessionScanner.refine(Session("/", SessionKind.OTHER, app.fitsmate.core.FolderInfo(), entries)).let { s ->
+            if (s.info.target == null) s.copy(info = s.info.copy(target = name)) else s
+        }
+        if (session.lightFrames.size < 2) throw IOException("Pick at least two light frames to compare.")
+        sessions = listOf(session)
+        reviewAndAnalyse(session)
+    }
+
+    private fun commonFolder(files: List<File>): File? {
+        var dir: File? = files.firstOrNull()?.absoluteFile?.parentFile ?: return null
+        while (dir != null && files.any { !it.absoluteFile.toPath().startsWith(dir!!.toPath()) }) dir = dir.parentFile
+        return dir
     }
 
     fun showFile(index: Int) {
@@ -330,28 +392,47 @@ class AppState {
 
     fun toggleBad(path: String) = setBad(if (path in badFrames) badFrames - path else badFrames + path)
 
+    /** Opens the frame reviewer on [session] and starts measuring every sub straight away. */
+    fun reviewAndAnalyse(session: Session) {
+        screen = Screen.Review(session, 0)
+        analyse(session)
+    }
+
     fun analyse(session: Session) {
         analyseJob?.cancel()
         analyseJob = scope.launch {
             val frames = session.lightFrames.sortedBy { it.name }
+            var failed = 0
+            var firstProblem: String? = null
             try {
                 frames.forEachIndexed { i, f ->
                     analysing = i to frames.size
                     if (f.path !in metrics) {
-                        val m = runCatching {
+                        try {
                             val file = local(f)
-                            withContext(Dispatchers.Default) { FrameAnalyzer().analyze(file.inputStream().buffered().use { Fits.readLuminance(it) }) }
-                        }.getOrNull()
-                        if (m != null) metrics[f.path] = m
+                            val m = withContext(Dispatchers.Default) { FrameAnalyzer().analyze(file.inputStream().buffered(1 shl 16).use { Fits.readLuminance(it) }) }
+                            metrics[f.path] = m
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            failed++
+                            if (firstProblem == null) firstProblem = "${f.name}: " + when (e) {
+                                is OutOfMemoryError -> "ran out of memory"
+                                else -> e.message ?: e.toString()
+                            }
+                        }
                     }
                 }
                 val seq = sequence(session)
+                val problems = if (failed > 0) "\n\nCould not measure $failed of ${frames.size} frames. First problem: $firstProblem" else ""
                 if (seq.isNotEmpty()) {
                     val r = SequenceFlagger.flag(seq)
                     flagReasons.putAll(r.reasons)
                     setBad(badFrames + r.reasons.keys)
-                    notice = "Measured ${seq.size} frames. Typical: FWHM %.2f px, b/a %.2f, %.0f stars. Flagged %d as bad (marked in red); check them before deleting."
-                        .format(r.medianFwhm, r.medianRoundness, r.medianStars, r.reasons.size)
+                    notice = ("Measured ${seq.size} frames. Typical: FWHM %.2f px, b/a %.2f, %.0f stars. Flagged %d as bad (marked in red); check them before deleting."
+                        .format(r.medianFwhm, r.medianRoundness, r.medianStars, r.reasons.size)) + problems
+                } else {
+                    error = "None of the ${frames.size} frames could be measured.$problems"
                 }
             } finally {
                 analysing = null

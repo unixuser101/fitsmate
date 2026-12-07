@@ -31,7 +31,7 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
         // everything under it, so selecting it copies the raw frames, stack, JPG and JSON together.
         if (isCaptureFolder(name)) {
             val files = collectFiles(dir, depth)
-            if (files.isNotEmpty()) out += Session(dir, kindOf(dir), DwarfNames.parse(name), files)
+            if (files.isNotEmpty()) out += refine(Session(dir, kindOf(dir), DwarfNames.parse(name), files))
             return
         }
         val entries = client.list(dir)
@@ -40,7 +40,7 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
         if (files.isNotEmpty()) {
             val collected = files.toMutableList()
             thumbDirs.forEach { td -> collected += client.list(td.path).filter { !it.isDirectory } }
-            out += Session(dir, kindOf(dir), DwarfNames.parse(name), collected)
+            out += refine(Session(dir, kindOf(dir), DwarfNames.parse(name), collected))
         }
         if (depth < maxDepth) {
             for (d in dirs) if (d !in thumbDirs) walk(d.path, depth + 1, out)
@@ -81,6 +81,28 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
     }
 
     companion object {
+        private val CALIBRATION_NAME = Regex("""(^|[^a-z])(darks?|flats?|bias(es)?|offsets?|calib[a-z]*)([^a-z]|$)""", RegexOption.IGNORE_CASE)
+
+        /**
+         * A folder the user made (e.g. `D:\Astro\M31\lights`) has no DWARF or Seestar name, so
+         * [kindOf] can't tell it holds light frames. If it has raw FITS subs and its name doesn't
+         * say calibration, treat it as a capture session so it shows under Lights and can be
+         * reviewed, analysed and stacked. The target comes from the sub names when they have one.
+         */
+        fun refine(s: Session): Session {
+            if (s.kind != SessionKind.OTHER || CALIBRATION_NAME.containsMatchIn(s.path.substringAfterLast('/'))) return s
+            val lights = s.lightFrames
+            if (lights.isEmpty()) return s
+            val frames = lights.mapNotNull { DwarfNames.parseFrame(it.name) }
+            val info = if (s.info.target != null) s.info else s.info.copy(
+                target = frames.firstOrNull()?.target ?: s.path.trimEnd('/').substringAfterLast('/').ifEmpty { null },
+                exposureSeconds = s.info.exposureSeconds ?: frames.firstOrNull()?.exposureSeconds,
+                gain = s.info.gain ?: frames.firstOrNull()?.gain,
+                takenAt = s.info.takenAt ?: frames.mapNotNull { it.takenAt }.minOrNull(),
+            )
+            return s.copy(kind = SessionKind.ASTRO, info = info)
+        }
+
         private val SEESTAR_TIME = Regex("""_(\d{8})-(\d{6})""")
 
         fun isCaptureFolder(name: String): Boolean =
