@@ -51,7 +51,7 @@ sealed interface Screen {
     data object Connect : Screen
     data object Sessions : Screen
     data class Detail(val session: Session) : Screen
-    data class Review(val session: Session, val index: Int) : Screen
+    data class Review(val session: Session, val index: Int, val back: Screen? = null) : Screen
     data class Stack(val session: Session) : Screen
     /** FITS files opened one by one (Open FITS files…, or "Open with" from Explorer). */
     data class Files(val files: List<File>, val index: Int, val back: Screen) : Screen
@@ -442,6 +442,19 @@ class AppState {
         strictness = s
         prefs.setProperty("strictness", s.name); savePrefs()
         reflag(session)
+        refreshCheck(session)
+    }
+
+    /** Re-flags every analysed set going into the stack at the current strictness. */
+    fun changeStrictnessForStack(sets: List<Session>, st: SequenceFlagger.Strictness) {
+        strictness = st
+        prefs.setProperty("strictness", st.name); savePrefs()
+        for (s in sets) if (s.path in setChecks) { reflag(s); refreshCheck(s) }
+    }
+
+    private fun refreshCheck(session: Session) {
+        val old = setChecks[session.path] ?: return
+        setChecks[session.path] = old.copy(leftOut = session.lightFrames.count { it.path in badFrames }, result = SequenceFlagger.flag(sequence(session), strictness.thresholds).takeIf { sequence(session).isNotEmpty() })
     }
 
     fun putAllBack(session: Session) {
@@ -456,62 +469,97 @@ class AppState {
         analyse(session)
     }
 
+    /** What one set's analysis found, for the summary before stacking. */
+    data class SetCheck(val measured: Int, val total: Int, val leftOut: Int, val failed: Int, val firstProblem: String?, val result: SequenceFlagger.Result?)
+
+    /** The last analysis of each set (session path), shown on the Stack screen. */
+    val setChecks = mutableStateMapOf<String, SetCheck>()
+    /** While several sets are analysed: which one (1-based) of how many. */
+    var analysingSet by mutableStateOf<Pair<Int, Int>?>(null)
+
     fun analyse(session: Session) {
         analyseJob?.cancel()
         analyseJob = scope.launch {
-            val frames = session.lightFrames.sortedBy { it.name }
-            var failed = 0
-            var firstProblem: String? = null
             try {
-                val todo = frames.filter { it.path !in metrics }
-                var done = frames.size - todo.size
-                analysing = done to frames.size
-                // One sub per core at a time. Each needs a few arrays the size of the frame, so
-                // the heap caps the count too (about 250 MB each, enough for 4K colour subs).
-                val cores = Runtime.getRuntime().availableProcessors()
-                val byMemory = (Runtime.getRuntime().maxMemory() / (250L shl 20)).toInt()
-                val workers = minOf(cores, byMemory, todo.size).coerceAtLeast(1)
-                val queue = kotlinx.coroutines.channels.Channel<RemoteEntry>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-                todo.forEach { queue.trySend(it) }
-                queue.close()
-                kotlinx.coroutines.coroutineScope {
-                    repeat(workers) {
-                        launch(Dispatchers.Default) {
-                            for (f in queue) {
-                                val result = try {
-                                    val file = local(f)
-                                    Result.success(FrameAnalyzer().analyze(file.inputStream().buffered(1 shl 16).use { Fits.readLuminance(it) }))
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (e: Throwable) {
-                                    Result.failure(e)
-                                }
-                                withContext(Dispatchers.Main) {
-                                    result.onSuccess { metrics[f.path] = it }.onFailure { e ->
-                                        failed++
-                                        if (firstProblem == null) firstProblem = "${f.name}: " + if (e is OutOfMemoryError) "ran out of memory" else e.message ?: e.toString()
-                                    }
-                                    done++
-                                    analysing = done to frames.size
-                                }
-                            }
-                        }
-                    }
-                }
-                val seq = sequence(session)
-                val problems = if (failed > 0) "\n\nCould not measure $failed of ${frames.size} frames. First problem: $firstProblem" else ""
-                val r = reflag(session)
+                val c = measure(session)
+                val r = c.result
+                val problems = if (c.failed > 0) "\n\nCould not measure ${c.failed} of ${c.total} frames. First problem: ${c.firstProblem}" else ""
                 if (r != null) {
-                    notice = ("Measured ${seq.size} frames. Typical: FWHM %.2f px, b/a %.2f, %.0f stars. ${strictness.label}: flagged %d and left them out of the stack (shown in red). " +
+                    notice = ("Measured ${c.measured} frames. Typical: FWHM %.2f px, b/a %.2f, %.0f stars. ${strictness.label}: flagged %d and left them out of the stack (shown in red). " +
                         "Your files are not touched. Check them, and press B or Put all back for any you want to keep.")
                         .format(r.medianFwhm, r.medianRoundness, r.medianStars, r.reasons.size) + problems
                 } else {
-                    error = "None of the ${frames.size} frames could be measured.$problems"
+                    error = "None of the ${c.total} frames could be measured.$problems"
                 }
             } finally {
                 analysing = null
             }
         }
+    }
+
+    /**
+     * Analyses every set going into a stack, one after another. Each set (a night on one scope)
+     * is judged against itself, since FWHM and star counts differ between scopes and nights.
+     */
+    fun analyseSets(sets: List<Session>) {
+        analyseJob?.cancel()
+        analyseJob = scope.launch {
+            try {
+                sets.forEachIndexed { i, s ->
+                    analysingSet = (i + 1) to sets.size
+                    measure(s)
+                }
+            } finally {
+                analysing = null
+                analysingSet = null
+            }
+        }
+    }
+
+    /** Measures the set's unmeasured subs on every core, then flags at the current strictness. */
+    private suspend fun measure(session: Session): SetCheck {
+        val frames = session.lightFrames.sortedBy { it.name }
+        var failed = 0
+        var firstProblem: String? = null
+        val todo = frames.filter { it.path !in metrics }
+        var done = frames.size - todo.size
+        analysing = done to frames.size
+        // One sub per core at a time. Each needs a few arrays the size of the frame, so
+        // the heap caps the count too (about 250 MB each, enough for 4K colour subs).
+        val cores = Runtime.getRuntime().availableProcessors()
+        val byMemory = (Runtime.getRuntime().maxMemory() / (250L shl 20)).toInt()
+        val workers = minOf(cores, byMemory, todo.size).coerceAtLeast(1)
+        val queue = kotlinx.coroutines.channels.Channel<RemoteEntry>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        todo.forEach { queue.trySend(it) }
+        queue.close()
+        kotlinx.coroutines.coroutineScope {
+            repeat(workers) {
+                launch(Dispatchers.Default) {
+                    for (f in queue) {
+                        val result = try {
+                            val file = local(f)
+                            Result.success(FrameAnalyzer().analyze(file.inputStream().buffered(1 shl 16).use { Fits.readLuminance(it) }))
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            Result.failure(e)
+                        }
+                        withContext(Dispatchers.Main) {
+                            result.onSuccess { metrics[f.path] = it }.onFailure { e ->
+                                failed++
+                                if (firstProblem == null) firstProblem = "${f.name}: " + if (e is OutOfMemoryError) "ran out of memory" else e.message ?: e.toString()
+                            }
+                            done++
+                            analysing = done to frames.size
+                        }
+                    }
+                }
+            }
+        }
+        val r = reflag(session)
+        val check = SetCheck(sequence(session).size, frames.size, frames.count { it.path in badFrames }, failed, firstProblem, r)
+        setChecks[session.path] = check
+        return check
     }
 
     fun stopAnalysing() { analyseJob?.cancel() }
@@ -583,7 +631,7 @@ class AppState {
         it.kind == SessionKind.ASTRO && it.path != s.path && it.lightFrames.isNotEmpty()
     }.sortedByDescending { it.info.takenAt }
 
-    private fun stackSessions(s: Session) = listOf(s) + lightSets(s).filter { it.path in stackExtra }
+    fun stackSessions(s: Session) = listOf(s) + lightSets(s).filter { it.path in stackExtra }
 
     fun stackFrameCount(s: Session) = stackSessions(s).sumOf { stackFrames(it).size } + stackFolders.sumOf { it.frames.size }
 
@@ -695,7 +743,7 @@ class AppState {
     fun back() {
         screen = when (val s = screen) {
             is Screen.Files -> s.back
-            is Screen.Review -> { stopAnalysing(); Screen.Detail(s.session) }
+            is Screen.Review -> { if (s.back == null) stopAnalysing(); s.back ?: Screen.Detail(s.session) }
             is Screen.Stack -> if (stack.running) s else Screen.Detail(s.session)
             is Screen.Detail -> Screen.Sessions
             Screen.Sessions -> { disconnect(); Screen.Connect }
