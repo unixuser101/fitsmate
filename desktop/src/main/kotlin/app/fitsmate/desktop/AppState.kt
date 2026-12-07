@@ -405,20 +405,37 @@ class AppState {
             var failed = 0
             var firstProblem: String? = null
             try {
-                frames.forEachIndexed { i, f ->
-                    analysing = i to frames.size
-                    if (f.path !in metrics) {
-                        try {
-                            val file = local(f)
-                            val m = withContext(Dispatchers.Default) { FrameAnalyzer().analyze(file.inputStream().buffered(1 shl 16).use { Fits.readLuminance(it) }) }
-                            metrics[f.path] = m
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (e: Throwable) {
-                            failed++
-                            if (firstProblem == null) firstProblem = "${f.name}: " + when (e) {
-                                is OutOfMemoryError -> "ran out of memory"
-                                else -> e.message ?: e.toString()
+                val todo = frames.filter { it.path !in metrics }
+                var done = frames.size - todo.size
+                analysing = done to frames.size
+                // One sub per core at a time. Each needs a few arrays the size of the frame, so
+                // the heap caps the count too (about 250 MB each, enough for 4K colour subs).
+                val cores = Runtime.getRuntime().availableProcessors()
+                val byMemory = (Runtime.getRuntime().maxMemory() / (250L shl 20)).toInt()
+                val workers = minOf(cores, byMemory, todo.size).coerceAtLeast(1)
+                val queue = kotlinx.coroutines.channels.Channel<RemoteEntry>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+                todo.forEach { queue.trySend(it) }
+                queue.close()
+                kotlinx.coroutines.coroutineScope {
+                    repeat(workers) {
+                        launch(Dispatchers.Default) {
+                            for (f in queue) {
+                                val result = try {
+                                    val file = local(f)
+                                    Result.success(FrameAnalyzer().analyze(file.inputStream().buffered(1 shl 16).use { Fits.readLuminance(it) }))
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Throwable) {
+                                    Result.failure(e)
+                                }
+                                withContext(Dispatchers.Main) {
+                                    result.onSuccess { metrics[f.path] = it }.onFailure { e ->
+                                        failed++
+                                        if (firstProblem == null) firstProblem = "${f.name}: " + if (e is OutOfMemoryError) "ran out of memory" else e.message ?: e.toString()
+                                    }
+                                    done++
+                                    analysing = done to frames.size
+                                }
                             }
                         }
                     }
