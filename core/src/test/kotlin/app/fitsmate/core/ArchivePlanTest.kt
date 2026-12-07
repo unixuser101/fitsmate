@@ -35,7 +35,7 @@ class ArchivePlanTest {
 
     @Test
     fun buildsTargetScopeNightLayout() {
-        val plan = ArchivePlan.plan(old, ArchivePlan.parseAliases("# typos\nNGC 7032 = NGC 7023\n"), scope)
+        val plan = ArchivePlan.plan(old, ArchivePlan.parseAliases("# typos\nNGC 7032 = NGC 7023\n"), scopeOf = scope)
         val paths = plan.items.map { it.relativePath }.toSet()
         assertTrue("NGC 7023/S50/2026-10-13/lights/Light_NGC 7032_10.0s_IRCUT_20261013-213000.fit" in paths)
         // After midnight still belongs to the evening before.
@@ -54,7 +54,7 @@ class ArchivePlanTest {
 
     @Test
     fun theNewLayoutReadsBackAsOneTreePerObject() {
-        val plan = ArchivePlan.plan(old, emptyMap(), scope)
+        val plan = ArchivePlan.plan(old, emptyMap(), scopeOf = scope)
         // Rebuild sessions as the scanner would see the new archive.
         val sessions = plan.items.groupBy { it.folders }.map { (folders, items) ->
             val dir = "/" + folders.joinToString("/")
@@ -77,8 +77,23 @@ class ArchivePlanTest {
         val plan = ArchivePlan.plan(listOf(
             set("/M45/DwarfMini-2026-12-01", "M45_15s60_Astro_20261201-043710742_17C.fits", "M45_15s60_Astro_20261201-043726101_16C.fits"),
             set("/Seestar S50/Raw Data/M 45_sub", "Light_M 45_10.0s_IRCUT_20251118-220000.fit"),
-        ), emptyMap(), scope)
+        ), emptyMap(), scopeOf = scope)
         assertEquals(setOf("M 45"), plan.items.map { it.target }.toSet())
+    }
+
+    @Test
+    fun newSubsJoinTheArchivesExistingFolders() {
+        val fromScope = Session("/Astronomy/DWARF_RAW_TELE_M45_EXP_15_GAIN_60_2026-12-08-20-00-00-000", SessionKind.ASTRO,
+            DwarfNames.parse("DWARF_RAW_TELE_M45_EXP_15_GAIN_60_2026-12-08-20-00-00-000"),
+            listOf(f("/Astronomy/DWARF_RAW_TELE_M45_EXP_15_GAIN_60_2026-12-08-20-00-00-000/M45_15s60_Astro_20261208-200101000_9C.fits"),
+                f("/Astronomy/DWARF_RAW_TELE_M45_EXP_15_GAIN_60_2026-12-08-20-00-00-000/stacked.fits")))
+        val dark = f("/Astronomy/DWARF_DARK/cam_0/dark_exp_15.000000_gain_60_bin_1_9C_stack_20.fits")
+        val plan = ArchivePlan.plan(listOf(fromScope), existingTargets = listOf("M 45", "NGC 7023"),
+            extraDarks = mapOf(fromScope.path to listOf(dark))) { "DwarfMini" }
+        assertEquals(listOf(
+            "M 45/DwarfMini/2026-12-08/lights/M45_15s60_Astro_20261208-200101000_9C.fits",
+            "M 45/DwarfMini/2026-12-08/darks/dark_exp_15.000000_gain_60_bin_1_9C_stack_20.fits",
+        ), plan.items.map { it.relativePath })
     }
 
     @Test

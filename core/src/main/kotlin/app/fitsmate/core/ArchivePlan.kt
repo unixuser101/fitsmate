@@ -60,7 +60,15 @@ object ArchivePlan {
      * [sessions] are every folder of the old archive (lights and calibration alike).
      * [scopeOf] names the scope folder for a set of lights; see [scopeFolder].
      */
-    fun plan(sessions: List<Session>, aliases: Map<String, String> = emptyMap(), scopeOf: (Session) -> String): Plan {
+    fun plan(
+        sessions: List<Session>,
+        aliases: Map<String, String> = emptyMap(),
+        /** Object folders already in the archive: new subs go into these, whatever their spelling. */
+        existingTargets: Collection<String> = emptyList(),
+        /** Darks from elsewhere (the DWARF_DARK library) to file beside a set's lights, by set path. */
+        extraDarks: Map<String, List<RemoteEntry>> = emptyMap(),
+        scopeOf: (Session) -> String,
+    ): Plan {
         val seen = HashSet<String>()
         val taken = HashMap<String, RemoteEntry>()
         val items = ArrayList<Item>()
@@ -89,6 +97,7 @@ object ArchivePlan {
         }
         val catalogue = Regex("""[A-Za-z] \d""")
         val canonical = spellings.mapValues { (_, m) -> m.entries.maxWith(compareBy({ catalogue.containsMatchIn(it.key) }, { it.value })).key }
+            .toMutableMap().apply { for (t in existingTargets) put(key(t), t) }
 
         fun targetName(raw: String): Pair<String, Boolean> {
             val mosaic = MOSAIC.containsMatchIn(raw.trim())
@@ -126,6 +135,11 @@ object ArchivePlan {
             homes[parent]?.let { return it }
             // A Darks folder beside the lights' folder: any set under the same parent.
             return homes.entries.filter { it.key.substringBeforeLast('/', "") == parent }.minByOrNull { it.key }?.value
+        }
+
+        for ((setPath, darks) in extraDarks) {
+            val home = homes[setPath.trimEnd('/')] ?: continue
+            for (d in darks) add(d, home + "darks")
         }
 
         for (s in sorted) for (f in s.files) {

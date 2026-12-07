@@ -1,6 +1,18 @@
 package app.fitsmate.desktop
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Card
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -58,6 +70,7 @@ fun LibraryScreen(state: AppState) {
                 "Stacks, failed subs and copies of the same sub are left out.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { state.startIngest() }, enabled = !state.batchRunning) { Text("Ingest new subs…") }
                 Button(onClick = { state.stackLibrarySelection() }, enabled = picked.isNotEmpty() && !state.batchRunning) {
                     Text(when (picked.size) {
                         0 -> "Stack selected"
@@ -76,16 +89,7 @@ fun LibraryScreen(state: AppState) {
                     val ids = t.scopes.flatMap { s -> s.nights.map { state.libraryId(t, s, it) } }
                     val open = t.name in state.libraryOpen
                     item(key = "t|" + t.name) {
-                        Row(Modifier.fillMaxWidth().clickable { state.libraryOpen = if (open) state.libraryOpen - t.name else state.libraryOpen + t.name },
-                            verticalAlignment = Alignment.CenterVertically) {
-                            TriStateCheckbox(tri(ids, state.librarySelected), onClick = {
-                                state.librarySelected = if (ids.all { it in state.librarySelected }) state.librarySelected - ids.toSet() else state.librarySelected + ids
-                            })
-                            Text(if (open) "▾" else "▸", Modifier.width(18.dp))
-                            for (s in t.scopes.distinctBy { it.kind }) ScopeIcon(s.kind, 20.dp, Modifier.padding(end = 4.dp))
-                            Text(t.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text("${t.nights} night(s) · ${t.subs} subs · ${LibraryTree.minutes(t.seconds)}", style = MaterialTheme.typography.bodySmall)
-                        }
+                        ObjectRow(state, t, ids, open)
                     }
                     if (open) for (s in t.scopes) {
                         val sIds = s.nights.map { state.libraryId(t, s, it) }
@@ -120,10 +124,60 @@ fun LibraryScreen(state: AppState) {
     ArchiveDialog(state)
 }
 
+/** One object: picture, name, totals, and its newest stack with Open in AstroWizard. */
+@Composable
+fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: Boolean) {
+    val outputs = state.libraryOutputs[t.name].orEmpty()
+    val latest = outputs.firstOrNull()
+    val thumb by produceState(state.thumbnails[t.name], t.name, latest?.file?.path) {
+        if (value == null || latest != null) value = state.objectThumbnail(t).also { state.thumbnails[t.name] = it }
+    }
+    Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { state.libraryOpen = if (open) state.libraryOpen - t.name else state.libraryOpen + t.name }.padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TriStateCheckbox(tri(ids, state.librarySelected), onClick = {
+                state.librarySelected = if (ids.all { it in state.librarySelected }) state.librarySelected - ids.toSet() else state.librarySelected + ids
+            })
+            Box(Modifier.size(84.dp).background(Color(0xFF0B1020), MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
+                val img = thumb
+                if (img != null) Image(img, t.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Text(t.name.take(6), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text((if (open) "▾ " else "▸ ") + t.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(8.dp))
+                    for (s in t.scopes.distinctBy { it.kind }) ScopeIcon(s.kind, 20.dp, Modifier.padding(end = 4.dp))
+                }
+                Text("${t.scopes.joinToString(" + ") { it.name }} · ${t.nights} night(s) · ${t.subs} subs · ${LibraryTree.minutes(t.seconds)}", style = MaterialTheme.typography.bodySmall)
+                if (latest == null) Text("No stack yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else {
+                    Text("Stack: ${latest.file.name} · ${latest.savedAt.toLocalDate()}" + (if (outputs.size > 1) " (+${outputs.size - 1} older)" else ""),
+                        style = MaterialTheme.typography.bodySmall)
+                    state.staleReason(t)?.let { Text("$it: stack again to include them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+            if (latest != null) Column(horizontalAlignment = Alignment.End) {
+                Button(onClick = { state.sendToAstroWizard(latest.file) }) { Text("Open in AstroWizard") }
+                TextButton(onClick = { state.openFolder(latest.file.parentFile) }) { Text("Show stack") }
+            }
+        }
+    }
+}
+
 /** Where stacks are saved, and the folder AstroWizard picks them up from. */
 @Composable
 fun OutputFolders(state: AppState) {
+    var exe by remember { mutableStateOf(state.astroWizardExe) }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("AstroWizard:", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(exe, { exe = it; state.chooseAstroWizardExe(it) }, singleLine = true, textStyle = MaterialTheme.typography.bodySmall, modifier = Modifier.width(380.dp),
+                isError = !File(exe).isFile)
+            TextButton(onClick = { pickFile("AstroWizard program", File(exe).parentFile)?.let { exe = it.path; state.chooseAstroWizardExe(it.path) } }) { Text("Browse…") }
+            Checkbox(state.openInAstroWizard, { state.chooseOpenInAstroWizard(it) })
+            Text("Open each new stack in AstroWizard", style = MaterialTheme.typography.bodySmall)
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Stacks go to: " + state.batchOutput.ifBlank { "each object's own folder" }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             TextButton(onClick = { pickFolder("Folder for stacks", state.batchOutput.takeIf { it.isNotBlank() }?.let(::File))?.let(state::chooseBatchOutput) }) { Text("Choose…") }
