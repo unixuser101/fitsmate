@@ -1,0 +1,131 @@
+# Star Archive and the Library
+
+The Library (FitsMate for Windows) is where you manage all your data from all your telescopes. It
+reads an archive that grew by hand over many nights, builds a clean **Star Archive** from it without
+touching the original, keeps that archive topped up straight from the telescope, and stacks any mix
+of objects, scopes and nights from it.
+
+[Back to the README](../README.md)
+
+## 1. Open the Library
+
+On FitsMate's first screen, under **Library**, press **Open Library…** and choose your archive
+folder, for example `D:\Astronomy\Star Data`. FitsMate remembers it, so next time the button reads
+**Open Library: D:\Astronomy\Star Data** and goes straight back. **Another archive…** opens a
+different one. With a folder already open, **Library** is also at the top right of that page.
+
+## 2. Find your way around
+
+<img src="images/library.png" alt="The Library: object cards with thumbnails, telescopes and nights" width="900">
+
+The Library lists **object → telescope → night**:
+
+| Level | What it shows |
+| --- | --- |
+| Object | A thumbnail, the telescopes that shot it, the number of nights, subs and minutes, and its newest stack |
+| Telescope | Nights, subs and minutes from that scope (for example `DwarfMini` or `S50`) |
+| Night | Sub count, sub length, filter and minutes, for example `13 subs · 15s · ASTRO · 3 min` |
+
+The line at the top adds up the whole archive, for example `3 objects · 5 nights · 36 subs · 8 min`.
+
+What is counted, and what is left out:
+
+- Only raw subs count. Stacks from any app (`Stacked_*`, `DSO_Stacked_*`, `stacked-16_*`,
+  `*wizardstack*`, `FitsMate_*`, AstroWizard `_AW` steps) and DWARF `failed_` subs are left out.
+- A sub copied into two folders counts once.
+- Darks kept in a `Darks` folder beside the lights are found and used.
+- A night is the evening it started, so subs taken after midnight keep that evening's date.
+
+### Object cards
+
+Each object card shows a picture: its newest stack, or a sub when there is no stack yet. Under the
+name it lists the telescopes and nights and the newest stack. When a night is newer than that stack,
+the card says so, for example **Subs from 2026-12-08 are newer than this stack: stack again to
+include them.** **Show stack** opens the stack, and **Open in AstroWizard** hands it on.
+
+## 3. Build a clean archive
+
+<img src="images/build-clean-archive.png" alt="The Build a clean archive preview with From, To, counts, renamed targets and example paths" width="520">
+
+**Build clean archive…** makes a new, tidy archive from the one you have:
+
+1. **From** is the folder that is open. It is only read: nothing in it is moved, renamed or deleted.
+2. **To** is suggested as `Star Archive` next to it, for example `D:\Astronomy\Star Archive`. You
+   can choose another folder.
+3. The preview shows:
+   - how many files, objects and nights go in;
+   - what is left out (copies of the same sub, stacks and failed subs);
+   - which targets are renamed, for example `NGC 7032 → NGC 7023`;
+   - for each object, an example of a file's **From** path and its new **To** path.
+4. Press **Link N files** (or **Copy N files**). With **Link instead of copying** ticked, files on the
+   same drive are hard-linked, so the archive takes no extra space. Where linking isn't possible,
+   files are copied.
+
+The new archive looks like this:
+
+```
+Star Archive\
+  M 45\
+    DwarfMini\
+      2026-11-30\
+        lights\     raw subs
+        darks\
+        flats\
+    S50\
+      2025-11-18\
+        lights\
+  NGC 7023\
+    S50\
+      2026-10-13\
+        lights\
+```
+
+- Each object gets one spelling, so `M45` and `M 45` end up in one folder.
+- Wrong target names are fixed with `target-names.txt` in your `.fitsmate` folder (the preview
+  shows where). It starts with `NGC 7032 = NGC 7023`. Add one line per fix, then build again.
+- The plan is saved as `fitsmate-archive-plan.csv` in the new folder, listing every file's source
+  and destination.
+
+When it is built, the Library opens the new archive.
+
+## 4. Add new nights from the telescope
+
+Press **Ingest new subs…**. FitsMate goes to the telescope screen with a banner saying which archive
+the subs go to.
+
+- Connect a **Seestar S50** or **DWARF** over WiFi (**Find my telescope**, or type its address),
+  or open its folder over a **USB cable**.
+- Tick the nights to add and press **Add to archive**.
+- Subs and matching darks are filed as `Object\Scope\Date\lights`, joining the object folders that
+  are already there. Stacks and failed subs on the scope are skipped.
+- **Cancel, back to Library** leaves without adding anything.
+
+Back in the Library, the new night appears under its object, and the object card warns that its
+stack is older than the new subs.
+
+## 5. Stack
+
+Tick any mix of objects, telescopes and nights, and the button shows what will be stacked, for
+example **Stack M 45 (27 subs)**. **Clear** unticks everything. Each ticked object gets one stack.
+
+The stacks run as a batch:
+
+- Subs are checked for bad frames first (saved results are reused), and darks are used.
+- Nights, telescopes and sub lengths of an object go into one stack. Broadband subs (IRCUT, Astro)
+  and dual-band subs (LP, duo-band) are stacked apart.
+- Each stack is auto-cropped and saved as a 32-bit FITS, a JPG and a log.
+
+## 6. Output and AstroWizard
+
+The settings above the object list decide where stacks go:
+
+- **Stacks go to:** each object's own folder, or a folder you choose. **Reset** goes back to each
+  object's folder.
+- **Also copy each stack's FITS to a folder** (optional): for a program that picks files up from a
+  folder. It isn't needed to open AstroWizard.
+- **AstroWizard program:** FitsMate finds `AstroWizard.exe` by itself in a folder with "wizard" in
+  its name, for example `D:\Astronomy\Astro Wizard\AstroWizard.exe`, and shows **Found: …**. If it
+  says **Not found**, press **Browse…** and pick the .exe.
+- **Open each new stack in AstroWizard:** when ticked, each stack made from the Library opens in
+  AstroWizard as soon as it is saved. **Open in AstroWizard** on an object card or in the batch
+  list does the same by hand. It works like dropping the file on `AstroWizard.exe`.
