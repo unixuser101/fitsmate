@@ -564,17 +564,21 @@ class AppState {
 
     private fun targetKey(s: Session) = s.title.uppercase().replace(Regex("[^A-Z0-9]"), "")
 
-    fun otherNights(s: Session): List<Session> = sessions.filter {
-        it.kind == SessionKind.ASTRO && it.path != s.path && it.lightFrames.isNotEmpty() && targetKey(it) == targetKey(s) &&
-            (it.info.lens == null || s.info.lens == null || it.info.lens == s.info.lens)
+    fun otherNights(s: Session): List<Session> = lightSets(s).filter {
+        targetKey(it) == targetKey(s) && (it.info.lens == null || s.info.lens == null || it.info.lens == s.info.lens)
+    }
+
+    /** Every other set of light frames from this source, whatever it is called, newest first. */
+    fun lightSets(s: Session): List<Session> = sessions.filter {
+        it.kind == SessionKind.ASTRO && it.path != s.path && it.lightFrames.isNotEmpty()
     }.sortedByDescending { it.info.takenAt }
 
-    private fun stackSessions(s: Session) = listOf(s) + otherNights(s).filter { it.path in stackExtra }
+    private fun stackSessions(s: Session) = listOf(s) + lightSets(s).filter { it.path in stackExtra }
 
     fun stackFrameCount(s: Session) = stackSessions(s).sumOf { stackFrames(it).size } + stackFolders.sumOf { it.frames.size }
 
-    fun openStack(s: Session) {
-        if (!stack.running) { stack = StackJob(); stackExtra = emptySet(); stackFolders = emptyList() }
+    fun openStack(s: Session, with: Collection<Session> = emptyList()) {
+        if (!stack.running) { stack = StackJob(); stackExtra = with.map { it.path }.toSet() - s.path; stackFolders = emptyList() }
         screen = Screen.Stack(s)
     }
 

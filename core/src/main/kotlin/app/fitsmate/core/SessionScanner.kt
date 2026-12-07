@@ -95,12 +95,29 @@ class SessionScanner(private val client: ScopeClient, private val maxDepth: Int 
             if (lights.isEmpty()) return s
             val frames = lights.mapNotNull { DwarfNames.parseFrame(it.name) }
             val info = if (s.info.target != null) s.info else s.info.copy(
-                target = frames.firstOrNull()?.target ?: s.path.trimEnd('/').substringAfterLast('/').ifEmpty { null },
+                target = frames.firstOrNull()?.target ?: targetFromPath(s.path),
                 exposureSeconds = s.info.exposureSeconds ?: frames.firstOrNull()?.exposureSeconds,
                 gain = s.info.gain ?: frames.firstOrNull()?.gain,
                 takenAt = s.info.takenAt ?: frames.mapNotNull { it.takenAt }.minOrNull(),
             )
             return s.copy(kind = SessionKind.ASTRO, info = info)
+        }
+
+        private val GENERIC = Regex("""^(lights?|subs?|raw|fits?|frames?|data|images?|night\s*\d*|session\s*\d*|\d{4}[-_.]?\d{2}[-_.]?\d{2}.*|\d+)$""", RegexOption.IGNORE_CASE)
+        private val TRAILING_DATE = Regex("""[\s_-]*(night\s*\d+|\d{4}[-_.]?\d{2}[-_.]?\d{2}.*)$""", RegexOption.IGNORE_CASE)
+
+        /**
+         * The target from a folder path the user made: the deepest folder whose name isn't generic
+         * ("lights", "night 2", "2026-12-01"), minus a trailing date. So "M31/night1/lights" and
+         * "M31 2026-12-02" both give "M31", and nights of one target match.
+         */
+        fun targetFromPath(path: String): String? {
+            val parts = path.trim('/').split('/').filter { it.isNotBlank() }
+            for (p in parts.asReversed()) {
+                if (GENERIC.matches(p.trim())) continue
+                return p.replace(TRAILING_DATE, "").trim().ifEmpty { p }
+            }
+            return parts.lastOrNull()
         }
 
         private val SEESTAR_TIME = Regex("""_(\d{8})-(\d{6})""")
