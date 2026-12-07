@@ -209,18 +209,34 @@ class FrameAnalyzer(
     }
 
     companion object {
-        /** 3-sigma clipped median and standard deviation, 5 iterations at most. */
+        /**
+         * 3-sigma clipped median and standard deviation, 5 iterations at most. Sorts once; each
+         * clipping pass then just narrows a window of the sorted values (no copies or boxing).
+         * [values] is reordered.
+         */
         fun sigmaClip(values: DoubleArray, sigma: Double = 3.0): Pair<Double, Double> {
-            var v = values.filter { it.isFinite() }
+            var n = 0
+            for (v in values) if (v.isFinite()) values[n++] = v
+            if (n == 0) return 0.0 to 0.0
+            java.util.Arrays.sort(values, 0, n)
+            var lo = 0
+            var hi = n // window [lo, hi)
             var m = 0.0; var s = 0.0
             repeat(5) {
-                if (v.isEmpty()) return m to s
-                m = median(v)
-                val mean = v.average()
-                s = sqrt(v.sumOf { (it - mean) * (it - mean) } / v.size)
-                val kept = v.filter { abs(it - m) <= sigma * s }
-                if (kept.size == v.size) return m to s
-                v = kept
+                val k = hi - lo
+                if (k == 0) return m to s
+                m = if (k % 2 == 1) values[lo + k / 2] else (values[lo + k / 2 - 1] + values[lo + k / 2]) / 2
+                var sum = 0.0
+                for (i in lo until hi) sum += values[i]
+                val mean = sum / k
+                var sq = 0.0
+                for (i in lo until hi) { val d = values[i] - mean; sq += d * d }
+                s = sqrt(sq / k)
+                var nlo = lo; var nhi = hi
+                while (nlo < nhi && values[nlo] < m - sigma * s) nlo++
+                while (nhi > nlo && values[nhi - 1] > m + sigma * s) nhi--
+                if (nlo == lo && nhi == hi) return m to s
+                lo = nlo; hi = nhi
             }
             return m to s
         }

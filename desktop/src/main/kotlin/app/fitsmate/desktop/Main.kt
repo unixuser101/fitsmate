@@ -379,7 +379,7 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
         val a = state.analysing
         if (a != null) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            Text("  Analysing ${a.first + 1} of ${a.second}")
+            Text("  Analysed ${a.first} of ${a.second}")
             TextButton(onClick = { state.stopAnalysing() }) { Text("Stop") }
         } else Button(onClick = { state.analyse(session) }) { Text("Analyse all ${frames.size} subs") }
         TextButton(onClick = { pickSaveFile("Save report", "FitsMate frames - ${session.title}.csv")?.let { state.saveCsv(session, it) } }) { Text("Save CSV") }
