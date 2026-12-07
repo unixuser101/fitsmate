@@ -32,6 +32,34 @@ class BatchPlanTest {
     }
 
     @Test
+    fun anythingInAnObjectsStackedFolderIsAStackNotASub() {
+        val s = set("/Star Archive/M 1/Stacked", "M1.fits", "Light_M 1_10.0s_IRCUT_20241130-203044.fit")
+        // Seestar keeps subs under its own Stacked folder, so a sub's name still makes it a sub.
+        assertEquals(listOf("Light_M 1_10.0s_IRCUT_20241130-203044.fit"), s.lightFrames.map { it.name })
+        assertTrue(isNotRawSub("/Star Archive/M 1/Stacked/M1.fits"))
+        assertFalse(isNotRawSub("/Seestar S50/Stacked/M 1_sub/Light_M 1_10.0s_IRCUT_20241130-203044.fit"))
+        assertTrue(isInStacksFolder("M 1/Old stacks/m1_final.fit"))
+        assertFalse(isInStacksFolder("M 1/Stacked/old/m1_final.fit"))
+        assertTrue(isInStacksFolder("M 45/Stacked/stacked-16_M45_15s60_Astro_20261201-043700000.fits"))
+        assertFalse(isInStacksFolder("M 1/S50/2024-11-30/lights/Light_M 1_10.0s_IRCUT_20241130-203044.fit"))
+        assertFalse(isNotRawSub("Stacked Nights/M 1/S50/Light_M 1_10.0s_IRCUT_20241130-203044.fit"))
+    }
+
+    @Test
+    fun objectsGetTheirOldStacksAndStackOnlyObjectsAppear() {
+        val tree = listOf(LibraryTree.Target("M 31", emptyList()), LibraryTree.Target("M 45", emptyList()))
+        val k = { n: String -> n.uppercase().replace(Regex("[^A-Z0-9]"), "") }
+        val out = LibraryTree.withStacks(tree, mapOf(
+            "M31" to listOf(java.io.File("/a/M31/Stacked/b.fits"), java.io.File("/a/M31/Stacked/a.fits")),
+            "M 1" to listOf(java.io.File("/a/M 1/Stacked/m1.fits")),
+            "M 45" to emptyList()), k)
+        assertEquals(listOf("M 1", "M 31", "M 45"), out.map { it.name })
+        assertEquals(listOf("a.fits", "b.fits"), out[1].stacks.map { it.file.name })
+        assertTrue(out[0].scopes.isEmpty() && out[0].stacks.size == 1)
+        assertTrue(out[2].stacks.isEmpty())
+    }
+
+    @Test
     fun aStackedFolderOfStacksIsNotABatchTarget() {
         val s = set("/Seestar S50/Stacked/SH2-142",
             "Stacked_1403_SH2-142_20.0s_IRCUT_20251207-230000.fit",

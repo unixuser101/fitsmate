@@ -31,6 +31,35 @@ fun isStackedResult(path: String): Boolean = path.substringAfterLast('/').lowerc
 private val SUMMARY_NAME = Regex("""_\d+x\d+(\.\d+)?s(ec)?_""", RegexOption.IGNORE_CASE)
 private val EDIT_STEP = Regex("""_AW\d+_""")
 
+/** Folder names that hold finished stacks, never raw subs: `M 1/Stacked/…` is a stack of M 1 the Library can combine. */
+val STACKS_FOLDER_NAMES = setOf("stacked", "stacks", "old stacks")
+
+/** Folder names that hold finished, edited pictures of an object (AstroWizard versions, `_signed` ones). */
+val FINAL_FOLDER_NAMES = setOf("final", "finals")
+
+/** The standard folders in every object folder of the archive, beside the scope folders. */
+const val STACKED_FOLDER = "Stacked"
+const val FINAL_FOLDER = "Final"
+
+private fun folderNames(path: String) = path.replace('\\', '/').split('/').dropLast(1).map { it.trim().lowercase() }
+
+/**
+ * True for a stack kept in an object's stacks folder ([STACKS_FOLDER_NAMES]), e.g. `M 1/Stacked/M1.fits`,
+ * whatever its name. A sub's own name (`Light_…`, a DWARF sub) still makes it a sub, since the
+ * Seestar keeps subs under its own `Stacked` folder too.
+ */
+fun isInStacksFolder(path: String): Boolean {
+    if (folderNames(path).lastOrNull() !in STACKS_FOLDER_NAMES) return false
+    val n = path.substringAfterLast('/').substringAfterLast('\\')
+    return nameSaysNotRawSub(n) || (!n.startsWith("Light_", ignoreCase = true) && DwarfNames.parseFrame(n) == null)
+}
+
+/** True when a folder above the file in [path] is a Final folder ([FINAL_FOLDER_NAMES]). */
+fun isInFinalFolder(path: String): Boolean = folderNames(path).any { it in FINAL_FOLDER_NAMES }
+
+/** An AstroWizard edit step (`*_AW3_*`): an edit, not a stack. */
+fun isEditStep(path: String): Boolean = EDIT_STEP.containsMatchIn(path.substringAfterLast('/'))
+
 /**
  * A FITS file that is not a raw sub, though its name may look like one: a stack from any app
  * (Seestar `Stacked_*`, `DSO_Stacked_*`, DWARF `stacked-16_*`, AstroWizard `*wizardstack*`,
@@ -38,6 +67,12 @@ private val EDIT_STEP = Regex("""_AW\d+_""")
  * sub the DWARF marked as failed (`failed_*`).
  */
 fun isNotRawSub(path: String): Boolean {
+    if (isInStacksFolder(path) || isInFinalFolder(path)) return true
+    return nameSaysNotRawSub(path)
+}
+
+/** [isNotRawSub] from the file name alone. */
+private fun nameSaysNotRawSub(path: String): Boolean {
     val n = path.substringAfterLast('/')
     val l = n.lowercase()
     return isStackedResult(path) || "stacked" in l || "wizardstack" in l || l.startsWith("failed_") ||

@@ -67,26 +67,32 @@ fun LibraryScreen(state: AppState) {
         Column(mod.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Reading: ${state.archiveSource?.path ?: state.sourceName}", fontWeight = FontWeight.SemiBold)
             Text("${tree.size} objects · ${tree.sumOf { it.nights }} nights · ${tree.sumOf { it.subs }} subs · ${LibraryTree.minutes(tree.sumOf { it.seconds })}. " +
-                "Stacks, failed subs and copies of the same sub are left out.",
+                "Stacks, failed subs and copies of the same sub are left out. Earlier stacks you put in an object's Stacked folder (e.g. M 1\\Stacked) are listed to combine in.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = { state.startIngest() }, enabled = !state.batchRunning) { Text("Ingest new subs…") }
                 Button(onClick = { state.stackLibrarySelection() }, enabled = picked.isNotEmpty() && !state.batchRunning) {
                     Text(when (picked.size) {
                         0 -> "Stack selected"
-                        1 -> "Stack ${picked.first().first} (${picked.first().second.sumOf { it.lightFrames.size }} subs)"
+                        1 -> picked.first().let { (name, sets) ->
+                            val k = tree.firstOrNull { it.name == name }?.let(state::librarySelectedStacks)?.size ?: 0
+                            "Stack $name (" + listOfNotNull("${sets.sumOf { it.lightFrames.size }} subs".takeIf { sets.isNotEmpty() }, "$k earlier stack(s)".takeIf { k > 0 }).joinToString(" + ") + ")"
+                        }
                         else -> "Stack ${picked.size} objects"
                     })
                 }
                 if (state.librarySelected.isNotEmpty()) TextButton(onClick = { state.librarySelected = emptySet() }) { Text("Clear") }
                 Spacer(Modifier.weight(1f))
+                OutlinedButton(onClick = {
+                    pickFolder("Folder with your old stacks (only read), e.g. Star Data", state.stackImportSource)?.let(state::planStackImport)
+                }, enabled = state.isLocal && !state.batchRunning) { Text("Copy old stacks in…") }
                 OutlinedButton(onClick = { state.startArchive() }, enabled = state.isLocal) { Text("Build clean archive…") }
             }
             OutputFolders(state)
             HorizontalDivider()
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 for (t in tree) {
-                    val ids = t.scopes.flatMap { s -> s.nights.map { state.libraryId(t, s, it) } }
+                    val ids = state.libraryIds(t)
                     val open = t.name in state.libraryOpen
                     item(key = "t|" + t.name) {
                         ObjectRow(state, t, ids, open)
@@ -117,11 +123,88 @@ fun LibraryScreen(state: AppState) {
                             }
                         }
                     }
+                    if (open && t.stacks.isNotEmpty()) {
+                        val stIds = t.stacks.map { state.libraryStackId(t, it) }
+                        item(key = "st|${t.name}") {
+                            Row(Modifier.padding(start = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+                                TriStateCheckbox(tri(stIds, state.librarySelected), onClick = {
+                                    state.librarySelected = if (stIds.all { it in state.librarySelected }) state.librarySelected - stIds.toSet() else state.librarySelected + stIds
+                                })
+                                Text("Earlier stacks", fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                Text("${t.stacks.size} in ${t.stacks.first().file.parentFile?.path ?: ""}", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        for (st in t.stacks) {
+                            val id = state.libraryStackId(t, st)
+                            item(key = "stf|$id") {
+                                Row(Modifier.padding(start = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(id in state.librarySelected, onCheckedChange = { on ->
+                                        state.librarySelected = if (on) state.librarySelected + id else state.librarySelected - id
+                                    })
+                                    Text(st.file.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    Text("%.0f MB · %s".format(st.file.length() / 1e6,
+                                        java.time.Instant.ofEpochMilli(st.file.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()),
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
     ArchiveDialog(state)
+    StackImportDialog(state)
+}
+
+/** Old stacks found in another folder, and where each goes: the object's Stacked folder in the archive. */
+@Composable
+fun StackImportDialog(state: AppState) {
+    val j = state.stackImport ?: return
+    val p = j.plan
+    AlertDialog(
+        onDismissRequest = { state.cancelStackImport() },
+        title = { Text(if (j.finished) "Old stacks copied in" else "Copy old stacks into the archive") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("From: ${j.source.path}  (only read, never changed)")
+                Text("To: each object's Stacked folder in ${j.dest.path}", fontWeight = FontWeight.SemiBold)
+                if (j.scanning || p == null) { Text("Looking for stacks…"); LinearProgressIndicator(Modifier.fillMaxWidth()); return@Column }
+                Text("${j.todo.size} stacks (%.1f GB) for ${j.todo.map { it.target }.distinct().size} objects".format(j.todo.sumOf { it.source.size } / 1e9) +
+                    (if (j.already > 0) ", ${j.already} already in the archive" else "") + ".")
+                Text("Left out: ${p.duplicates} copies of the same stack, ${p.editSteps} AstroWizard edit steps, ${p.unknown.size} with no object name" +
+                    (p.unknown.firstOrNull()?.let { " (e.g. ${it.path})" } ?: "") + ". Raw subs and failed subs are never copied here.",
+                    style = MaterialTheme.typography.bodySmall)
+                if (j.todo.isNotEmpty()) Text("Objects: " + j.todo.map { it.target }.distinct().sortedWith(LibraryTree.NaturalOrder).joinToString(", "), style = MaterialTheme.typography.bodySmall)
+                if (j.examples.isNotEmpty() && !j.finished) {
+                    Text("For example:", style = MaterialTheme.typography.bodySmall)
+                    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for ((from, to) in j.examples) {
+                            Text(from, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("→ $to", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                }
+                Text("Originals are not changed: nothing in ${j.source.path} is moved, renamed or deleted." + if (j.link) " Hard links use no extra space." else "", fontWeight = FontWeight.SemiBold)
+                if (!j.running && !j.finished) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(j.link, onCheckedChange = { state.setStackImportLink(it) })
+                    Text("Link instead of copying (same drive only: no extra space, files copied where linking fails)", style = MaterialTheme.typography.bodySmall)
+                }
+                if (j.running || j.finished) {
+                    LinearProgressIndicator(progress = { if (j.todo.isEmpty()) 1f else j.done.toFloat() / j.todo.size }, modifier = Modifier.fillMaxWidth())
+                    Text("${j.done} of ${j.todo.size}: ${j.linked} linked, ${j.copied} copied" + if (j.failed > 0) ", ${j.failed} failed" else "")
+                    j.firstProblem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                j.finished -> Button(onClick = { state.finishStackImport() }) { Text("Show them in the Library") }
+                !j.running -> Button(onClick = { state.runStackImport() }, enabled = !j.scanning && j.todo.isNotEmpty()) { Text(if (j.link) "Link ${j.todo.size} stacks" else "Copy ${j.todo.size} stacks") }
+            }
+        },
+        dismissButton = { if (!j.running) TextButton(onClick = { state.cancelStackImport() }) { Text(if (j.finished) "Close" else "Cancel") } },
+    )
 }
 
 /** One object: picture, name, totals, and its newest stack with Open in AstroWizard. */
@@ -129,7 +212,7 @@ fun LibraryScreen(state: AppState) {
 fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: Boolean) {
     val outputs = state.libraryOutputs[t.name].orEmpty()
     val latest = outputs.firstOrNull()
-    val thumb by produceState(state.thumbnails[t.name], t.name, latest?.file?.path) {
+    val thumb by produceState(state.thumbnails[t.name], t.name, latest?.file?.path, t.finals.firstOrNull()?.path) {
         if (value == null || latest != null) value = state.objectThumbnail(t).also { state.thumbnails[t.name] = it }
     }
     Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
@@ -149,7 +232,12 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                     Spacer(Modifier.width(8.dp))
                     for (s in t.scopes.distinctBy { it.kind }) ScopeIcon(s.kind, 20.dp, Modifier.padding(end = 4.dp))
                 }
-                Text("${t.scopes.joinToString(" + ") { it.name }} · ${t.nights} night(s) · ${t.subs} subs · ${LibraryTree.minutes(t.seconds)}", style = MaterialTheme.typography.bodySmall)
+                Text(listOfNotNull(
+                    if (t.scopes.isEmpty()) "No subs" else "${t.scopes.joinToString(" + ") { it.name }} · ${t.nights} night(s) · ${t.subs} subs · ${LibraryTree.minutes(t.seconds)}",
+                    "${t.stacks.size} earlier stack(s)".takeIf { t.stacks.isNotEmpty() },
+                ).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                if (t.finals.isNotEmpty()) Text("Final: ${t.finals.size} version(s)" + (if (t.signed.isNotEmpty()) ", ${t.signed.size} signed" else "") +
+                    " · newest ${(t.signed.firstOrNull() ?: t.finals.first()).name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 if (latest == null) Text("No stack yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else {
                     Text("Stack: ${latest.file.name} · ${latest.savedAt.toLocalDate()}" + (if (outputs.size > 1) " (+${outputs.size - 1} older)" else ""),
@@ -157,9 +245,15 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                     state.staleReason(t)?.let { Text("$it: stack again to include them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 }
             }
-            if (latest != null) Column(horizontalAlignment = Alignment.End) {
-                Button(onClick = { state.sendToAstroWizard(latest.file) }) { Text("Open in AstroWizard") }
-                TextButton(onClick = { state.openFolder(latest.file.parentFile) }) { Text("Show stack") }
+            if (latest != null || t.finals.isNotEmpty()) Column(horizontalAlignment = Alignment.End) {
+                if (latest != null) {
+                    Button(onClick = { state.sendToAstroWizard(latest.file) }) { Text("Open in AstroWizard") }
+                    TextButton(onClick = { state.openFolder(latest.file.parentFile) }) { Text("Show stack") }
+                }
+                t.finals.firstOrNull()?.let { f ->
+                    val dir = generateSequence(f.parentFile) { it.parentFile }.firstOrNull { it.name.trim().lowercase() in app.fitsmate.core.FINAL_FOLDER_NAMES } ?: f.parentFile
+                    TextButton(onClick = { state.openFolder(dir) }) { Text("Show Final") }
+                }
             }
         }
     }

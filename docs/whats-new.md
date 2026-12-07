@@ -10,6 +10,12 @@ This page groups the changes by feature, newest first, up to Build 79.
 The headline feature: one place to manage every object, telescope and night. See the
 [Star Archive guide](star-archive.md).
 
+- **Stacked and Final folders** in every object folder. Final holds your edited versions; the newest
+  `_signed` one becomes the object's picture. **Copy old stacks in…** fills each Stacked folder from
+  your old Star Data, with a preview first.
+- **Earlier stacks**: put old stacked FITS in an object's `Stacked` folder and the Library lists
+  them with tick boxes, to combine with new subs or with each other (for objects whose subs were lost).
+- **The ticks clear after a stack** finishes, so the next stack starts fresh. ([#25](https://github.com/unixuser101/fitsmate/pull/25))
 - **AstroWizard is found by itself** in any folder with "wizard" in its name (such as
   `D:\Astronomy\Astro Wizard`), **Browse…** picks `AstroWizard.exe` with the normal Windows Open
   dialog, and the program path is never mistaken for a folder. ([#23](https://github.com/unixuser101/fitsmate/pull/23))

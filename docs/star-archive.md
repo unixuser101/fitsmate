@@ -117,6 +117,32 @@ The stacks run as a batch:
   and dual-band subs (LP, duo-band) are stacked apart.
 - Each stack is auto-cropped and saved as a 32-bit FITS, a JPG and a log.
 
+### Earlier stacks (when the original subs are gone)
+
+Put any older stacked FITS of an object in a **Stacked** folder inside that object's folder, for
+example `Star Archive\M 1\Stacked\`. Click **Refresh** and the Library lists them under the
+object as **Earlier stacks**, each with its own tick box. The folder names Stacks and Old stacks work too.
+
+- Tick nights and earlier stacks together: the subs are stacked first, then the new stack is aligned
+  with the ticked earlier stacks and they are averaged, each weighted by its noise so the deeper
+  stacks count for more. The result is saved as `FitsMate_<object>_<subs>x_plus_<n>_stacks.fits`.
+- An object with no subs left (only earlier stacks) still appears; tick two or more of its stacks
+  to combine them into `FitsMate_<object>_combined_<n>_stacks.fits` in the object's folder.
+- Files in a Stacked folder are never treated as subs, and Build clean archive leaves them out.
+
+**Copy old stacks in…** looks through another folder (such as your old `Star Data`, only read)
+for stacks: Seestar `Stacked_*`, DWARF `stacked*`, AstroWizard `*wizardstack*`, Siril-style and
+FitsMate's own. It shows where each goes (`<object>\Stacked\`), then links or copies them. Edit
+steps (`_AW3_`), failed subs and stacks already in the archive are left out.
+
+### Standard folders and Final
+
+Every object folder in a clean archive has a **Stacked** folder and a **Final** folder, made when the
+archive is built or opened. Keep your finished, edited versions (from AstroWizard) in **Final**,
+as many as you like; name your signed ones with `_signed`. The object card shows how many Final
+versions there are, uses the newest signed one (else the newest) as the object's picture, and
+**Show Final** opens the folder.
+
 ## 6. Output and AstroWizard
 
 The settings above the object list decide where stacks go:
