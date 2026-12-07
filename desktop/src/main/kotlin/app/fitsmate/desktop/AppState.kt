@@ -980,7 +980,7 @@ class AppState {
      * its nights and scopes with the chosen method, auto-crops, and saves FITS + JPG + log in the
      * target's folder. Nothing is asked; a failed target is noted and the next one starts.
      */
-    fun startBatch(targets: List<Pair<String, List<Session>>>) {
+    fun startBatch(targets: List<Pair<String, List<Session>>>, onFinished: () -> Unit = {}) {
         if (batchRunning || targets.isEmpty()) return
         batch = targets.map { BatchItem(it.first, it.second) }
         batchRunning = true
@@ -1020,6 +1020,7 @@ class AppState {
                 batch = batch.map { if (!it.done) it.copy(status = if (cancelFlag) "Cancelled" else it.status, done = true) else it }
                 batchRunning = false
                 notice = null
+                onFinished()
             }
         }
     }
@@ -1089,7 +1090,8 @@ class AppState {
         if (sets.sumOf { it.lightFrames.size } < 2) null else t.name to sets
     }
 
-    fun stackLibrarySelection() = startBatch(librarySelection())
+    /** Stacks the ticked nights, then clears the ticks once something stacked, so the next stack starts fresh. */
+    fun stackLibrarySelection() = startBatch(librarySelection()) { if (batch.any { it.ok }) librarySelected = emptySet() }
 
     // Where batch and Library stacks go. Empty: in each target's folder, as before.
     var batchOutput by mutableStateOf(prefs.getProperty("batchOutput", ""))

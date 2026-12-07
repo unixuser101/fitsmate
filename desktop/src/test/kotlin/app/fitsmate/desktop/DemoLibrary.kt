@@ -125,6 +125,7 @@ fun main(args: Array<String>) {
                     "M 45 scopes not stacked together".takeIf { m45Stacks != 1 },
                     "ingest did not file the new night".takeIf { ingested != 6 },
                     "ingest copied a stack".takeIf { File(clean, "M 45/DwarfMini/2026-12-08").walkTopDown().any { it.name == "stacked.fits" } },
+                    "selection not cleared after the stack".takeIf { state.librarySelected.isNotEmpty() },
                     "no stack in the output folder".takeIf { stackOut == null || !stackOut.file.path.startsWith(out.path) },
                     "AstroWizard not launched with the stack".takeIf { !sent.isFile || sent.readText().trim() != stackOut?.file?.absolutePath },
                     "AstroWizard.exe not found in its folder".takeIf {
