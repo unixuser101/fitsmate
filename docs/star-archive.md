@@ -140,8 +140,13 @@ steps (`_AW3_`), failed subs and stacks already in the archive are left out.
 Every object folder in a clean archive has a **Stacked** folder and a **Final** folder, made when the
 archive is built or opened. Keep your finished, edited versions (from AstroWizard) in **Final**,
 as many as you like; name your signed ones with `_signed`. The object card shows how many Final
-versions there are, uses the newest signed one (else the newest) as the object's picture, and
-**Show Final** opens the folder.
+versions there are and uses the newest as the object's picture: a new edit saved in Final shows
+within a few seconds. Click the picture to choose a different Final version (or go back to
+Automatic). **Show Final** opens the folder.
+
+In a clean archive, new stacks from the Library are saved in the object's **Stacked** folder. They
+are listed there with the earlier stacks, but ticking the object doesn't tick FitsMate's own stacks,
+since they hold the same subs again.
 
 ## 6. Output and AstroWizard
 
