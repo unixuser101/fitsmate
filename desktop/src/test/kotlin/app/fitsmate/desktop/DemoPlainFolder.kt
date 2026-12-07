@@ -136,6 +136,14 @@ fun main(args: Array<String>) {
                     println("SET CHECKS: ${state.setChecks.map { (k, v) -> "$k measured=${v.measured}/${v.total} leftOut=${v.leftOut}" }}")
                     checksOk = state.stackSessions(first).all { state.setChecks[it.path]?.measured == 8 }
                     shot("plain-7b-stack-checks")
+                    // Both scopes and nights stacked as one, for the README.
+                    state.startStack(first)
+                    delay(300)
+                    while (state.stack.running) delay(200)
+                    state.showStackLog = false
+                    state.notice = null
+                    println("TWO SCOPES: stacked=${state.stack.result?.stacked} error=${state.stack.error}")
+                    shot("plain-7d-two-scopes-stacked")
                 }
                 println("SET CHECKS OK: $checksOk")
                 // Reopening the folder reuses the saved results: nothing is measured again.
