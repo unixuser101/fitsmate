@@ -399,7 +399,7 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
     val frame = frames[i]
     val bad = frame.path in state.badFrames
     var confirm by remember { mutableStateOf(false) }
-    fun go(to: Int) { state.screen = Screen.Review(session, to.coerceIn(0, frames.lastIndex)) }
+    fun go(to: Int) { state.screen = (state.screen as? Screen.Review)?.copy(index = to.coerceIn(0, frames.lastIndex)) ?: Screen.Review(session, to.coerceIn(0, frames.lastIndex)) }
     val view by produceState<Result<FitsView>?>(null, frame.path) { value = runCatching { state.fits(frame) } }
     LaunchedEffect(frame.path) { frames.getOrNull(i + 1)?.let { runCatching { state.local(it) } } }
     val focus = remember { FocusRequester() }
@@ -429,7 +429,9 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
             }
         }
         Spacer(Modifier.width(8.dp))
-        Button(onClick = { state.openStack(session) }, enabled = a == null && frames.size - marked >= 2) { Text("Stack ${frames.size - marked} subs") }
+        val backTo = (state.screen as? Screen.Review)?.back as? Screen.Stack
+        if (backTo != null) Button(onClick = { state.screen = backTo }, enabled = a == null) { Text("Back to stack") }
+        else Button(onClick = { state.openStack(session) }, enabled = a == null && frames.size - marked >= 2) { Text("Stack ${frames.size - marked} subs") }
         TextButton(onClick = { pickSaveFile("Save report", "FitsMate frames - ${session.title}.csv")?.let { state.saveCsv(session, it) } }) { Text("Save CSV") }
         var menu by remember { mutableStateOf(false) }
         Box {
@@ -562,6 +564,7 @@ fun StackScreen(state: AppState, session: Session) {
                     Text("Tick any to combine them, whatever their folders are called. Frames that don't share stars with this set are left out.", style = MaterialTheme.typography.bodySmall)
                     for (o in otherSets) setRow(o)
                 }
+                SetChecks(state, session, st.running)
                 Text("Other telescopes or folders", style = MaterialTheme.typography.titleSmall)
                 for (f in state.stackFolders) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${f.name}: ${f.frames.size} frames from ${f.sessions} session(s)" + if (f.darks > 0) ", darks matched" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -796,6 +799,67 @@ fun CropView(image: ImageBitmap, w: Int, h: Int, crop: app.fitsmate.core.stack.C
             drawRect(dim, androidx.compose.ui.geometry.Offset(r, t), androidx.compose.ui.geometry.Size(ir - r, b - t))
             drawRect(Color(0xFFFFC107), androidx.compose.ui.geometry.Offset(l, t), androidx.compose.ui.geometry.Size(r - l, b - t), style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
             for ((hx, hy) in listOf(l to t, r to t, l to b, r to b)) drawRect(Color(0xFFFFC107), androidx.compose.ui.geometry.Offset(hx - 5, hy - 5), androidx.compose.ui.geometry.Size(10f, 10f))
+        }
+    }
+}
+
+/**
+ * Before stacking: analyse every set going in (each night on each scope, judged on its own),
+ * leave out the flagged subs, and show what was found per set.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SetChecks(state: AppState, session: Session, stacking: Boolean) {
+    val sets = state.stackSessions(session)
+    val unchecked = sets.filter { it.path !in state.setChecks }
+    val small = MaterialTheme.typography.bodySmall
+    HorizontalDivider()
+    Text("Check subs before stacking", style = MaterialTheme.typography.titleSmall)
+    Text("Each set (one night on one scope) is measured and judged on its own, because star sizes and counts differ between scopes and nights. Flagged subs are left out of the stack; your files are not touched.", style = small)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        for (st in app.fitsmate.core.SequenceFlagger.Strictness.entries) {
+            androidx.compose.foundation.TooltipArea(tooltip = {
+                Surface(tonalElevation = 4.dp, shape = MaterialTheme.shapes.small) { Text(st.describe, Modifier.padding(8.dp).width(320.dp), style = small) }
+            }) {
+                FilterChip(selected = state.strictness == st, onClick = { state.changeStrictnessForStack(sets, st) }, enabled = state.analysing == null && !stacking,
+                    label = { Text(st.label) }, modifier = Modifier.padding(end = 4.dp))
+            }
+        }
+    }
+    val a = state.analysing
+    if (a != null) {
+        val set = state.analysingSet
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text("  " + (set?.let { "Set ${it.first} of ${it.second}: " } ?: "") + "analysed ${a.first} of ${a.second} subs", style = small)
+            TextButton(onClick = { state.stopAnalysing() }) { Text("Stop") }
+        }
+    } else {
+        val label = if (unchecked.isEmpty()) "Analyse all ${sets.size} sets again" else if (unchecked.size == sets.size) "Analyse ${sets.size} set${if (sets.size > 1) "s" else ""} for bad subs" else "Analyse ${unchecked.size} unchecked set${if (unchecked.size > 1) "s" else ""}"
+        if (unchecked.isNotEmpty()) Button(onClick = { state.analyseSets(unchecked) }, enabled = !stacking) { Text(label) }
+        else OutlinedButton(onClick = { state.analyseSets(sets) }, enabled = !stacking) { Text(label) }
+    }
+    for (o in sets) {
+        val c = state.setChecks[o.path]
+        val scheme = app.fitsmate.core.FolderScheme.parse(o.path)
+        val name = listOfNotNull(o.title, scheme?.scope, scheme?.night?.toString() ?: o.info.takenAt?.format(dateFormat)).joinToString(" · ")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.bodyMedium)
+                val detail = when {
+                    c == null -> "${o.lightFrames.size} subs, not analysed yet: all are used except any you left out by hand."
+                    else -> {
+                        val r = c.result
+                        val why = r?.reasons?.values?.flatten()?.map { it.substringBefore(':') }?.groupingBy { it }?.eachCount()
+                            ?.entries?.sortedByDescending { it.value }?.joinToString(", ") { "${it.value} ${it.key}" }
+                        "${c.total} subs, ${c.leftOut} left out" + (if (!why.isNullOrEmpty()) " ($why)" else "") +
+                            (r?.let { ". Typical FWHM %.2f px, %.0f stars".format(it.medianFwhm, it.medianStars) } ?: "") +
+                            (if (c.failed > 0) ". ${c.failed} could not be measured" else "")
+                    }
+                }
+                Text(detail, style = small, color = if (c != null && c.leftOut > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { state.screen = Screen.Review(o, 0, back = state.screen) }, enabled = !stacking) { Text("Review") }
         }
     }
 }

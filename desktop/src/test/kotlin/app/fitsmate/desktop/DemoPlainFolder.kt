@@ -125,10 +125,23 @@ fun main(args: Array<String>) {
                 println("SCHEME: ${state.sessions.map { "${it.title}/${it.kind}@${it.path}" }}")
                 val schemeOk = lightSets.size == 2 && lightSets.all { it.title == "M45" } && state.otherNights(lightSets[0]).size == 1
                 shot("plain-7-scheme")
+                // Both scopes' nights are analysed, each on its own, before stacking.
+                val first = lightSets.firstOrNull()
+                var checksOk = false
+                if (first != null) {
+                    state.openStack(first, state.otherNights(first))
+                    state.analyseSets(state.stackSessions(first))
+                    delay(500)
+                    while (state.analysing != null || state.analysingSet != null) delay(200)
+                    println("SET CHECKS: ${state.setChecks.map { (k, v) -> "$k measured=${v.measured}/${v.total} leftOut=${v.leftOut}" }}")
+                    checksOk = state.stackSessions(first).all { state.setChecks[it.path]?.measured == 8 }
+                    shot("plain-7b-stack-checks")
+                }
+                println("SET CHECKS OK: $checksOk")
                 state.screen = Screen.Connect
                 shot("plain-8-start")
                 println("SCHEME CHECK: $schemeOk")
-                val ok = folderOk && filesOk && removeOk && putBackOk && nightsOk && schemeOk
+                val ok = folderOk && filesOk && removeOk && putBackOk && nightsOk && schemeOk && checksOk
                 println(if (ok) "PLAIN FOLDER CHECK: OK" else "PLAIN FOLDER CHECK: FAILED")
                 exitProcess(if (ok) 0 else 1)
             }
