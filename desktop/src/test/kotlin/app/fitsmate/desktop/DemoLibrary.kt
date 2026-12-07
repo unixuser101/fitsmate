@@ -61,7 +61,11 @@ fun main(args: Array<String>) {
                 println("MESSY " + state.libraryTree.joinToString { t -> t.name + ":" + t.scopes.joinToString("/") { s -> s.name + "=" + s.nights.joinToString("+") { it.id + "x" + it.subs } } })
                 println("BATCH " + state.batchTargets().joinToString { it.first + "=" + it.second.sumOf { s -> s.lightFrames.size } })
                 val m45Stacks = state.batchTargets().count { it.first.replace(" ", "").startsWith("M45") }
+                state.startArchive()
+                shot("library-2a-setup")
                 state.planArchive(clean).join(); idle()
+                if (state.archiveJob?.examples.isNullOrEmpty()) { println("LIBRARY DEMO FAILED: no example paths"); exitProcess(1) }
+                println("EXAMPLES " + state.archiveJob?.examples)
                 shot("library-2-plan")
                 state.runArchive()
                 while (state.archiveJob?.finished != true) delay(200)

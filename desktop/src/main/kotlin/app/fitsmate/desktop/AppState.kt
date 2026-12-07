@@ -1111,7 +1111,10 @@ class AppState {
     }
 
     data class ArchiveJob(
+        val source: File,
         val dest: File,
+        /** One example per object: the original file and where it will appear in the archive. */
+        val examples: List<Pair<String, String>>,
         val plan: app.fitsmate.core.ArchivePlan.Plan,
         val link: Boolean,
         val running: Boolean = false,
@@ -1126,12 +1129,28 @@ class AppState {
 
     var archiveJob by mutableStateOf<ArchiveJob?>(null)
 
+    /** The destination typed in the Build clean archive dialog, before the preview; null when closed. */
+    var archiveDest by mutableStateOf<String?>(null)
+
+    /** The folder being read as the old archive. */
+    val archiveSource: File? get() = (client as? FileScopeClient)?.fileOf("/")?.absoluteFile
+
+    /** Opens the dialog, suggesting "Star Archive" next to the open folder (D:\Astronomy\Star Archive). */
+    fun startArchive() {
+        val src = archiveSource ?: return
+        archiveDest = prefs.getProperty("archiveDest") ?: File(src.parentFile ?: src, "Star Archive").path
+    }
+
     /** Works out what a clean archive in [dest] would hold. Nothing is written yet. */
     fun planArchive(dest: File) = task {
         val c = client as? FileScopeClient ?: throw IOException("Open the old archive folder on this PC first.")
         val root = c.fileOf("/").canonicalFile
         val d = dest.canonicalFile
         if (d.path.startsWith(root.path + File.separator) || d == root) throw IOException("Choose a folder outside ${root.path}, so the old archive stays as it is.")
+        if (root.path.startsWith(d.path + File.separator)) throw IOException("${d.path} holds the old archive. Choose a new folder, for example ${File(d, "Star Archive").path}.")
+        val existing = io { d.listFiles().orEmpty().filter { !it.name.startsWith(".") } }
+        if (existing.isNotEmpty() && existing.none { it.name == "fitsmate-archive-plan.csv" })
+            throw IOException("${d.path} already has other things in it (${existing.take(3).joinToString { it.name }}). Choose an empty or new folder, for example ${File(d, "Star Archive").path}.")
         val sets = sessions.filter { it.kind == SessionKind.ASTRO && it.lightFrames.isNotEmpty() }
         sets.forEach { identifyScope(it) }
         val aliases = io { app.fitsmate.core.ArchivePlan.parseAliases(runCatching { targetNamesFile.readText() }.getOrDefault("")) }
@@ -1139,12 +1158,18 @@ class AppState {
             app.fitsmate.core.ArchivePlan.plan(sessions, aliases) { app.fitsmate.core.ArchivePlan.scopeFolder(scopes[it.path]) }
         }
         val sameDrive = io { runCatching { java.nio.file.Files.getFileStore(root.toPath()) == java.nio.file.Files.getFileStore((d.takeIf { it.exists() } ?: d.parentFile).toPath()) }.getOrDefault(false) }
-        archiveJob = ArchiveJob(d, plan, link = sameDrive)
+        val examples = plan.items.filter { it.folders.lastOrNull() == "lights" }.groupBy { it.target.lowercase() }.values.take(6).map { items ->
+            val i = items.first()
+            c.fileOf(i.source.path).absolutePath to File(d, i.relativePath.replace('/', File.separatorChar)).path
+        }
+        prefs.setProperty("archiveDest", d.path); savePrefs()
+        archiveDest = null
+        archiveJob = ArchiveJob(root, d, examples, plan, link = sameDrive)
     }
 
     fun setArchiveLink(link: Boolean) { archiveJob = archiveJob?.takeIf { !it.running }?.copy(link = link) ?: archiveJob }
 
-    fun cancelArchivePlan() { if (archiveJob?.running != true) archiveJob = null }
+    fun cancelArchivePlan() { if (archiveJob?.running != true) { archiveJob = null; archiveDest = null } }
 
     /**
      * Fills the clean archive: each file is hard-linked (same drive, no extra space) or copied.
