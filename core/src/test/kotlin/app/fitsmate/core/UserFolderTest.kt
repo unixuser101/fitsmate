@@ -77,6 +77,18 @@ class UserFolderTest {
     }
 }
 
+class TargetFromPathTest {
+    @Test
+    fun nightsOfOneTargetGetTheSameName() {
+        assertEquals("M31", SessionScanner.targetFromPath("/M31/night1"))
+        assertEquals("M31", SessionScanner.targetFromPath("/Astro/M31/Night 2/lights"))
+        assertEquals("M31", SessionScanner.targetFromPath("/M31 2026-12-02"))
+        assertEquals("M31", SessionScanner.targetFromPath("/M31/2026-12-01/subs"))
+        assertEquals("California Nebula", SessionScanner.targetFromPath("/California Nebula"))
+        assertEquals("lights", SessionScanner.targetFromPath("/lights"))
+    }
+}
+
 class StrictnessTest {
     @Test
     fun stricterFlagsMoreAndGentlerFewer() {

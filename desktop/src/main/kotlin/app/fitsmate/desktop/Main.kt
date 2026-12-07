@@ -275,6 +275,9 @@ fun SessionsScreen(state: AppState) {
     val shown = state.sessions.filter { matches(state.filter, it) }
     Page(state.sourceName, state, actions = { TextButton(onClick = { state.refresh() }) { Text("Refresh") } }) { mod ->
         Column(mod.fillMaxSize()) {
+            if (state.selected.isEmpty() && state.sessions.count { it.kind == SessionKind.ASTRO && it.lightFrames.isNotEmpty() } >= 2)
+                Text("To combine nights or folders into one stack, tick them and press Stack together.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 for (f in filters) FilterChip(selected = state.filter == f, onClick = { state.filter = f }, label = { Text("$f (${state.sessions.count { matches(f, it) }})") })
             }
@@ -300,6 +303,8 @@ fun SessionsScreen(state: AppState) {
                     Text("${chosen.size} selected, ${formatBytes(chosen.sumOf { it.totalBytes })}", Modifier.weight(1f))
                     Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(state.includeDarks, { state.includeDarks = it }); Text("Matching darks") }
                     Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(state.stackedOnly, { state.stackedOnly = it }); Text("Stacked results only") }
+                    val lightSel = chosen.filter { it.lightFrames.isNotEmpty() }
+                    if (lightSel.size >= 2) Button(onClick = { state.openStack(lightSel.first(), lightSel.drop(1)) }) { Text("Stack ${lightSel.size} together") }
                     Button(onClick = { pickFolder("Copy to…", state.lastDestination)?.let { state.copySelected(it, move = false) } }) { Text("Copy to folder…") }
                     OutlinedButton(onClick = { pickFolder("Move to…", state.lastDestination)?.let { state.copySelected(it, move = true) } }, enabled = !state.isLocal) { Text("Move to folder…") }
                     TextButton(onClick = { state.selected = emptySet() }) { Text("Clear") }
@@ -356,6 +361,10 @@ fun DetailScreen(state: AppState, session: Session) {
                     Button(onClick = { state.reviewAndAnalyse(session) }) { Text("Find bad subs: analyse ${session.lightFrames.size} light frames") }
                     OutlinedButton(onClick = { state.screen = Screen.Review(session, 0) }) { Text("Review ${session.lightFrames.size} light frames" + if (marked > 0) " ($marked left out of stack)" else "") }
                     OutlinedButton(onClick = { state.openStack(session) }, enabled = state.stackFrames(session).size >= 2) { Text("Stack ${state.stackFrames(session).size} good frames") }
+                    val nights = state.otherNights(session)
+                    if (nights.isNotEmpty()) Button(onClick = { state.openStack(session, nights) }) {
+                        Text("Stack all ${nights.size + 1} nights of ${session.title} together (${state.stackFrames(session).size + nights.sumOf { state.stackFrames(it).size }} frames)")
+                    }
                 }
                 OutlinedButton(onClick = { state.selected = setOf(session.path); pickFolder("Copy to…", state.lastDestination)?.let { state.copySelected(it, false) } }) { Text("Copy this session to a folder…") }
                 HorizontalDivider()
@@ -516,13 +525,27 @@ fun StackScreen(state: AppState, session: Session) {
                     for (m in RejectMethod.entries) FilterChip(selected = state.stackMethod == m, onClick = { state.stackMethod = m }, enabled = !st.running,
                         label = { Text(when (m) { RejectMethod.AUTO -> "Auto"; RejectMethod.WINSORIZED -> "Winsorized"; RejectMethod.GESDT -> "Gen. ESD" }) })
                 }
-                val others = state.otherNights(session)
-                if (others.isNotEmpty()) {
-                    Text("Add other nights of ${session.title}", style = MaterialTheme.typography.titleSmall)
-                    for (o in others) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(o.path in state.stackExtra, { state.stackExtra = if (it) state.stackExtra + o.path else state.stackExtra - o.path }, enabled = !st.running)
-                        Text((o.info.takenAt?.format(dateFormat) ?: o.name) + " · ${state.stackFrames(o).size} frames", style = MaterialTheme.typography.bodyMedium)
+                val sameTarget = state.otherNights(session)
+                val otherSets = state.lightSets(session) - sameTarget.toSet()
+                @Composable
+                fun setRow(o: Session) = Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(o.path in state.stackExtra, { state.stackExtra = if (it) state.stackExtra + o.path else state.stackExtra - o.path }, enabled = !st.running)
+                    Column {
+                        Text(o.title + (o.info.takenAt?.format(dateFormat)?.let { " · $it" } ?: "") + " · ${state.stackFrames(o).size} frames", style = MaterialTheme.typography.bodyMedium)
+                        Text(o.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+                if (sameTarget.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Other nights of ${session.title}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { state.stackExtra = state.stackExtra + sameTarget.map { it.path } }, enabled = !st.running) { Text("Tick all") }
+                    }
+                    for (o in sameTarget) setRow(o)
+                }
+                if (otherSets.isNotEmpty()) {
+                    Text(if (sameTarget.isEmpty()) "Add other nights or light sets from this folder" else "Other light sets in this folder", style = MaterialTheme.typography.titleSmall)
+                    Text("Tick any to combine them, whatever their folders are called. Frames that don't share stars with this set are left out.", style = MaterialTheme.typography.bodySmall)
+                    for (o in otherSets) setRow(o)
                 }
                 Text("Other telescopes or folders", style = MaterialTheme.typography.titleSmall)
                 for (f in state.stackFolders) Row(verticalAlignment = Alignment.CenterVertically) {

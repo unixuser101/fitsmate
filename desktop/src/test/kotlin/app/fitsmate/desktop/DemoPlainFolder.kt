@@ -93,7 +93,26 @@ fun main(args: Array<String>) {
                 val kept = File(lights, "rejected/${victim.name}").exists() || (state.notice ?: "").contains("Recycle Bin")
                 val removeOk = gone && kept
                 println("REMOVE CHECK: gone=$gone kept=$kept")
-                val ok = folderOk && filesOk && removeOk && putBackOk
+                // Two nights in folders the user named: offered together and stacked as one.
+                val nightsRoot = File(root.parentFile, root.name + "-nights").apply { deleteRecursively() }
+                dwarf.walkTopDown().filter { it.name.startsWith("M45_") }.sortedBy { it.name }.forEachIndexed { i, f ->
+                    f.copyTo(File(nightsRoot, "M45/night${if (i < 8) 1 else 2}/sub_%02d.fits".format(i + 1)))
+                }
+                state.openLocal(nightsRoot)
+                delay(300)
+                while (state.busy) delay(200)
+                val n1 = state.sessions.first { it.path.endsWith("night1") }
+                val nights = state.otherNights(n1)
+                println("NIGHTS: ${state.sessions.map { it.title + "@" + it.path }} other nights of ${n1.title}: ${nights.size}")
+                state.openStack(n1, nights)
+                state.startStack(n1)
+                delay(300)
+                while (state.stack.running) delay(200)
+                shot("plain-6-two-nights")
+                val stacked = state.stack.result?.stacked
+                println("TWO NIGHTS: stacked=$stacked error=${state.stack.error}")
+                val nightsOk = n1.title == "M45" && nights.size == 1 && (stacked ?: 0) > 8
+                val ok = folderOk && filesOk && removeOk && putBackOk && nightsOk
                 println(if (ok) "PLAIN FOLDER CHECK: OK" else "PLAIN FOLDER CHECK: FAILED")
                 exitProcess(if (ok) 0 else 1)
             }
