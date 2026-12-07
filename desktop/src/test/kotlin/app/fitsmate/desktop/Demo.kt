@@ -101,6 +101,24 @@ fun main(args: Array<String>) {
                 delay(300)
                 while (state.stack.running) delay(200)
                 shot("5-stack")
+                // Crop and save as the Save dialog would.
+                val st = state.stack
+                val r = st.result
+                if (r != null) {
+                    state.setCrop(app.fitsmate.core.stack.CropRect(r.width / 8, r.height / 8, r.width * 3 / 4, r.height * 3 / 4))
+                    shot("6-stack-crop")
+                    val out = File(shots.parentFile, "saved/test stack.fits").apply { parentFile.mkdirs() }
+                    state.saveStack(out)
+                    delay(300)
+                    while (state.busy) delay(200)
+                    val jpg = File(out.parentFile, "test stack.jpg")
+                    val back = out.inputStream().buffered().use { app.fitsmate.core.Fits.readImage(it) }
+                    val img = javax.imageio.ImageIO.read(jpg)
+                    val ok = back.width == r.width * 3 / 4 && back.height == r.height * 3 / 4 && img.width == back.width && img.height == back.height
+                    println("SAVE CHECK: fits ${back.width}x${back.height} jpg ${img.width}x${img.height} auto=${st.autoCrop} ok=$ok notice=${state.notice}")
+                    state.notice = null
+                    if (!ok) exitProcess(1)
+                }
                 println("STACK: ${state.stack.result?.let { "${it.stacked} frames, ${it.method}, ${it.reason}, skipped=${it.skipped}" } ?: state.stack.error}")
                 println("FLAGGED: ${state.flagReasons}")
                 exitProcess(0)
