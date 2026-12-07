@@ -51,9 +51,9 @@ fun main(args: Array<String>) {
                 }
                 suspend fun idle() { delay(300); while (state.busy) delay(100) }
                 state.chooseBatchOutput(null); state.chooseAstroWizardFolder(null)
-                state.openLocal(old).join(); idle()
-                shot("library-0-folder")
-                state.openLibrary().join(); idle()
+                shot("library-0-start")
+                state.openLibraryAt(old)
+                delay(500); idle(); while (state.screen != Screen.Library) delay(200)
                 state.libraryOpen = state.libraryTree.map { it.name }.toSet()
                 val m45 = state.libraryTree.first { it.name.startsWith("M 45") || it.name.startsWith("M45") }
                 state.librarySelected = m45.scopes.flatMap { s -> s.nights.map { state.libraryId(m45, s, it) } }.toSet()
