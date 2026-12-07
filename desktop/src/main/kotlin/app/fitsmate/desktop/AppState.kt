@@ -130,6 +130,7 @@ class AppState {
     var stack by mutableStateOf(StackJob())
     @Volatile private var cancelFlag = false
     private var analyseJob: Job? = null
+    private var analyseRun = 0
 
     val isLocal get() = client is FileScopeClient
     val brand get() = client?.brand ?: ""
@@ -430,6 +431,7 @@ class AppState {
     private fun forgetAnalysis() {
         analyseJob?.cancel()
         metrics.clear(); flagReasons.clear(); setChecks.clear()
+        autoChecked = emptySet()
     }
 
     /**
@@ -551,11 +553,25 @@ class AppState {
 
     /** The last analysis of each set (session path), shown on the Stack screen. */
     val setChecks = mutableStateMapOf<String, SetCheck>()
+    /** Sets already checked automatically, so a stopped or failed check isn't restarted on its own. */
+    private var autoChecked = emptySet<String>()
+
+    /** Checks the sets going into a stack that haven't been analysed, without a button press. */
+    fun autoCheck(sets: List<Session>) {
+        sets.forEach(::restore)
+        if (analysing != null || stack.running) return
+        val todo = sets.filter { it.path !in setChecks && it.path !in autoChecked && it.lightFrames.size >= 2 }
+        if (todo.isEmpty()) return
+        autoChecked = autoChecked + todo.map { it.path }
+        analyseSets(todo)
+    }
+
     /** While several sets are analysed: which one (1-based) of how many. */
     var analysingSet by mutableStateOf<Pair<Int, Int>?>(null)
 
     fun analyse(session: Session) {
         analyseJob?.cancel()
+        val run = ++analyseRun
         analyseJob = scope.launch {
             try {
                 val c = measure(session)
@@ -569,7 +585,7 @@ class AppState {
                     error = "None of the ${c.total} frames could be measured.$problems"
                 }
             } finally {
-                analysing = null
+                if (run == analyseRun) analysing = null
             }
         }
     }
@@ -580,6 +596,9 @@ class AppState {
      */
     fun analyseSets(sets: List<Session>) {
         analyseJob?.cancel()
+        val run = ++analyseRun
+        analysing = 0 to sets.sumOf { it.lightFrames.size }
+        analysingSet = 1 to sets.size
         analyseJob = scope.launch {
             try {
                 sets.forEachIndexed { i, s ->
@@ -587,8 +606,8 @@ class AppState {
                     measure(s)
                 }
             } finally {
-                analysing = null
-                analysingSet = null
+                // A newer check may have replaced this one; leave its progress showing.
+                if (run == analyseRun) { analysing = null; analysingSet = null }
             }
         }
     }
