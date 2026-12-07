@@ -164,10 +164,27 @@ fun main(args: Array<String>) {
                     shot("plain-7c-restored")
                 }
                 println("SAVED ANALYSIS OK: $savedOk")
+                // Batch: every target in the folder stacked, cropped and saved with no questions.
+                state.openLocal(schemeRoot)
+                delay(300)
+                while (state.busy) delay(200)
+                val targets = state.batchTargets()
+                state.startBatch(targets)
+                delay(500)
+                while (state.batchRunning) delay(300)
+                shot("plain-7d-batch")
+                println("BATCH: ${state.batch.map { "${it.target} sets=${it.sets.size} ok=${it.ok} ${it.status} -> ${it.output}" }}")
+                val saved = state.batch.firstOrNull()?.output?.let(::File)
+                val batchOk = targets.size == 1 && state.batch.all { it.ok } && saved != null && saved.isFile && saved.parentFile.name == "M45" &&
+                    File(saved.parentFile, saved.nameWithoutExtension + ".jpg").isFile && File(saved.parentFile, saved.nameWithoutExtension + "_log.txt").isFile
+                println("BATCH OK: $batchOk")
+                state.startOver()
+                val startOverOk = state.screen == Screen.Connect
+                println("START OVER OK: $startOverOk")
                 state.screen = Screen.Connect
                 shot("plain-8-start")
                 println("SCHEME CHECK: $schemeOk")
-                val ok = folderOk && filesOk && removeOk && putBackOk && nightsOk && schemeOk && checksOk && savedOk
+                val ok = folderOk && filesOk && removeOk && putBackOk && nightsOk && schemeOk && checksOk && savedOk && batchOk && startOverOk
                 println(if (ok) "PLAIN FOLDER CHECK: OK" else "PLAIN FOLDER CHECK: FAILED")
                 exitProcess(if (ok) 0 else 1)
             }

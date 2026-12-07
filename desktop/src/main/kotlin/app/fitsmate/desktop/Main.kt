@@ -184,6 +184,7 @@ fun App(state: AppState) {
                 is Screen.Detail -> DetailScreen(state, s.session)
                 is Screen.Review -> ReviewScreen(state, s.session, s.index)
                 is Screen.Stack -> StackScreen(state, s.session)
+                Screen.Batch -> BatchScreen(state)
                 is Screen.Files -> FilesScreen(state, s.files, s.index)
             }
         }
@@ -289,6 +290,12 @@ fun SessionsScreen(state: AppState) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 for (f in filters) FilterChip(selected = state.filter == f, onClick = { state.filter = f }, label = { Text("$f (${state.sessions.count { matches(f, it) }})") })
+            }
+            val targets = if (state.isLocal) state.batchTargets() else emptyList()
+            if (targets.isNotEmpty() && state.selected.isEmpty()) Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = { state.startBatch(targets) }, enabled = !state.batchRunning) { Text("Batch: stack ${if (targets.size == 1) "this target" else "all ${targets.size} targets"}") }
+                Text("Checks the subs (${state.strictness.label}), stacks every night and scope of each target, auto-crops and saves FITS, JPG and log in each target's folder. No questions asked.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             LazyVerticalGrid(GridCells.Adaptive(240.dp), Modifier.weight(1f).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(shown, key = { it.path }) { s ->
@@ -538,7 +545,7 @@ fun FilesScreen(state: AppState, files: List<File>, index: Int) {
 @Composable
 fun StackScreen(state: AppState, session: Session) {
     val st = state.stack
-    Page("Stack ${session.title}", state) { mod ->
+    Page("Stack ${session.title}", state, actions = { TextButton(onClick = { state.startOver() }, enabled = !st.running) { Text("Start over") } }) { mod ->
         Row(mod.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.width(440.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val total = state.stackFrameCount(session)
@@ -630,7 +637,10 @@ fun StackScreen(state: AppState, session: Session) {
                         Button(onClick = { pickSaveFile("Save the stack (FITS, and a JPG next to it)", state.stackFileName(session), state.lastStackFolder)?.let { state.saveStack(it) } }) { Text("Save FITS + JPG…") }
                         st.savedTo?.let { d -> OutlinedButton(onClick = { state.openFolder(File(d)) }) { Text("Open folder") } }
                     }
-                    st.savedTo?.let { Text("✓ Saved " + st.savedFiles.joinToString(" and ") + " in $it", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold) }
+                    st.savedTo?.let {
+                        Text("✓ Saved " + st.savedFiles.joinToString(" and ") + " in $it", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                        Button(onClick = { state.startOver() }) { Text("Start over: open another folder") }
+                    }
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -925,6 +935,57 @@ fun StackLogWindow(state: AppState) {
                         Button(onClick = { state.showStackLog = false }) { Text(if (st.running) "Hide" else "Close") }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun BatchScreen(state: AppState) {
+    val items = state.batch
+    Page("Batch stacking", state, back = !state.batchRunning, actions = { TextButton(onClick = { state.startOver() }, enabled = !state.batchRunning) { Text("Start over") } }) { mod ->
+        Column(mod.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val done = items.count { it.done }
+            val ok = items.count { it.ok }
+            Text(if (state.batchRunning) "Target ${minOf(done + 1, items.size)} of ${items.size}" else "Finished: $ok of ${items.size} target(s) stacked and saved.", style = MaterialTheme.typography.titleMedium)
+            LinearProgressIndicator(progress = { if (items.isEmpty()) 0f else done.toFloat() / items.size }, modifier = Modifier.fillMaxWidth())
+            if (state.batchRunning) {
+                val a = state.analysing
+                val p = state.stack.progress.takeIf { state.stack.running }
+                Text(when {
+                    a != null -> "Checking subs" + (state.analysingSet?.let { ", set ${it.first} of ${it.second}" } ?: "") + ": ${a.first} of ${a.second}"
+                    p != null -> p.toString()
+                    else -> "Starting…"
+                }, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { state.cancelBatch() }) { Text("Cancel batch") }
+                    TextButton(onClick = { state.showStackLog = true }) { Text("Show details") }
+                }
+            }
+            HorizontalDivider()
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items) { it ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val first = it.sets.first()
+                        ScopeIcon(state.scopes[first.path]?.kind ?: app.fitsmate.core.ScopeIdentity.Kind.OTHER, 26.dp, Modifier.padding(end = 8.dp))
+                        LaunchedEffect(first.path) { it.sets.forEach { s -> state.identifyScope(s) } }
+                        Column(Modifier.weight(1f)) {
+                            val scopes = it.sets.mapNotNull { s -> state.scopes[s.path]?.label }.distinct()
+                            Text(it.target + " · ${it.sets.size} set(s)" + (if (scopes.isNotEmpty()) " · " + scopes.joinToString(", ") else ""), fontWeight = FontWeight.SemiBold)
+                            Text(it.status, style = MaterialTheme.typography.bodySmall, color = when {
+                                it.ok -> MaterialTheme.colorScheme.primary
+                                it.done && it.status.startsWith("Failed") -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            })
+                            it.output?.let { o -> Text(o, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        it.output?.let { o -> TextButton(onClick = { state.openFolder(File(o).parentFile) }) { Text("Open folder") } }
+                    }
+                }
+            }
+            if (!state.batchRunning) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { state.startOver() }) { Text("Start over: open another folder") }
+                OutlinedButton(onClick = { state.screen = Screen.Sessions }) { Text("Back to this folder") }
             }
         }
     }

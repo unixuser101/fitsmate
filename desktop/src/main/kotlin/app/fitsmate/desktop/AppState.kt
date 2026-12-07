@@ -54,6 +54,8 @@ sealed interface Screen {
     data class Detail(val session: Session) : Screen
     data class Review(val session: Session, val index: Int, val back: Screen? = null) : Screen
     data class Stack(val session: Session) : Screen
+    /** Stacking every target in the folder, one after another. */
+    data object Batch : Screen
     /** FITS files opened one by one (Open FITS files…, or "Open with" from Explorer). */
     data class Files(val files: List<File>, val index: Int, val back: Screen) : Screen
 }
@@ -802,14 +804,19 @@ class AppState {
     fun startStack(session: Session) {
         val list = stackSessions(session)
         cancelFlag = false
-        scope.launch {
+        scope.launch { runStack(session, list, stackFolders, showWindow = true) }
+    }
+
+    /** Stacks [list] (plus [folders]) into [stack]; true if it produced an image. */
+    private suspend fun runStack(session: Session, list: List<Session>, folders: List<StackFolder>, showWindow: Boolean): Boolean {
+        run {
             val now = System.currentTimeMillis()
-            stack = StackJob(running = true, nights = list.size + stackFolders.sumOf { it.sessions }, startedAt = now, stageStartedAt = now)
+            stack = StackJob(running = true, nights = list.size + folders.sumOf { it.sessions }, startedAt = now, stageStartedAt = now)
             stackLog.clear()
-            showStackLog = true
+            if (showWindow) showStackLog = true
             logLine("FitsMate build ${BuildInfo.BUILD}, ${System.getProperty("os.name")}. Target ${session.title}.")
             for (s in list) logLine("Set ${s.path}: ${stackFrames(s).size} of ${s.lightFrames.size} subs used (${s.lightFrames.size - stackFrames(s).size} left out).")
-            for (f in stackFolders) logLine("Folder ${f.id}: ${f.frames.size} subs from ${f.sessions} session(s).")
+            for (f in folders) logLine("Folder ${f.id}: ${f.frames.size} subs from ${f.sessions} session(s).")
             try {
                 val inputs = ArrayList<Stacker.Input>()
                 val darkNames = ArrayList<String>()
@@ -819,7 +826,7 @@ class AppState {
                     val di = d?.dark?.let { input(it, null) }
                     inputs += stackFrames(s).map { input(it, di) }
                 }
-                for (f in stackFolders) {
+                for (f in folders) {
                     val darkInputs = HashMap<String, Stacker.Input>()
                     for ((e, d) in f.frames) {
                         val di = d?.let { dk -> darkNames += dk.name; darkInputs.getOrPut(dk.path) { Stacker.Input(dk.name) { b -> f.client.read(dk.path) { b(it) } } } }
@@ -855,6 +862,7 @@ class AppState {
             stack = stack.copy(finishedAt = System.currentTimeMillis())
             val text = stackLogText()
             withContext(Dispatchers.IO) { runCatching { lastStackLogFile.writeText(text) } }
+            return stack.result != null && stack.error == null
         }
     }
 
@@ -868,10 +876,13 @@ class AppState {
     }
 
     /** Saves the (cropped) stack as [fitsFile] and a JPG with the same name next to it. */
-    fun saveStack(fitsFile: File) = task {
+    fun saveStack(fitsFile: File) = task { writeStack(fitsFile) }
+
+    /** Writes the (cropped) stack as FITS, a JPG and the log, side by side. Returns the FITS file. */
+    private suspend fun writeStack(fitsFile: File): File? {
         val st = stack
-        val full = st.result ?: return@task
-        val argb = st.previewArgb ?: return@task
+        val full = st.result ?: return null
+        val argb = st.previewArgb ?: return null
         val c = (st.crop ?: app.fitsmate.core.stack.CropRect(0, 0, full.width, full.height)).clampTo(full.width, full.height)
         val fits = if (fitsFile.name.contains('.')) fitsFile else File(fitsFile.path + ".fits")
         val jpg = File(fits.parentFile, fits.name.substringBeforeLast('.') + ".jpg")
@@ -889,7 +900,86 @@ class AppState {
         prefs.setProperty("stackDest", fits.parentFile.path); savePrefs()
         stack = stack.copy(savedTo = fits.parentFile.path, savedFiles = listOf(fits.name, jpg.name) + if (logSaved) listOf(log.name) else emptyList())
         notice = "Saved ${c.w}×${c.h} stack:\n${fits.path}\n${jpg.path}" + if (logSaved) "\n${log.path}" else ""
+        return fits
     }
+
+    // ---- Batch: every target in the open folder, start to finish with no questions ----
+
+    /** One target in a batch: its sets, and how it went. */
+    data class BatchItem(val target: String, val sets: List<Session>, val status: String = "Waiting", val done: Boolean = false, val ok: Boolean = false, val output: String? = null)
+
+    var batch by mutableStateOf<List<BatchItem>>(emptyList())
+    var batchRunning by mutableStateOf(false)
+    private var batchJob: Job? = null
+
+    /** The targets the batch would stack: light sets of the open folder grouped by target name. */
+    fun batchTargets(): List<Pair<String, List<Session>>> = sessions
+        .filter { it.kind == SessionKind.ASTRO && it.lightFrames.size >= 2 }
+        .groupBy { targetKey(it) }.values
+        .map { sets -> sets.first().title to sets.sortedBy { it.path } }
+        .sortedBy { it.first.lowercase() }
+
+    /** Where a target's batch stack is saved: its Target folder in the suggested layout, else beside its first set. */
+    private fun batchFolder(sets: List<Session>): File? {
+        val c = client as? FileScopeClient ?: return null
+        val first = c.fileOf(sets.first().path)
+        val scheme = app.fitsmate.core.FolderScheme.parse(sets.first().path)
+        if (scheme != null) {
+            var d: File? = first
+            while (d != null && !d.name.equals(scheme.target, ignoreCase = true)) d = d.parentFile
+            if (d != null) return d
+        }
+        return if (first.name.equals("lights", ignoreCase = true)) first.parentFile?.parentFile ?: first.parentFile else first.parentFile ?: first
+    }
+
+    /**
+     * For each target: checks its subs at the current strictness (saved results reused), stacks all
+     * its nights and scopes with the chosen method, auto-crops, and saves FITS + JPG + log in the
+     * target's folder. Nothing is asked; a failed target is noted and the next one starts.
+     */
+    fun startBatch(targets: List<Pair<String, List<Session>>>) {
+        if (batchRunning || targets.isEmpty()) return
+        batch = targets.map { BatchItem(it.first, it.second) }
+        batchRunning = true
+        cancelFlag = false
+        screen = Screen.Batch
+        batchJob = scope.launch {
+            try {
+                for (i in batch.indices) {
+                    if (cancelFlag) break
+                    fun update(f: (BatchItem) -> BatchItem) { batch = batch.toMutableList().also { it[i] = f(it[i]) } }
+                    val item = batch[i]
+                    try {
+                        update { it.copy(status = "Checking subs") }
+                        item.sets.forEachIndexed { k, s -> analysingSet = (k + 1) to item.sets.size; measure(s) }
+                        analysing = null; analysingSet = null
+                        if (cancelFlag) break
+                        val used = item.sets.sumOf { stackFrames(it).size }
+                        if (used < 2) { update { it.copy(status = "Skipped: fewer than 2 good subs", done = true) }; continue }
+                        update { it.copy(status = "Stacking $used subs from ${item.sets.size} set(s)") }
+                        val ok = runStack(item.sets.first(), item.sets, emptyList(), showWindow = false)
+                        if (!ok) { update { it.copy(status = "Failed: ${stack.error ?: "no image"}", done = true) }; if (cancelFlag) break else continue }
+                        val dir = batchFolder(item.sets) ?: throw IOException("Batch saving needs a folder on this PC.")
+                        val name = stackFileName(item.sets.first()).let { n -> if (File(dir, n).exists()) n.substringBeforeLast('.') + "_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + ".fits" else n }
+                        val fits = writeStack(File(dir, name))
+                        val r = stack.result
+                        update { it.copy(status = "Done: ${r?.stacked} subs, %.0f min".format((r?.totalExposure ?: 0.0) / 60), done = true, ok = true, output = fits?.path) }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        update { it.copy(status = "Failed: ${e.message ?: e}", done = true) }
+                    }
+                }
+            } finally {
+                analysing = null; analysingSet = null
+                batch = batch.map { if (!it.done) it.copy(status = if (cancelFlag) "Cancelled" else it.status, done = true) else it }
+                batchRunning = false
+                notice = null
+            }
+        }
+    }
+
+    fun cancelBatch() { cancelFlag = true; if (analysing != null) batchJob?.cancel() }
 
     val lastStackFolder: File? get() = (prefs.getProperty("stackDest") ?: prefs.getProperty("dest"))?.let(::File)?.takeIf { it.isDirectory }
 
@@ -901,7 +991,16 @@ class AppState {
             is Screen.Detail -> Screen.Sessions
             Screen.Sessions -> { disconnect(); Screen.Connect }
             Screen.Connect -> Screen.Connect
+            Screen.Batch -> if (batchRunning) s else Screen.Sessions
         }
+    }
+
+    /** Back to the first screen, to open another folder or telescope. */
+    fun startOver() {
+        if (stack.running || batchRunning) return
+        showStackLog = false
+        disconnect()
+        screen = Screen.Connect
     }
 }
 
