@@ -140,7 +140,9 @@ fun main(args: Array<String>) {
                     shot("library-10-m1-combined")
                 }
 
-                val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.filter { !app.fitsmate.core.isInStacksFolder(it) && !it.startsWith("M1/") }.toList()
+                val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.filter { !app.fitsmate.core.isInStacksFolder(it) && !it.startsWith("M1/") }
+                    // Stacks saved in an object's own folder (M 45/FitsMate_…) are outputs, not archived subs.
+                    .filter { !(it.count { c -> c == '/' } == 1 && it.substringAfter('/').startsWith("FitsMate_")) }.toList()
                 val problems = listOfNotNull(
                     "old archive changed".takeIf { old.walkTopDown().count { it.isFile } != oldCount },
                     "a stack or failed sub was archived".takeIf { files.any { f -> app.fitsmate.core.isNotRawSub(f) } },
