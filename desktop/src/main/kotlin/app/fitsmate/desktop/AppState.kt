@@ -79,6 +79,10 @@ data class StackJob(
     /** The part of the stack that is saved; starts as the auto crop. */
     val crop: app.fitsmate.core.stack.CropRect? = null,
     val autoCrop: app.fitsmate.core.stack.CropRect? = null,
+    /** When stacking started and when the current stage started (System.currentTimeMillis). */
+    val startedAt: Long = 0,
+    val stageStartedAt: Long = 0,
+    val finishedAt: Long = 0,
 )
 
 /** Everything the window shows, and the work behind it. Runs work off the UI thread. */
@@ -768,11 +772,30 @@ class AppState {
         else runBlocking { lock.withLock { client!!.also { it.ensureAlive() }.read(e.path) { block(it) } } }
     }
 
+    /** What the last stack did, line by line, for the stacking window and the saved log. */
+    val stackLog = androidx.compose.runtime.mutableStateListOf<String>()
+    /** Whether the stacking window is open. It opens on Start stacking. */
+    var showStackLog by mutableStateOf(false)
+    val lastStackLogFile get() = File(home, "last-stack-log.txt")
+
+    private fun logLine(text: String) {
+        val t = stack.startedAt.takeIf { it > 0 }?.let { (System.currentTimeMillis() - it) / 1000 } ?: 0
+        stackLog += "[%d:%02d] %s".format(t / 60, t % 60, text)
+    }
+
+    fun stackLogText() = stackLog.joinToString(System.lineSeparator())
+
     fun startStack(session: Session) {
         val list = stackSessions(session)
         cancelFlag = false
         scope.launch {
-            stack = StackJob(running = true, nights = list.size + stackFolders.sumOf { it.sessions })
+            val now = System.currentTimeMillis()
+            stack = StackJob(running = true, nights = list.size + stackFolders.sumOf { it.sessions }, startedAt = now, stageStartedAt = now)
+            stackLog.clear()
+            showStackLog = true
+            logLine("FitsMate build ${BuildInfo.BUILD}, ${System.getProperty("os.name")}. Target ${session.title}.")
+            for (s in list) logLine("Set ${s.path}: ${stackFrames(s).size} of ${s.lightFrames.size} subs used (${s.lightFrames.size - stackFrames(s).size} left out).")
+            for (f in stackFolders) logLine("Folder ${f.id}: ${f.frames.size} subs from ${f.sessions} session(s).")
             try {
                 val inputs = ArrayList<Stacker.Input>()
                 val darkNames = ArrayList<String>()
@@ -790,21 +813,34 @@ class AppState {
                     }
                 }
                 stack = stack.copy(darks = darkNames.distinct().joinToString(", ").ifEmpty { null })
+                logLine("Darks: " + (stack.darks ?: "none matched"))
                 val result = withContext(Dispatchers.Default) {
                     Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod),
-                        onProgress = { p -> scope.launch { stack = stack.copy(progress = p) } },
-                        isCancelled = { cancelFlag })
+                        onProgress = { p -> scope.launch {
+                            if (p.stage != stack.progress?.stage) { stack = stack.copy(stageStartedAt = System.currentTimeMillis()); logLine("== ${p.stage}") }
+                            stack = stack.copy(progress = p)
+                        } },
+                        isCancelled = { cancelFlag },
+                        log = { line -> scope.launch { logLine(line) } })
                 }
                 val argb = withContext(Dispatchers.Default) { result.preview() }
                 val auto = withContext(Dispatchers.Default) { result.autoCrop() }
+                logLine("Auto crop: " + (auto?.let { "${it.w}×${it.h} at ${it.x},${it.y}" } ?: "none"))
                 stack = stack.copy(running = false, result = result, previewArgb = argb, preview = argbToImage(argb, result.width, result.height), crop = auto, autoCrop = auto)
+                logLine("Finished.")
             } catch (e: InterruptedException) {
                 stack = stack.copy(running = false, error = "Stacking cancelled.")
+                logLine("Cancelled.")
             } catch (e: OutOfMemoryError) {
                 stack = stack.copy(running = false, error = "Ran out of memory. Try fewer panels or nights at a time.")
+                logLine("Ran out of memory.")
             } catch (e: Throwable) {
                 stack = stack.copy(running = false, error = e.message ?: e.toString())
+                logLine("Failed: " + (e.stackTraceToString().lines().take(8).joinToString(" | ")))
             }
+            stack = stack.copy(finishedAt = System.currentTimeMillis())
+            val text = stackLogText()
+            withContext(Dispatchers.IO) { runCatching { lastStackLogFile.writeText(text) } }
         }
     }
 
@@ -832,9 +868,13 @@ class AppState {
             for (y in 0 until c.h) img.setRGB(0, y, c.w, 1, argb, (c.y + y) * full.width + c.x, full.width)
             javax.imageio.ImageIO.write(img, "jpg", jpg)
         }
+        logLine("Saved ${c.w}×${c.h}: ${fits.path}")
+        val log = File(fits.parentFile, fits.name.substringBeforeLast('.') + "_log.txt")
+        val logText = stackLogText()
+        val logSaved = io { runCatching { log.writeText(logText) }.isSuccess }
         prefs.setProperty("stackDest", fits.parentFile.path); savePrefs()
-        stack = stack.copy(savedTo = fits.parentFile.path, savedFiles = listOf(fits.name, jpg.name))
-        notice = "Saved ${c.w}×${c.h} stack:\n${fits.path}\n${jpg.path}"
+        stack = stack.copy(savedTo = fits.parentFile.path, savedFiles = listOf(fits.name, jpg.name) + if (logSaved) listOf(log.name) else emptyList())
+        notice = "Saved ${c.w}×${c.h} stack:\n${fits.path}\n${jpg.path}" + if (logSaved) "\n${log.path}" else ""
     }
 
     val lastStackFolder: File? get() = (prefs.getProperty("stackDest") ?: prefs.getProperty("dest"))?.let(::File)?.takeIf { it.isDirectory }

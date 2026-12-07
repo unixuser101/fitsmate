@@ -35,7 +35,14 @@ class Stacker(private val workDir: File) {
         val maxCanvasPixels: Long = 40_000_000,
     )
 
-    data class Progress(val stage: String, val done: Int, val total: Int)
+    /** [done] of [total] steps of [stage]; [percent] when the steps are not frames (show 43%, not 3297 of 7668). */
+    data class Progress(val stage: String, val done: Int, val total: Int, val percent: Boolean = false, val item: String? = null) {
+        override fun toString() = when {
+            total <= 1 -> stage
+            percent -> "$stage: ${done * 100 / total}%"
+            else -> "$stage ${done + 1} of $total"
+        }
+    }
 
     data class MethodTrial(val method: RejectMethod, val noise: Double, val rejectedPercent: Double)
 
@@ -134,8 +141,12 @@ class Stacker(private val workDir: File) {
         options: Options = Options(),
         onProgress: (Progress) -> Unit = {},
         isCancelled: () -> Boolean = { false },
+        /** A line for the stacking log: what was done to which file, and why any were left out. */
+        log: (String) -> Unit = {},
     ): Result {
         require(frames.size >= 2) { "Need at least 2 frames to stack" }
+        val rt = Runtime.getRuntime()
+        log("Stacking ${frames.size} subs. Rejection: ${options.method.label}. ${rt.availableProcessors()} cores, %.1f GB memory.".format(rt.maxMemory() / 1e9))
         workDir.mkdirs()
         workDir.listFiles()?.forEach { it.delete() }
         val skipped = ArrayList<String>()
@@ -154,30 +165,35 @@ class Stacker(private val workDir: File) {
         val analyzer = FrameAnalyzer()
         frames.forEachIndexed { idx, f ->
             checkCancel()
-            onProgress(Progress("Calibrating", idx, frames.size))
+            onProgress(Progress("Calibrating", idx, frames.size, item = f.name))
             try {
                 var img: Fits.Image? = null
                 f.read { img = Fits.readImage(it) }
                 val im = img ?: throw IOException("unreadable")
                 val d = darkFor(f)
-                if (d != null && d.width == im.width && d.height == im.height && d.planes.size == im.planes.size) {
+                val darkOk = d != null && d.width == im.width && d.height == im.height && d.planes.size == im.planes.size
+                if (d != null && !darkOk) log("${f.name}: dark ${f.dark?.name ?: options.dark?.name} is ${d.width}×${d.height}, sub is ${im.width}×${im.height}: not subtracted")
+                if (d != null && darkOk) {
                     for (c in im.planes.indices) { val p = im.planes[c]; val q = d.planes[c]; for (i in p.indices) p[i] -= q[i] }
                 }
                 val (fw, fh, planes) = debayer(im)
                 if (prepared.isEmpty()) channels = planes.size
-                if (planes.size != channels) { skipped += "${f.name} (${if (planes.size == 1) "mono" else "colour"}, the rest are not)"; return@forEachIndexed }
+                if (planes.size != channels) { skipped += "${f.name} (${if (planes.size == 1) "mono" else "colour"}, the rest are not)"; log("${f.name}: left out, ${if (planes.size == 1) "mono" else "colour"} and the rest are not"); return@forEachIndexed }
                 val lum = planes[if (planes.size == 3) 1 else 0]
                 val stars = analyzer.findStars(lum, fw, fh, im.saturation, max = 80)
-                if (stars.size < 4) { skipped += "${f.name} (too few stars)"; return@forEachIndexed }
+                if (stars.size < 4) { skipped += "${f.name} (too few stars)"; log("${f.name}: left out, only ${stars.size} stars found"); return@forEachIndexed }
                 val file = File(workDir, "raw_$idx.f32")
                 writePlanes(file, planes)
                 prepared += Prepared(idx, f.name, file, fw, fh, stars, im.header, diffNoise(lum, fw, fh))
+                log("${f.name}: ${im.width}×${im.height}${if (im.bayer != null) " ${im.bayer}" else ""}, " + (if (d != null && darkOk) "dark subtracted, " else "") + "${stars.size} stars, noise %.1f".format(prepared.last().noise))
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: Exception) {
                 skipped += "${f.name} (${e.message ?: e.javaClass.simpleName})"
+                log("${f.name}: left out, could not read: ${e.message ?: e.javaClass.simpleName}")
             }
         }
+        log("Calibrated ${prepared.size} of ${frames.size} subs (${if (channels == 3) "colour" else "mono"}).")
         if (prepared.size < 2) throw IOException("Not enough usable frames to stack (${prepared.size}). " + skipped.joinToString("; "))
 
         // Group frames that match each other directly. Best frames first, so each group's
@@ -186,7 +202,7 @@ class Stacker(private val workDir: File) {
         val groups = ArrayList<Group>()
         prepared.sortedWith(compareBy<Prepared> { -it.stars.size }.thenBy { it.noise }).forEachIndexed { i, p ->
             checkCancel()
-            onProgress(Progress("Matching stars", i, prepared.size))
+            onProgress(Progress("Matching stars", i, prepared.size, item = p.name))
             var joined = false
             for (g in groups.sortedByDescending { it.members.size }) {
                 if (g.ref.w != p.w || g.ref.h != p.h) continue
@@ -198,6 +214,7 @@ class Stacker(private val workDir: File) {
         // Link groups through their overlaps (more stars, since only part of the field may be
         // shared), keeping the strongest links: a maximum spanning tree on matched stars. Any
         // pixel scale and a flipped sensor are allowed, so other telescopes join too.
+        log("Matched stars: ${groups.size} group(s) of subs that share a field" + (if (groups.size > 1) ", sizes " + groups.map { it.members.size }.sortedDescending().take(20).joinToString(", ") else "") + ".")
         val main = groups.maxBy { it.members.size }
         val linkable = groups.filter { it === main || it.members.size >= 2 || groups.size <= 20 }
         val links = HashMap<Pair<Group, Group>, Pair<Transform, Int>>()
@@ -228,6 +245,7 @@ class Stacker(private val workDir: File) {
             }
             for ((p, t) in g.members) placedFrames += p to canvasToMain.then(base).then(t)
         }
+        log("Linked ${toGroup.size} of ${groups.size} group(s), $scopes pixel scale(s). ${placedFrames.size} subs placed" + (if (placedFrames.size < prepared.size) ", ${prepared.size - placedFrames.size} could not be aligned" else "") + ".")
         if (placedFrames.size < 2) throw IOException("Not enough frames could be aligned (${placedFrames.size}). " + skipped.joinToString("; "))
         // Reference first, so the others can be matched to its star brightness.
         val ref = main.ref
@@ -245,6 +263,7 @@ class Stacker(private val workDir: File) {
         val ox = floor(fps.minOf { it[0] }).toInt(); val oy = floor(fps.minOf { it[1] }).toInt()
         val cw = kotlin.math.ceil(fps.maxOf { it[2] }).toInt() - ox + 1
         val chh = kotlin.math.ceil(fps.maxOf { it[3] }).toInt() - oy + 1
+        log("Canvas ${cw}×${chh} pixels, scale %.2f.".format(canvasScale))
         if (cw.toLong() * chh > options.maxCanvasPixels) throw IOException("The frames spread over ${cw}×${chh} pixels, which is too big to stack on the phone. Stack fewer panels or telescopes at a time.")
 
         // Reference stars on the canvas, for matching each frame's brightness to the reference.
@@ -260,7 +279,7 @@ class Stacker(private val workDir: File) {
         var totalExposure = 0.0
         placedFrames.forEachIndexed { idx, (p, t) ->
             checkCancel()
-            onProgress(Progress("Aligning", idx, placedFrames.size))
+            onProgress(Progress("Aligning and matching brightness", idx, placedFrames.size, item = p.name))
             val fp = fps[idx]
             val bx0 = (floor(fp[0]).toInt() - ox).coerceAtLeast(0); val by0 = (floor(fp[1]).toInt() - oy).coerceAtLeast(0)
             val bx1 = (kotlin.math.ceil(fp[2]).toInt() - ox).coerceAtMost(cw - 1); val by1 = (kotlin.math.ceil(fp[3]).toInt() - oy).coerceAtMost(chh - 1)
@@ -339,11 +358,16 @@ class Stacker(private val workDir: File) {
             val result = List(channels) { FloatArray(plane) }
             val coverage = IntArray(plane)
             val rejected = AtomicLong(); val total = AtomicLong()
-            val stripRows = (4_000_000 / (n.toLong() * cw)).toInt().coerceIn(1, 64)
+            // As many rows at a time as memory allows: each strip reads a little of every sub, and
+            // its rows are combined in parallel, so one-row strips (many subs, small heap) are slow.
+            val stripRows = (stripBudgetFloats() / (n.toLong() * cw)).toInt().coerceIn(1, 512)
             val strips = (chh + stripRows - 1) / stripRows
+            log("Method: ${method.label}. $reason")
+            log("Combining $n subs, $stripRows row(s) at a time, $strips strip(s) per colour.")
+            val stage = "Combining $n subs" + if (channels == 3) " (red, green, blue)" else ""
             for (c in 0 until channels) for (s in 0 until strips) {
                 checkCancel()
-                onProgress(Progress("Stacking", c * strips + s, channels * strips))
+                onProgress(Progress(stage, c * strips + s, channels * strips, percent = true))
                 val y0 = s * stripRows; val y1 = minOf(chh, y0 + stripRows)
                 val buf = readStrip(files, placed, norm, c, cw, y0, y1)
                 combineRows(buf, n, cw, y0, y1, frameWeights, method, gesd, result[c], rejected, total, if (c == 0) coverage else null)
@@ -361,6 +385,7 @@ class Stacker(private val workDir: File) {
             val ow = x1 - x0 + 1; val oh = y1 - y0 + 1
             val cropped = result.map { p -> FloatArray(ow * oh) { i -> p[(y0 + i / ow) * cw + x0 + i % ow] } }
             val cov = IntArray(ow * oh) { i -> coverage[(y0 + i / ow) * cw + x0 + i % ow] }
+            log("Stacked $n subs into ${ow}×${oh}, %.0f s total exposure, %.2f%% of pixels rejected.".format(totalExposure, if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0))
             onProgress(Progress("Done", 1, 1))
             return Result(ow, oh, cropped, ref.header, method, reason, trials, n, skipped,
                 if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0, totalExposure, ref.name,
@@ -438,6 +463,9 @@ class Stacker(private val workDir: File) {
     }
 
     companion object {
+        /** Floats for one strip of every sub: a sixth of the heap, between 16 MB and 1.6 GB. */
+        fun stripBudgetFloats(): Long = (Runtime.getRuntime().maxMemory() / 6 / 4).coerceIn(4_000_000L, 400_000_000L)
+
         /** Superpixel debayer: one RGB pixel per 2x2 Bayer cell (greens averaged). */
         fun debayer(im: Fits.Image): Triple<Int, Int, List<FloatArray>> {
             val bayer = im.bayer ?: return Triple(im.width, im.height, im.planes)

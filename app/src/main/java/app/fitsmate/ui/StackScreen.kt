@@ -117,7 +117,7 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 )
                 if (st.running) {
                     val p = st.progress
-                    Text((if (st.nights > 1) "${st.nights} nights, ${st.frames} frames. " else "") + (p?.let { "${it.stage} ${if (it.total > 1) "${it.done + 1} of ${it.total}" else ""}" } ?: "Starting…"))
+                    Text((if (st.nights > 1) "${st.nights} nights, ${st.frames} frames. " else "") + (p?.toString() ?: "Starting…"))
                     if (p != null && p.total > 0) LinearProgressIndicator(progress = { (p.done.toFloat() / p.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
                     st.darkName?.let { Text("Dark: $it", style = MaterialTheme.typography.bodySmall) }

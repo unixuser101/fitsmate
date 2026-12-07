@@ -158,6 +158,7 @@ fun formatBytes(b: Long): String = when {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun App(state: AppState) {
+    if (state.showStackLog) StackLogWindow(state)
     Column(Modifier.fillMaxSize()) {
         state.update?.let { n ->
             val exit = LocalExit.current
@@ -581,12 +582,16 @@ fun StackScreen(state: AppState, session: Session) {
                 HorizontalDivider()
                 if (st.running) {
                     val p = st.progress
-                    Text((if (st.nights > 1) "${st.nights} nights/sessions. " else "") + (p?.let { "${it.stage} ${if (it.total > 1) "${it.done + 1} of ${it.total}" else ""}" } ?: "Starting…"))
+                    Text((if (st.nights > 1) "${st.nights} nights/sessions. " else "") + (p?.toString() ?: "Starting…"))
                     if (p != null && p.total > 0) LinearProgressIndicator(progress = { (p.done.toFloat() / p.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
-                    OutlinedButton(onClick = { state.cancel() }) { Text("Cancel") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { state.cancel() }) { Text("Cancel") }
+                        TextButton(onClick = { state.showStackLog = true }) { Text("Show details") }
+                    }
                 } else {
                     st.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (state.stackLog.isNotEmpty()) TextButton(onClick = { state.showStackLog = true }) { Text("Show stacking log") }
                     Button(onClick = { state.startStack(session) }, enabled = total >= 2 && state.analysing == null) { Text(if (st.result == null) "Start stacking" else "Stack again") }
                 }
                 st.result?.let { r ->
@@ -858,4 +863,58 @@ fun SetChecks(state: AppState, session: Session, stacking: Boolean) {
         }
     }
     Text("Each night on each scope is judged on its own. Your files are not touched: Review a set to put any sub back.", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** What stacking is doing right now, with the full log to copy or send when something looks wrong. */
+@Composable
+fun StackLogWindow(state: AppState) {
+    val st = state.stack
+    Window(onCloseRequest = { state.showStackLog = false }, title = "FitsMate: stacking", state = rememberWindowState(size = DpSize(760.dp, 560.dp))) {
+        MaterialTheme(colorScheme = darkColorScheme()) {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Ticks once a second so the times move while a long stage runs.
+                    val now by produceState(System.currentTimeMillis(), st.running) { while (st.running) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } ; value = System.currentTimeMillis() }
+                    fun mmss(ms: Long) = (ms / 1000).let { "%d:%02d".format(it / 60, it % 60) }
+                    val end = if (st.running) now else st.finishedAt.takeIf { it > 0 } ?: now
+                    val p = st.progress
+                    Text(when {
+                        st.running -> p?.toString() ?: "Starting…"
+                        st.error != null -> st.error
+                        st.result != null -> "Finished: ${st.result.stacked} subs stacked."
+                        else -> "Not stacking."
+                    }, style = MaterialTheme.typography.titleMedium)
+                    if (st.running) {
+                        if (p != null && p.total > 1) LinearProgressIndicator(progress = { (p.done.toFloat() / p.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    Text(listOfNotNull(
+                        p?.item?.takeIf { st.running }?.let { "File: $it" },
+                        st.startedAt.takeIf { it > 0 }?.let { "Elapsed ${mmss(end - it)}" },
+                        st.stageStartedAt.takeIf { it > 0 && st.running }?.let { "this stage ${mmss(end - it)}" },
+                    ).joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val list = rememberLazyListState()
+                    LaunchedEffect(state.stackLog.size) { if (state.stackLog.isNotEmpty()) list.scrollToItem(state.stackLog.lastIndex) }
+                    Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF111111)).padding(8.dp)) {
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
+                                items(state.stackLog) { Text(it, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
+                    }
+                    var copied by remember { mutableStateOf(false) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = {
+                            java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(state.stackLogText()), null)
+                            copied = true
+                        }) { Text(if (copied) "Copied" else "Copy log") }
+                        if (st.running) OutlinedButton(onClick = { state.cancel() }) { Text("Cancel stacking") }
+                        Spacer(Modifier.weight(1f))
+                        Text("Also saved next to the stack when you save it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = { state.showStackLog = false }) { Text(if (st.running) "Hide" else "Close") }
+                    }
+                }
+            }
+        }
+    }
 }
