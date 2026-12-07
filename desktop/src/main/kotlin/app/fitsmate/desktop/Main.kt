@@ -363,6 +363,7 @@ fun CopyDialog(state: AppState, job: CopyJob) {
 @Composable
 fun DetailScreen(state: AppState, session: Session) {
     val dark by produceState<String?>(null, session.path) { value = runCatching { state.matchDark(session) }.getOrNull()?.dark?.name }
+    LaunchedEffect(session.path) { state.restore(session) }
     Page(session.title, state) { mod ->
         Row(mod.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.weight(1.4f).fillMaxHeight()) { Thumb(state, session.mainImage, Modifier.fillMaxSize()) }
@@ -373,6 +374,9 @@ fun DetailScreen(state: AppState, session: Session) {
                 if (session.kind == SessionKind.ASTRO) Text(dark?.let { "Matching dark: $it" } ?: "Matching dark: none found for these settings.", style = MaterialTheme.typography.bodySmall)
                 if (session.lightFrames.isNotEmpty()) {
                     val marked = session.lightFrames.count { it.path in state.badFrames }
+                    state.setChecks[session.path]?.let { c ->
+                        Text("Analysed before: ${c.measured} of ${c.total} subs measured, ${c.leftOut} left out of the stack. Saved beside the subs in ${app.fitsmate.core.AnalysisCache.FILE_NAME}, so only new or changed subs are measured again.", style = MaterialTheme.typography.bodySmall)
+                    }
                     Button(onClick = { state.reviewAndAnalyse(session) }) { Text("Find bad subs: analyse ${session.lightFrames.size} light frames") }
                     OutlinedButton(onClick = { state.screen = Screen.Review(session, 0) }) { Text("Review ${session.lightFrames.size} light frames" + if (marked > 0) " ($marked left out of stack)" else "") }
                     OutlinedButton(onClick = { state.openStack(session) }, enabled = state.stackFrames(session).size >= 2) { Text("Stack ${state.stackFrames(session).size} good frames") }
@@ -402,6 +406,7 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
     fun go(to: Int) { state.screen = (state.screen as? Screen.Review)?.copy(index = to.coerceIn(0, frames.lastIndex)) ?: Screen.Review(session, to.coerceIn(0, frames.lastIndex)) }
     val view by produceState<Result<FitsView>?>(null, frame.path) { value = runCatching { state.fits(frame) } }
     LaunchedEffect(frame.path) { frames.getOrNull(i + 1)?.let { runCatching { state.local(it) } } }
+    LaunchedEffect(session.path) { state.restore(session) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val marked = frames.count { it.path in state.badFrames }
