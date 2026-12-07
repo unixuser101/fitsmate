@@ -54,6 +54,8 @@ sealed interface Screen {
     data class Detail(val session: Session) : Screen
     data class Review(val session: Session, val index: Int, val back: Screen? = null) : Screen
     data class Stack(val session: Session) : Screen
+    /** Combining already-stacked FITS files from one folder; [chosen] holds the ticked paths. */
+    data class Combine(val dir: File, val files: List<File>, val chosen: Set<String>) : Screen
     /** Stacking every target in the folder, one after another. */
     data object Batch : Screen
     /** FITS files opened one by one (Open FITS files…, or "Open with" from Explorer). */
@@ -804,21 +806,49 @@ class AppState {
     fun startStack(session: Session) {
         val list = stackSessions(session)
         cancelFlag = false
-        scope.launch { runStack(session, list, stackFolders, showWindow = true) }
+        scope.launch { runStack(session.title, list, stackFolders, showWindow = true) }
     }
 
+    // ---- Combining images that are already stacks ----
+
+    /** FITS files directly in [dir], biggest first: the stacks to combine. */
+    fun stackedFitsIn(dir: File): List<File> = dir.listFiles().orEmpty()
+        .filter { it.isFile && it.extension.lowercase() in setOf("fit", "fits", "fts") && it.length() > 2880 }
+        .sortedBy { it.name.lowercase() }
+
+    /** Opens the Combine screen on [dir]'s FITS files, all ticked. */
+    fun openCombine(dir: File) {
+        val files = stackedFitsIn(dir)
+        if (files.size < 2) { error = "Found ${files.size} FITS file(s) in ${dir.path}. Put at least two stacked images in one folder."; return }
+        prefs.setProperty("combineFolder", dir.path); savePrefs()
+        if (!stack.running) stack = StackJob()
+        screen = Screen.Combine(dir, files, files.map { it.path }.toSet())
+    }
+
+    val lastCombineFolder: File? get() = prefs.getProperty("combineFolder")?.let(::File)?.takeIf { it.isDirectory }
+
+    /** Aligns the chosen stacks and averages them, weighted by noise; no rejection. */
+    fun startCombine(files: List<File>) {
+        cancelFlag = false
+        scope.launch { runStack(files.first().parentFile?.name ?: "Combined", emptyList(), emptyList(), showWindow = true, files = files) }
+    }
+
+    fun combineFileName(dir: File) = "FitsMate_${dir.name.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()}_combined_${stack.result?.stacked ?: 0}.fits"
+
     /** Stacks [list] (plus [folders]) into [stack]; true if it produced an image. */
-    private suspend fun runStack(session: Session, list: List<Session>, folders: List<StackFolder>, showWindow: Boolean): Boolean {
+    private suspend fun runStack(title: String, list: List<Session>, folders: List<StackFolder>, showWindow: Boolean, files: List<File> = emptyList()): Boolean {
         run {
             val now = System.currentTimeMillis()
             stack = StackJob(running = true, nights = list.size + folders.sumOf { it.sessions }, startedAt = now, stageStartedAt = now)
             stackLog.clear()
             if (showWindow) showStackLog = true
-            logLine("FitsMate build ${BuildInfo.BUILD}, ${System.getProperty("os.name")}. Target ${session.title}.")
+            logLine("FitsMate build ${BuildInfo.BUILD}, ${System.getProperty("os.name")}. ${if (files.isEmpty()) "Target" else "Combining stacked images:"} $title.")
+            for (f in files) logLine("Image ${f.path} (%.1f MB)".format(f.length() / 1e6))
             for (s in list) logLine("Set ${s.path}: ${stackFrames(s).size} of ${s.lightFrames.size} subs used (${s.lightFrames.size - stackFrames(s).size} left out).")
             for (f in folders) logLine("Folder ${f.id}: ${f.frames.size} subs from ${f.sessions} session(s).")
             try {
                 val inputs = ArrayList<Stacker.Input>()
+                for (f in files) inputs += Stacker.Input(f.name) { b -> f.inputStream().buffered(1 shl 16).use(b) }
                 val darkNames = ArrayList<String>()
                 for (s in list) {
                     val d = runCatching { matchDark(s) }.getOrNull()
@@ -834,9 +864,9 @@ class AppState {
                     }
                 }
                 stack = stack.copy(darks = darkNames.distinct().joinToString(", ").ifEmpty { null })
-                logLine("Darks: " + (stack.darks ?: "none matched"))
+                if (files.isEmpty()) logLine("Darks: " + (stack.darks ?: "none matched"))
                 val result = withContext(Dispatchers.Default) {
-                    Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod),
+                    Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty()),
                         onProgress = { p -> scope.launch {
                             if (p.stage != stack.progress?.stage) { stack = stack.copy(stageStartedAt = System.currentTimeMillis()); logLine("== ${p.stage}") }
                             stack = stack.copy(progress = p)
@@ -957,7 +987,7 @@ class AppState {
                         val used = item.sets.sumOf { stackFrames(it).size }
                         if (used < 2) { update { it.copy(status = "Skipped: fewer than 2 good subs", done = true) }; continue }
                         update { it.copy(status = "Stacking $used subs from ${item.sets.size} set(s)") }
-                        val ok = runStack(item.sets.first(), item.sets, emptyList(), showWindow = false)
+                        val ok = runStack(item.sets.first().title, item.sets, emptyList(), showWindow = false)
                         if (!ok) { update { it.copy(status = "Failed: ${stack.error ?: "no image"}", done = true) }; if (cancelFlag) break else continue }
                         val dir = batchFolder(item.sets) ?: throw IOException("Batch saving needs a folder on this PC.")
                         val name = stackFileName(item.sets.first()).let { n -> if (File(dir, n).exists()) n.substringBeforeLast('.') + "_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + ".fits" else n }
@@ -992,6 +1022,7 @@ class AppState {
             Screen.Sessions -> { disconnect(); Screen.Connect }
             Screen.Connect -> Screen.Connect
             Screen.Batch -> if (batchRunning) s else Screen.Sessions
+            is Screen.Combine -> if (stack.running) s else { stack = StackJob(); Screen.Connect }
         }
     }
 

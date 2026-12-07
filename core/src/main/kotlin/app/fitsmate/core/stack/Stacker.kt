@@ -33,6 +33,12 @@ class Stacker(private val workDir: File) {
         val dark: Input? = null,
         /** Largest output canvas, in pixels, so a runaway mosaic can't exhaust memory. */
         val maxCanvasPixels: Long = 40_000_000,
+        /**
+         * For combining images that are already stacks: a plain average weighted by each image's
+         * noise (so longer integrations count for more), with no pixel rejection, which needs
+         * many frames to mean anything.
+         */
+        val average: Boolean = false,
     )
 
     /** [done] of [total] steps of [stage]; [percent] when the steps are not frames (show 43%, not 3297 of 7668). */
@@ -146,7 +152,7 @@ class Stacker(private val workDir: File) {
     ): Result {
         require(frames.size >= 2) { "Need at least 2 frames to stack" }
         val rt = Runtime.getRuntime()
-        log("Stacking ${frames.size} subs. Rejection: ${options.method.label}. ${rt.availableProcessors()} cores, %.1f GB memory.".format(rt.maxMemory() / 1e9))
+        log((if (options.average) "Combining ${frames.size} stacked images, weighted average." else "Stacking ${frames.size} subs. Rejection: ${options.method.label}.") + " ${rt.availableProcessors()} cores, %.1f GB memory.".format(rt.maxMemory() / 1e9))
         workDir.mkdirs()
         workDir.listFiles()?.forEach { it.delete() }
         val skipped = ArrayList<String>()
@@ -324,7 +330,9 @@ class Stacker(private val workDir: File) {
             var method = options.method
             var reason: String
             val trials = ArrayList<MethodTrial>()
-            if (method == RejectMethod.AUTO) {
+            if (options.average) {
+                reason = "Weighted average of $n stacked images, each weighted by 1/noise², so deeper stacks count for more. No pixel rejection, as that needs many frames."
+            } else if (method == RejectMethod.AUTO) {
                 onProgress(Progress("Comparing methods", 0, 1))
                 if (n < 15) {
                     method = RejectMethod.WINSORIZED
@@ -370,7 +378,7 @@ class Stacker(private val workDir: File) {
                 onProgress(Progress(stage, c * strips + s, channels * strips, percent = true))
                 val y0 = s * stripRows; val y1 = minOf(chh, y0 + stripRows)
                 val buf = readStrip(files, placed, norm, c, cw, y0, y1)
-                combineRows(buf, n, cw, y0, y1, frameWeights, method, gesd, result[c], rejected, total, if (c == 0) coverage else null)
+                combineRows(buf, n, cw, y0, y1, frameWeights, method, gesd, result[c], rejected, total, if (c == 0) coverage else null, reject = !options.average)
             }
             // Trim the thin, noisy wedges that only a few frames reach (rotation, dithering).
             val covered = coverage.filter { it > 0 }.sorted()
@@ -445,7 +453,7 @@ class Stacker(private val workDir: File) {
         return buf
     }
 
-    private fun combineRows(buf: FloatArray, n: Int, w: Int, y0: Int, y1: Int, weights: DoubleArray, method: RejectMethod, gesd: GesdTable, out: FloatArray, rejected: AtomicLong, total: AtomicLong, coverage: IntArray?) {
+    private fun combineRows(buf: FloatArray, n: Int, w: Int, y0: Int, y1: Int, weights: DoubleArray, method: RejectMethod, gesd: GesdTable, out: FloatArray, rejected: AtomicLong, total: AtomicLong, coverage: IntArray?, reject: Boolean = true) {
         IntStream.range(0, y1 - y0).parallel().forEach { r ->
             val comb = Combiner(n, gesd)
             val vals = FloatArray(n)
@@ -453,7 +461,7 @@ class Stacker(private val workDir: File) {
             for (x in 0 until w) {
                 System.arraycopy(buf, (r * w + x) * n, vals, 0, n)
                 val i = (y0 + r) * w + x
-                out[i] = comb.combine(vals, weights, n, method)
+                out[i] = comb.combine(vals, weights, n, method, reject)
                 rej += comb.lastRejected
                 tot += comb.lastCount
                 if (coverage != null) coverage[i] = comb.lastCount

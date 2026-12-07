@@ -185,6 +185,7 @@ fun App(state: AppState) {
                 is Screen.Review -> ReviewScreen(state, s.session, s.index)
                 is Screen.Stack -> StackScreen(state, s.session)
                 Screen.Batch -> BatchScreen(state)
+                is Screen.Combine -> CombineScreen(state, s)
                 is Screen.Files -> FilesScreen(state, s.files, s.index)
             }
         }
@@ -246,6 +247,9 @@ fun ConnectScreen(state: AppState) {
             OutlinedButton(onClick = { pickFolder("Open a folder of telescope files", state.lastFolder)?.let { state.openLocal(it) } }, enabled = !state.busy) { Text("Open a folder…") }
             state.lastFolder?.let { f -> TextButton(onClick = { state.openLocal(f) }) { Text("Reopen ${f.path}") } }
             OutlinedButton(onClick = { state.openFiles(pickFitsFiles(state.lastFileFolder)) }) { Text("Open FITS files…") }
+            OutlinedButton(onClick = { pickFolder("A folder of stacked images (FITS) to combine", state.lastCombineFolder ?: state.lastStackFolder)?.let { state.openCombine(it) } }, enabled = !state.busy) { Text("Combine stacked images…") }
+            Text("Already have stacks from other nights, scopes or apps? Put the FITS files in one folder: FitsMate aligns them and averages them, weighting each by its noise so deeper stacks count for more.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Build ${BuildInfo.BUILD}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -611,45 +615,9 @@ fun StackScreen(state: AppState, session: Session) {
                     if (state.stackLog.isNotEmpty()) TextButton(onClick = { state.showStackLog = true }) { Text("Show stacking log") }
                     Button(onClick = { state.startStack(session) }, enabled = total >= 2 && state.analysing == null) { Text(if (st.result == null) "Start stacking" else "Stack again") }
                 }
-                st.result?.let { r ->
-                    HorizontalDivider()
-                    Text("Stacked ${r.stacked} frames" + (if (st.nights > 1) " from ${st.nights} sessions" else "") + ", %.0f s total exposure, ${r.width}×${r.height}.".format(r.totalExposure))
-                    if (r.scopes > 1) Text("Combined ${r.scopes} telescopes or setups, at the finest pixel scale.", fontWeight = FontWeight.SemiBold)
-                    if (r.isMosaic) Text("Mosaic: ${r.panels} panel group(s), %.1f× the area of one frame.".format(r.width.toDouble() * r.height / (r.frameWidth * r.frameHeight)), fontWeight = FontWeight.SemiBold)
-                    Text("Method: ${r.method.label}", fontWeight = FontWeight.SemiBold)
-                    Text(r.reason)
-                    for (t in r.trials) Text("• ${t.method.label}: noise %.2f, rejected %.2f%%".format(t.noise, t.rejectedPercent), style = MaterialTheme.typography.bodySmall)
-                    Text("Pixels rejected overall: %.2f%%".format(r.rejectedPercent), style = MaterialTheme.typography.bodySmall)
-                    Text(st.darks?.let { "Darks subtracted: $it" } ?: "No matching dark was found, so none was subtracted.", style = MaterialTheme.typography.bodySmall)
-                    if (r.skipped.isNotEmpty()) Text("Left out: " + r.skipped.joinToString("; "), style = MaterialTheme.typography.bodySmall)
-                    HorizontalDivider()
-                    Text("Crop", style = MaterialTheme.typography.titleSmall)
-                    val c = st.crop
-                    Text(if (c == null || (c.w == r.width && c.h == r.height)) "Whole image, ${r.width}×${r.height}. Drag on the image to draw a crop box."
-                        else "Keeping ${c.w}×${c.h} of ${r.width}×${r.height}" + (if (c == st.autoCrop) " (auto: where enough frames overlap)." else ".") + " Drag the box or its edges to adjust.",
-                        style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { state.setCrop(st.autoCrop) }, enabled = st.autoCrop != null && c != st.autoCrop) { Text("Auto crop") }
-                        OutlinedButton(onClick = { state.setCrop(null) }, enabled = c != null) { Text("No crop") }
-                    }
-                    HorizontalDivider()
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { pickSaveFile("Save the stack (FITS, and a JPG next to it)", state.stackFileName(session), state.lastStackFolder)?.let { state.saveStack(it) } }) { Text("Save FITS + JPG…") }
-                        st.savedTo?.let { d -> OutlinedButton(onClick = { state.openFolder(File(d)) }) { Text("Open folder") } }
-                    }
-                    st.savedTo?.let {
-                        Text("✓ Saved " + st.savedFiles.joinToString(" and ") + " in $it", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                        Button(onClick = { state.startOver() }) { Text("Start over: open another folder") }
-                    }
-                }
+                StackResultPanel(state, state.stackFileName(session))
             }
-            Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black), contentAlignment = Alignment.Center) {
-                val img = st.preview
-                val res = st.result
-                if (img != null && res != null && !st.running) CropView(img, res.width, res.height, st.crop) { state.setCrop(it) }
-                else img?.let { Image(it, "Stacked image", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-                    ?: Text("The stacked image appears here.", color = Color.Gray)
-            }
+            StackPreview(state)
         }
     }
 }
@@ -987,6 +955,109 @@ fun BatchScreen(state: AppState) {
                 Button(onClick = { state.startOver() }) { Text("Start over: open another folder") }
                 OutlinedButton(onClick = { state.screen = Screen.Sessions }) { Text("Back to this folder") }
             }
+        }
+    }
+}
+
+/** The stack's numbers, crop and save buttons, for the Stack and Combine screens. */
+@Composable
+fun StackResultPanel(state: AppState, saveName: String, combined: Boolean = false, saveDir: File? = null) {
+    val st = state.stack
+    st.result?.let { r ->
+        HorizontalDivider()
+        if (combined) Text("Combined ${r.stacked} stacked images, ${r.width}×${r.height}.") else Text("Stacked ${r.stacked} frames" + (if (st.nights > 1) " from ${st.nights} sessions" else "") + ", %.0f s total exposure, ${r.width}×${r.height}.".format(r.totalExposure))
+        if (r.scopes > 1) Text("Combined ${r.scopes} telescopes or setups, at the finest pixel scale.", fontWeight = FontWeight.SemiBold)
+        if (r.isMosaic) Text("Mosaic: ${r.panels} panel group(s), %.1f× the area of one frame.".format(r.width.toDouble() * r.height / (r.frameWidth * r.frameHeight)), fontWeight = FontWeight.SemiBold)
+        if (!combined) Text("Method: ${r.method.label}", fontWeight = FontWeight.SemiBold)
+        Text(r.reason)
+        for (t in r.trials) Text("• ${t.method.label}: noise %.2f, rejected %.2f%%".format(t.noise, t.rejectedPercent), style = MaterialTheme.typography.bodySmall)
+        if (!combined) Text("Pixels rejected overall: %.2f%%".format(r.rejectedPercent), style = MaterialTheme.typography.bodySmall)
+        if (!combined) Text(st.darks?.let { "Darks subtracted: $it" } ?: "No matching dark was found, so none was subtracted.", style = MaterialTheme.typography.bodySmall)
+        if (r.skipped.isNotEmpty()) Text("Left out: " + r.skipped.joinToString("; "), style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider()
+        Text("Crop", style = MaterialTheme.typography.titleSmall)
+        val c = st.crop
+        Text(if (c == null || (c.w == r.width && c.h == r.height)) "Whole image, ${r.width}×${r.height}. Drag on the image to draw a crop box."
+            else "Keeping ${c.w}×${c.h} of ${r.width}×${r.height}" + (if (c == st.autoCrop) " (auto: where enough frames overlap)." else ".") + " Drag the box or its edges to adjust.",
+            style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { state.setCrop(st.autoCrop) }, enabled = st.autoCrop != null && c != st.autoCrop) { Text("Auto crop") }
+            OutlinedButton(onClick = { state.setCrop(null) }, enabled = c != null) { Text("No crop") }
+        }
+        HorizontalDivider()
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { pickSaveFile("Save the stack (FITS, and a JPG next to it)", saveName, saveDir ?: state.lastStackFolder)?.let { state.saveStack(it) } }) { Text("Save FITS + JPG…") }
+            st.savedTo?.let { d -> OutlinedButton(onClick = { state.openFolder(File(d)) }) { Text("Open folder") } }
+        }
+        st.savedTo?.let {
+            Text("✓ Saved " + st.savedFiles.joinToString(" and ") + " in $it", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            Button(onClick = { state.startOver() }) { Text("Start over: open another folder") }
+        }
+    }
+}
+
+/** The stacked image, with the crop box once it is done. */
+@Composable
+fun RowScope.StackPreview(state: AppState) {
+    val st = state.stack
+    Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black), contentAlignment = Alignment.Center) {
+        val img = st.preview
+        val res = st.result
+        if (img != null && res != null && !st.running) CropView(img, res.width, res.height, st.crop) { state.setCrop(it) }
+        else img?.let { Image(it, "Stacked image", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            ?: Text("The stacked image appears here.", color = Color.Gray)
+    }
+}
+
+@Composable
+fun CombineScreen(state: AppState, c: Screen.Combine) {
+    val st = state.stack
+    Page("Combine stacked images: ${c.dir.name}", state, actions = { TextButton(onClick = { state.startOver() }, enabled = !st.running) { Text("Start over") } }) { mod ->
+        Row(mod.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.width(440.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(c.dir.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Tick the stacks to combine. They are aligned on the stars (any scope, rotation or framing), matched in brightness and colour, and averaged with weights from their noise. With only a few images there is nothing to reject, so no pixels are thrown away.",
+                    style = MaterialTheme.typography.bodySmall)
+                for (f in c.files) Row(verticalAlignment = Alignment.CenterVertically) {
+                    val on = f.path in c.chosen
+                    Checkbox(on, { state.screen = c.copy(chosen = if (it) c.chosen + f.path else c.chosen - f.path) }, enabled = !st.running)
+                    val info by produceState<String?>(null, f.path) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                val h = f.inputStream().buffered().use { app.fitsmate.core.Fits.readHeader(it) }
+                                listOfNotNull(
+                                    h.int("NAXIS1")?.let { w -> "${w}×${h.int("NAXIS2")}" + if ((h.int("NAXIS3") ?: 1) == 3) " colour" else "" },
+                                    (h.int("STACKCNT") ?: h.int("NCOMBINE"))?.let { "$it subs" },
+                                    (h.double("EXPTIME") ?: h.double("EXPOSURE"))?.let { "%.0f s".format(it) },
+                                    (h.string("TELESCOP") ?: h.string("INSTRUME"))?.trim()?.takeIf { it.isNotEmpty() },
+                                ).joinToString(" · ")
+                            }.getOrNull()
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(f.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(info, formatBytes(f.length())).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                val chosen = c.files.filter { it.path in c.chosen }
+                HorizontalDivider()
+                if (st.running) {
+                    val p = st.progress
+                    Text(p?.toString() ?: "Starting…")
+                    if (p != null && p.total > 0) LinearProgressIndicator(progress = { (p.done.toFloat() / p.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { state.cancel() }) { Text("Cancel") }
+                        TextButton(onClick = { state.showStackLog = true }) { Text("Show details") }
+                    }
+                } else {
+                    st.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Button(onClick = { state.startCombine(chosen) }, enabled = chosen.size >= 2) { Text(if (st.result == null) "Combine ${chosen.size} images" else "Combine again") }
+                    if (state.stackLog.isNotEmpty()) TextButton(onClick = { state.showStackLog = true }) { Text("Show log") }
+                }
+                StackResultPanel(state, state.combineFileName(c.dir), combined = true, saveDir = c.dir)
+            }
+            StackPreview(state)
         }
     }
 }

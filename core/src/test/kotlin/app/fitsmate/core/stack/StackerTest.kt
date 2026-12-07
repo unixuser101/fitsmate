@@ -215,6 +215,33 @@ class StackerTest {
         check(r, sky, poses.map { it.copy(bg = ref.bg) }, noise / sqrt(2.0) / sqrt(10.0) * 1.6, "scopes", minCoverage = 20)
     }
 
+    /** Pixel-to-pixel noise in the middle of an image (median absolute neighbour difference). */
+    private fun midNoise(g: FloatArray, w: Int, h: Int): Double {
+        val d = ArrayList<Double>()
+        for (y in h / 4 until 3 * h / 4) for (x in w / 4 until 3 * w / 4 - 1) {
+            val a = g[y * w + x]; val b = g[y * w + x + 1]
+            if (a.isFinite() && b.isFinite()) d += abs((a - b).toDouble())
+        }
+        return d.sorted()[d.size / 2]
+    }
+
+    @Test fun combinesStackedImages() {
+        val dir = Files.createTempDirectory("stack").toFile()
+        val stacks = listOf(singlePoses.take(10), singlePoses.drop(10)).mapIndexed { k, poses ->
+            val r = Stacker(dir).stack(inputs(sky, poses), Stacker.Options(method = RejectMethod.WINSORIZED))
+            val bytes = ByteArrayOutputStream().also { r.writeFits(it) }.toByteArray()
+            r to Stacker.Input("stack$k") { it(bytes.inputStream()) }
+        }
+        val c = Stacker(dir).stack(stacks.map { it.second }, Stacker.Options(average = true))
+        assertEquals(2, c.stacked)
+        assertTrue("Weighted average" in c.reason)
+        assertEquals(0.0, c.rejectedPercent)
+        val each = stacks.map { (r, _) -> midNoise(r.channels[1], r.width, r.height) }
+        val both = midNoise(c.channels[1], c.width, c.height)
+        println("combined stacks: noise each=$each combined=$both size ${c.width}x${c.height}")
+        assertTrue(both < each.min() * 0.9, "combining two stacks should lower the noise: $each -> $both")
+    }
+
     @Test fun writesReadableFits() {
         val dir = Files.createTempDirectory("stack").toFile()
         val r = Stacker(dir).stack(inputs(sky, singlePoses.take(6)), Stacker.Options(method = RejectMethod.AUTO))
