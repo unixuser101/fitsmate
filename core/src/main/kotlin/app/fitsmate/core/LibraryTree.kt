@@ -34,7 +34,12 @@ object LibraryTree {
         val seconds: Double get() = nights.sumOf { it.seconds }
     }
 
-    data class Target(val name: String, val scopes: List<Scope>) {
+    /** A finished stack of the object from its Stacked folder, to combine with new stacks. */
+    data class OldStack(val file: java.io.File) {
+        val id: String get() = "stack:" + file.name
+    }
+
+    data class Target(val name: String, val scopes: List<Scope>, val stacks: List<OldStack> = emptyList()) {
         val subs: Int get() = scopes.sumOf { it.subs }
         val seconds: Double get() = scopes.sumOf { it.seconds }
         val nights: Int get() = scopes.sumOf { it.nights.size }
@@ -93,6 +98,26 @@ object LibraryTree {
             }.sortedByDescending { it.subs }
             Target(title, scopes)
         }.sortedWith(compareBy(NaturalOrder) { it.name })
+    }
+
+    /**
+     * Adds each object's earlier stacks. [stacks] maps an object folder's name (e.g. "M1" or "M 1")
+     * to the FITS files in its Stacked folder; [key] makes names comparable, as for subs. An object
+     * with stacks but no subs left (originals lost) is added on its own.
+     */
+    fun withStacks(tree: List<Target>, stacks: Map<String, List<java.io.File>>, key: (String) -> String): List<Target> {
+        val byKey = LinkedHashMap<String, Pair<String, MutableList<java.io.File>>>()
+        for ((folder, files) in stacks) if (files.isNotEmpty()) byKey.getOrPut(key(folder)) { folder to ArrayList() }.second += files
+        val used = HashSet<String>()
+        val out = tree.map { t ->
+            val k = key(t.name)
+            val found = byKey[k] ?: return@map t
+            used += k
+            t.copy(stacks = (t.stacks.map { it.file } + found.second).distinctBy { it.absolutePath }.sortedBy { it.name.lowercase() }.map(::OldStack))
+        } + byKey.filterKeys { it !in used }.values.map { (folder, files) ->
+            Target(folder, emptyList(), files.distinctBy { it.absolutePath }.sortedBy { it.name.lowercase() }.map(::OldStack))
+        }
+        return out.sortedWith(compareBy(NaturalOrder) { it.name })
     }
 
     /** "M 2" before "M 10", case ignored. */

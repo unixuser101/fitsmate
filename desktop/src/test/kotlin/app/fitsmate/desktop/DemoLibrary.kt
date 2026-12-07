@@ -115,7 +115,32 @@ fun main(args: Array<String>) {
                 println("OUTPUT " + stackOut?.file + " stale=" + state.libraryTree.firstOrNull { it.name == "M 45" }?.let(state::staleReason) + " sent=" + sent.takeIf { it.isFile }?.readText()?.trim())
                 state.chooseBatchOutput(null); state.chooseAstroWizardExe("")
 
-                val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.toList()
+                // Earlier stacks put by hand in Stacked folders: one beside M 45's subs, two for M1 whose subs were lost.
+                stackOut?.file?.copyTo(File(clean, "M 45/Stacked/M45_2024_old.fits"))
+                stackOut?.file?.copyTo(File(clean, "M1/Stacked/M1_2023.fits")); stackOut?.file?.copyTo(File(clean, "M1/Stacked/M1_2024.fits"))
+                state.openLibrary(); delay(500); idle(); while (state.screen != Screen.Library) delay(200)
+                val withStacks = state.libraryTree.first { it.name == "M 45" }
+                val m1 = state.libraryTree.firstOrNull { it.name == "M1" }
+                println("EARLIER " + state.libraryTree.joinToString { t -> t.name + ":" + t.subs + "subs+" + t.stacks.size + "stacks" })
+                state.libraryOpen = setOf("M 45", "M1")
+                state.librarySelected = state.libraryIds(withStacks).toSet()
+                shot("library-9-earlier-stacks")
+                state.stackLibrarySelection()
+                delay(500); while (state.batchRunning) delay(300)
+                val plusStatus = state.batch.firstOrNull()?.let { it.status + " -> " + it.output }
+                println("PLUS " + plusStatus)
+                var m1Status: String? = null
+                if (m1 != null) {
+                    state.back(); delay(500); idle()
+                    state.librarySelected = state.libraryIds(m1).toSet()
+                    state.stackLibrarySelection()
+                    delay(500); while (state.batchRunning) delay(300)
+                    m1Status = state.batch.firstOrNull()?.let { it.status + " -> " + it.output }
+                    println("M1 " + m1Status)
+                    shot("library-10-m1-combined")
+                }
+
+                val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.filter { !app.fitsmate.core.isInStacksFolder(it) && !it.startsWith("M1/") }.toList()
                 val problems = listOfNotNull(
                     "old archive changed".takeIf { old.walkTopDown().count { it.isFile } != oldCount },
                     "a stack or failed sub was archived".takeIf { files.any { f -> app.fitsmate.core.isNotRawSub(f) } },
@@ -126,6 +151,9 @@ fun main(args: Array<String>) {
                     "ingest did not file the new night".takeIf { ingested != 6 },
                     "ingest copied a stack".takeIf { File(clean, "M 45/DwarfMini/2026-12-08").walkTopDown().any { it.name == "stacked.fits" } },
                     "selection not cleared after the stack".takeIf { state.librarySelected.isNotEmpty() },
+                    "earlier stacks not listed".takeIf { withStacks.stacks.size != 1 || m1 == null || m1.stacks.size != 2 || m1.subs != 0 || withStacks.subs != state.libraryTree.first { it.name == "M 45" }.subs },
+                    "new subs not combined with the earlier stack".takeIf { plusStatus == null || !plusStatus.startsWith("Done") || "_plus_1_stacks" !in plusStatus },
+                    "earlier stacks alone not combined".takeIf { m1Status == null || !m1Status.startsWith("Done") || !m1Status.endsWith(File(clean, "M1/FitsMate_M1_combined_2_stacks.fits").path) },
                     "no stack in the output folder".takeIf { stackOut == null || !stackOut.file.path.startsWith(out.path) },
                     "AstroWizard not launched with the stack".takeIf { !sent.isFile || sent.readText().trim() != stackOut?.file?.absolutePath },
                     "AstroWizard.exe not found in its folder".takeIf {

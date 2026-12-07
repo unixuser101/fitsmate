@@ -31,6 +31,13 @@ fun isStackedResult(path: String): Boolean = path.substringAfterLast('/').lowerc
 private val SUMMARY_NAME = Regex("""_\d+x\d+(\.\d+)?s(ec)?_""", RegexOption.IGNORE_CASE)
 private val EDIT_STEP = Regex("""_AW\d+_""")
 
+/** Folder names that hold finished stacks, never raw subs: `M 1/Stacked/…` is a stack of M 1 the Library can combine. */
+val STACKS_FOLDER_NAMES = setOf("stacked", "stacks", "old stacks")
+
+/** True when a folder above the file in [path] is a stacks folder ([STACKS_FOLDER_NAMES]). */
+fun isInStacksFolder(path: String): Boolean =
+    path.replace('\\', '/').split('/').dropLast(1).any { it.trim().lowercase() in STACKS_FOLDER_NAMES }
+
 /**
  * A FITS file that is not a raw sub, though its name may look like one: a stack from any app
  * (Seestar `Stacked_*`, `DSO_Stacked_*`, DWARF `stacked-16_*`, AstroWizard `*wizardstack*`,
@@ -38,6 +45,7 @@ private val EDIT_STEP = Regex("""_AW\d+_""")
  * sub the DWARF marked as failed (`failed_*`).
  */
 fun isNotRawSub(path: String): Boolean {
+    if (isInStacksFolder(path)) return true
     val n = path.substringAfterLast('/')
     val l = n.lowercase()
     return isStackedResult(path) || "stacked" in l || "wizardstack" in l || l.startsWith("failed_") ||

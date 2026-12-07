@@ -67,14 +67,17 @@ fun LibraryScreen(state: AppState) {
         Column(mod.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Reading: ${state.archiveSource?.path ?: state.sourceName}", fontWeight = FontWeight.SemiBold)
             Text("${tree.size} objects · ${tree.sumOf { it.nights }} nights · ${tree.sumOf { it.subs }} subs · ${LibraryTree.minutes(tree.sumOf { it.seconds })}. " +
-                "Stacks, failed subs and copies of the same sub are left out.",
+                "Stacks, failed subs and copies of the same sub are left out. Earlier stacks you put in an object's Stacked folder (e.g. M 1\\Stacked) are listed to combine in.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = { state.startIngest() }, enabled = !state.batchRunning) { Text("Ingest new subs…") }
                 Button(onClick = { state.stackLibrarySelection() }, enabled = picked.isNotEmpty() && !state.batchRunning) {
                     Text(when (picked.size) {
                         0 -> "Stack selected"
-                        1 -> "Stack ${picked.first().first} (${picked.first().second.sumOf { it.lightFrames.size }} subs)"
+                        1 -> picked.first().let { (name, sets) ->
+                            val k = tree.firstOrNull { it.name == name }?.let(state::librarySelectedStacks)?.size ?: 0
+                            "Stack $name (" + listOfNotNull("${sets.sumOf { it.lightFrames.size }} subs".takeIf { sets.isNotEmpty() }, "$k earlier stack(s)".takeIf { k > 0 }).joinToString(" + ") + ")"
+                        }
                         else -> "Stack ${picked.size} objects"
                     })
                 }
@@ -86,7 +89,7 @@ fun LibraryScreen(state: AppState) {
             HorizontalDivider()
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 for (t in tree) {
-                    val ids = t.scopes.flatMap { s -> s.nights.map { state.libraryId(t, s, it) } }
+                    val ids = state.libraryIds(t)
                     val open = t.name in state.libraryOpen
                     item(key = "t|" + t.name) {
                         ObjectRow(state, t, ids, open)
@@ -113,6 +116,32 @@ fun LibraryScreen(state: AppState) {
                                     Text(n.night?.toString() ?: "No date", Modifier.width(110.dp))
                                     Text(n.describe, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                                     if (n.filters.size > 1 || n.exposures.size > 1) Text("mixed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                    if (open && t.stacks.isNotEmpty()) {
+                        val stIds = t.stacks.map { state.libraryStackId(t, it) }
+                        item(key = "st|${t.name}") {
+                            Row(Modifier.padding(start = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+                                TriStateCheckbox(tri(stIds, state.librarySelected), onClick = {
+                                    state.librarySelected = if (stIds.all { it in state.librarySelected }) state.librarySelected - stIds.toSet() else state.librarySelected + stIds
+                                })
+                                Text("Earlier stacks", fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                Text("${t.stacks.size} in ${t.stacks.first().file.parentFile?.path ?: ""}", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        for (st in t.stacks) {
+                            val id = state.libraryStackId(t, st)
+                            item(key = "stf|$id") {
+                                Row(Modifier.padding(start = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(id in state.librarySelected, onCheckedChange = { on ->
+                                        state.librarySelected = if (on) state.librarySelected + id else state.librarySelected - id
+                                    })
+                                    Text(st.file.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    Text("%.0f MB · %s".format(st.file.length() / 1e6,
+                                        java.time.Instant.ofEpochMilli(st.file.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()),
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -149,7 +178,10 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                     Spacer(Modifier.width(8.dp))
                     for (s in t.scopes.distinctBy { it.kind }) ScopeIcon(s.kind, 20.dp, Modifier.padding(end = 4.dp))
                 }
-                Text("${t.scopes.joinToString(" + ") { it.name }} · ${t.nights} night(s) · ${t.subs} subs · ${LibraryTree.minutes(t.seconds)}", style = MaterialTheme.typography.bodySmall)
+                Text(listOfNotNull(
+                    if (t.scopes.isEmpty()) "No subs" else "${t.scopes.joinToString(" + ") { it.name }} · ${t.nights} night(s) · ${t.subs} subs · ${LibraryTree.minutes(t.seconds)}",
+                    "${t.stacks.size} earlier stack(s)".takeIf { t.stacks.isNotEmpty() },
+                ).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                 if (latest == null) Text("No stack yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else {
                     Text("Stack: ${latest.file.name} · ${latest.savedAt.toLocalDate()}" + (if (outputs.size > 1) " (+${outputs.size - 1} older)" else ""),

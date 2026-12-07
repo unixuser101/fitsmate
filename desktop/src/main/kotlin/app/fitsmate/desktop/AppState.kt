@@ -938,7 +938,7 @@ class AppState {
     // ---- Batch: every target in the open folder, start to finish with no questions ----
 
     /** One target in a batch: its sets, and how it went. */
-    data class BatchItem(val target: String, val sets: List<Session>, val status: String = "Waiting", val done: Boolean = false, val ok: Boolean = false, val output: String? = null)
+    data class BatchItem(val target: String, val sets: List<Session>, val stacks: List<File> = emptyList(), val status: String = "Waiting", val done: Boolean = false, val ok: Boolean = false, val output: String? = null)
 
     var batch by mutableStateOf<List<BatchItem>>(emptyList())
     var batchRunning by mutableStateOf(false)
@@ -980,9 +980,9 @@ class AppState {
      * its nights and scopes with the chosen method, auto-crops, and saves FITS + JPG + log in the
      * target's folder. Nothing is asked; a failed target is noted and the next one starts.
      */
-    fun startBatch(targets: List<Pair<String, List<Session>>>, onFinished: () -> Unit = {}) {
+    fun startBatch(targets: List<Pair<String, List<Session>>>, stacks: Map<String, List<File>> = emptyMap(), onFinished: () -> Unit = {}) {
         if (batchRunning || targets.isEmpty()) return
-        batch = targets.map { BatchItem(it.first, it.second) }
+        batch = targets.map { BatchItem(it.first, it.second, stacks[it.first].orEmpty()) }
         batchRunning = true
         cancelFlag = false
         screen = Screen.Batch
@@ -993,21 +993,50 @@ class AppState {
                     fun update(f: (BatchItem) -> BatchItem) { batch = batch.toMutableList().also { it[i] = f(it[i]) } }
                     val item = batch[i]
                     try {
-                        update { it.copy(status = "Checking subs") }
-                        item.sets.forEachIndexed { k, s -> analysingSet = (k + 1) to item.sets.size; measure(s) }
-                        analysing = null; analysingSet = null
-                        if (cancelFlag) break
-                        val used = item.sets.sumOf { stackFrames(it).size }
-                        if (used < 2) { update { it.copy(status = "Skipped: fewer than 2 good subs", done = true) }; continue }
-                        update { it.copy(status = "Stacking $used subs from ${item.sets.size} set(s)") }
-                        val ok = runStack(item.target, item.sets, emptyList(), showWindow = false)
-                        if (!ok) { update { it.copy(status = "Failed: ${stack.error ?: "no image"}", done = true) }; if (cancelFlag) break else continue }
-                        val dir = batchFolder(item.sets, item.target) ?: throw IOException("Batch saving needs a folder on this PC.")
-                        val name = stackFileName(item.sets.first(), item.target).let { n -> if (File(dir, n).exists()) n.substringBeforeLast('.') + "_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + ".fits" else n }
-                        val fits = writeStack(File(dir, name))
+                        var fits: File? = null
+                        var subs = 0
+                        var seconds = 0.0
+                        if (item.sets.isNotEmpty()) {
+                            update { it.copy(status = "Checking subs") }
+                            item.sets.forEachIndexed { k, s -> analysingSet = (k + 1) to item.sets.size; measure(s) }
+                            analysing = null; analysingSet = null
+                            if (cancelFlag) break
+                            val used = item.sets.sumOf { stackFrames(it).size }
+                            if (used < 2 && item.stacks.size < 2) { update { it.copy(status = "Skipped: fewer than 2 good subs", done = true) }; continue }
+                            if (used >= 2) {
+                                update { it.copy(status = "Stacking $used subs from ${item.sets.size} set(s)") }
+                                val ok = runStack(item.target, item.sets, emptyList(), showWindow = false)
+                                if (!ok) { update { it.copy(status = "Failed: ${stack.error ?: "no image"}", done = true) }; if (cancelFlag) break else continue }
+                                val dir = batchFolder(item.sets, item.target) ?: throw IOException("Batch saving needs a folder on this PC.")
+                                fits = writeStack(File(dir, freeName(dir, stackFileName(item.sets.first(), item.target))))
+                                subs = stack.result?.stacked ?: used
+                                seconds = stack.result?.totalExposure ?: 0.0
+                            }
+                        }
+                        // Earlier stacks from the object's Stacked folder: align them with the new stack and average.
+                        val images = listOfNotNull(fits) + item.stacks
+                        if (item.stacks.isNotEmpty() && images.size >= 2) {
+                            update { it.copy(status = "Combining " + (if (fits != null) "the new stack with " else "") + "${item.stacks.size} earlier stack(s)") }
+                            val ok = runStack(item.target, emptyList(), emptyList(), showWindow = false, files = images)
+                            if (!ok) {
+                                val why = stack.error ?: "no image"
+                                update { it.copy(status = if (fits != null) "Done: $subs subs stacked, but combining with earlier stacks failed: $why" else "Failed: $why",
+                                    done = true, ok = fits != null, output = fits?.path) }
+                                if (cancelFlag) break else continue
+                            }
+                            val dir = (if (item.sets.isNotEmpty()) batchFolder(item.sets, item.target) else stacksOutputFolder(item.target, item.stacks))
+                                ?: throw IOException("Batch saving needs a folder on this PC.")
+                            val safe = item.target.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
+                            fits = writeStack(File(dir, freeName(dir, "FitsMate_${safe}_" + (if (subs > 0) "${subs}x_plus_" else "combined_") + "${item.stacks.size}_stacks.fits")))
+                        } else if (item.stacks.isNotEmpty() && fits == null) {
+                            update { it.copy(status = "Skipped: needs subs or at least 2 earlier stacks", done = true) }; continue
+                        }
                         if (fits != null && astroWizardFolder.isNotBlank()) io { copyForAstroWizard(fits) }
-                        val r = stack.result
-                        update { it.copy(status = "Done: ${r?.stacked} subs, %.0f min".format((r?.totalExposure ?: 0.0) / 60), done = true, ok = true, output = fits?.path) }
+                        val what = listOfNotNull(
+                            if (subs > 0) "$subs subs, %.0f min".format(seconds / 60) else null,
+                            if (item.stacks.isNotEmpty()) "${item.stacks.size} earlier stack(s) combined in" else null,
+                        ).joinToString(" + ")
+                        update { it.copy(status = "Done: $what", done = true, ok = true, output = fits?.path) }
                         if (fits != null && batch.size == 1 && openInAstroWizard && astroWizardProgram != null) sendToAstroWizard(fits)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
@@ -1023,6 +1052,17 @@ class AppState {
                 onFinished()
             }
         }
+    }
+
+    /** [name] in [dir], or with the time added when that file already exists. */
+    private fun freeName(dir: File, name: String): String =
+        if (File(dir, name).exists()) name.substringBeforeLast('.') + "_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + "." + name.substringAfterLast('.') else name
+
+    /** Where a combination of earlier stacks only is saved: the stacks folder, else the object's folder (the one holding Stacked). */
+    private fun stacksOutputFolder(title: String, stacks: List<File>): File? {
+        if (batchOutput.isNotBlank()) return File(batchOutput, app.fitsmate.core.FolderScheme.clean(title)).apply { mkdirs() }
+        val d = stacks.firstOrNull()?.absoluteFile?.parentFile ?: return null
+        return d.parentFile ?: d
     }
 
     fun cancelBatch() { cancelFlag = true; if (analysing != null) batchJob?.cancel() }
@@ -1078,20 +1118,57 @@ class AppState {
     fun openLibrary() = task {
         val sets = sessions.filter { it.kind == SessionKind.ASTRO && it.lightFrames.isNotEmpty() }
         sets.forEach { identifyScope(it) }
-        libraryTree = withContext(Dispatchers.Default) { app.fitsmate.core.LibraryTree.build(sessions, ::targetKey) { scopes[it.path] } }
-        librarySelected = librarySelected.filter { id -> libraryTree.any { t -> t.scopes.any { s -> s.nights.any { libraryId(t, s, it) == id } } } }.toSet()
+        val tree = withContext(Dispatchers.Default) { app.fitsmate.core.LibraryTree.build(sessions, ::targetKey) { scopes[it.path] } }
+        val earlier = io { findStackFolders(libraryRoot ?: archiveSource) }
+        libraryTree = app.fitsmate.core.LibraryTree.withStacks(tree, earlier, ::nameKey)
+        val valid = libraryTree.flatMap(::libraryIds).toSet()
+        librarySelected = librarySelected.filter { it in valid }.toSet()
         libraryOutputs = io { findOutputs(libraryTree) }
         screen = Screen.Library
     }
 
-    /** The ticked nights as batch targets: one stack per object, from every ticked night and scope. */
-    fun librarySelection(): List<Pair<String, List<Session>>> = libraryTree.mapNotNull { t ->
-        val sets = t.scopes.flatMap { s -> s.nights.filter { libraryId(t, s, it) in librarySelected }.flatMap { it.sets } }
-        if (sets.sumOf { it.lightFrames.size } < 2) null else t.name to sets
+    fun libraryStackId(t: app.fitsmate.core.LibraryTree.Target, st: app.fitsmate.core.LibraryTree.OldStack) = "${t.name}|${st.id}"
+
+    /** Every tick box under [t]: its nights, then its earlier stacks. */
+    fun libraryIds(t: app.fitsmate.core.LibraryTree.Target): List<String> =
+        t.scopes.flatMap { s -> s.nights.map { libraryId(t, s, it) } } + t.stacks.map { libraryStackId(t, it) }
+
+    private fun nameKey(name: String) = name.uppercase().replace(Regex("[^A-Z0-9]"), "")
+
+    /**
+     * Earlier stacks kept by hand: FITS files in a folder named Stacked (or Stacks, Old stacks)
+     * inside an object's folder, e.g. `Star Archive\M 1\Stacked\`. Keyed by the object folder's name.
+     */
+    private fun findStackFolders(root: File?): Map<String, List<File>> {
+        if (root == null || !root.isDirectory) return emptyMap()
+        val out = LinkedHashMap<String, MutableList<File>>()
+        for (obj in root.listFiles().orEmpty().filter { it.isDirectory }) {
+            for (d in obj.listFiles().orEmpty().filter { it.isDirectory && it.name.trim().lowercase() in app.fitsmate.core.STACKS_FOLDER_NAMES }) {
+                val files = stackedFitsIn(d)
+                if (files.isNotEmpty()) out.getOrPut(obj.name) { ArrayList() } += files
+            }
+        }
+        return out
     }
 
-    /** Stacks the ticked nights, then clears the ticks once something stacked, so the next stack starts fresh. */
-    fun stackLibrarySelection() = startBatch(librarySelection()) { if (batch.any { it.ok }) librarySelected = emptySet() }
+    /** The ticked earlier stacks of [t]. */
+    fun librarySelectedStacks(t: app.fitsmate.core.LibraryTree.Target): List<File> = t.stacks.filter { libraryStackId(t, it) in librarySelected }.map { it.file }
+
+    /**
+     * The ticked nights as batch targets: one stack per object, from every ticked night and scope.
+     * Ticked earlier stacks are combined in after; an object with only earlier stacks needs two.
+     */
+    fun librarySelection(): List<Pair<String, List<Session>>> = libraryTree.mapNotNull { t ->
+        val sets = t.scopes.flatMap { s -> s.nights.filter { libraryId(t, s, it) in librarySelected }.flatMap { it.sets } }
+        val use = if (sets.sumOf { it.lightFrames.size } >= 2) sets else emptyList()
+        if (use.isEmpty() && librarySelectedStacks(t).size < 2) null else t.name to use
+    }
+
+    /** Stacks the ticked nights (and earlier stacks), then clears the ticks once something stacked, so the next stack starts fresh. */
+    fun stackLibrarySelection() {
+        val stacks = libraryTree.associate { it.name to librarySelectedStacks(it) }
+        startBatch(librarySelection(), stacks) { if (batch.any { it.ok }) librarySelected = emptySet() }
+    }
 
     // Where batch and Library stacks go. Empty: in each target's folder, as before.
     var batchOutput by mutableStateOf(prefs.getProperty("batchOutput", ""))
@@ -1373,7 +1450,9 @@ class AppState {
     suspend fun objectThumbnail(t: app.fitsmate.core.LibraryTree.Target): ImageBitmap? {
         val out = libraryOutputs[t.name]?.firstOrNull()
         val sub = t.scopes.flatMap { it.nights }.maxByOrNull { it.subs }?.sets?.flatMap { it.lightFrames }?.sortedBy { it.name }?.let { it.getOrNull(it.size / 2) }
-        val sourceKey = out?.let { "${it.file.absolutePath}|${it.file.lastModified()}" } ?: sub?.let { "$sourceName|${it.path}|${it.size}" } ?: return null
+        val earlier = t.stacks.firstOrNull()?.file
+        val sourceKey = out?.let { "${it.file.absolutePath}|${it.file.lastModified()}" } ?: sub?.let { "$sourceName|${it.path}|${it.size}" }
+            ?: earlier?.let { "${it.absolutePath}|${it.lastModified()}" } ?: return null
         val cacheKey = MessageDigest.getInstance("SHA-1").digest(sourceKey.toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
         val cached = File(thumbDir, "$cacheKey.jpg")
         return withContext(Dispatchers.IO) {
@@ -1381,7 +1460,7 @@ class AppState {
                 if (!cached.isFile) {
                     val img: java.awt.image.BufferedImage = if (out != null && out.jpg.isFile) javax.imageio.ImageIO.read(out.jpg)
                     else {
-                        val f = local(sub!!)
+                        val f = sub?.let { local(it) } ?: earlier!!
                         val p = f.inputStream().buffered(1 shl 16).use { Fits.readPreview(it, 320) }
                         java.awt.image.BufferedImage(p.width, p.height, java.awt.image.BufferedImage.TYPE_INT_RGB).apply { setRGB(0, 0, p.width, p.height, p.pixels, 0, p.width) }
                     }

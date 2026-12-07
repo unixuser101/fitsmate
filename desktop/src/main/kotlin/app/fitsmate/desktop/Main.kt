@@ -978,12 +978,13 @@ fun BatchScreen(state: AppState) {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(items) { it ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val first = it.sets.first()
-                        ScopeIcon(state.scopes[first.path]?.kind ?: app.fitsmate.core.ScopeIdentity.Kind.OTHER, 26.dp, Modifier.padding(end = 8.dp))
-                        LaunchedEffect(first.path) { it.sets.forEach { s -> state.identifyScope(s) } }
+                        val first = it.sets.firstOrNull()
+                        ScopeIcon(first?.let { f -> state.scopes[f.path]?.kind } ?: app.fitsmate.core.ScopeIdentity.Kind.OTHER, 26.dp, Modifier.padding(end = 8.dp))
+                        LaunchedEffect(first?.path) { it.sets.forEach { s -> state.identifyScope(s) } }
                         Column(Modifier.weight(1f)) {
                             val scopes = it.sets.mapNotNull { s -> state.scopes[s.path]?.label }.distinct()
-                            Text(it.target + " · ${it.sets.size} set(s)" + (if (scopes.isNotEmpty()) " · " + scopes.joinToString(", ") else ""), fontWeight = FontWeight.SemiBold)
+                            Text(it.target + (if (it.sets.isNotEmpty()) " · ${it.sets.size} set(s)" else "") + (if (it.stacks.isNotEmpty()) " · ${it.stacks.size} earlier stack(s)" else "") +
+                                (if (scopes.isNotEmpty()) " · " + scopes.joinToString(", ") else ""), fontWeight = FontWeight.SemiBold)
                             Text(it.status, style = MaterialTheme.typography.bodySmall, color = when {
                                 it.ok -> MaterialTheme.colorScheme.primary
                                 it.done && it.status.startsWith("Failed") -> MaterialTheme.colorScheme.error
