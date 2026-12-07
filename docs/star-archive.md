@@ -1,5 +1,7 @@
 # Star Archive and the Library
 
+<p align="center"><img src="images/star-archive-and-fits-management.jpg" alt="FitsMate: Star Archive and FITS management. Organise imaging data by object, scope and date, analyse and manage FITS subs, and import, organise, review and stack on Android and Windows." width="900"></p>
+
 The Library (FitsMate for Windows) is where you manage all your data from all your telescopes. It
 reads an archive that grew by hand over many nights, builds a clean **Star Archive** from it without
 touching the original, keeps that archive topped up straight from the telescope, and stacks any mix

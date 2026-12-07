@@ -1,6 +1,6 @@
 # FitsMate
 
-<p align="center"><img src="docs/images/any-night-any-scope-one-stack.jpg" alt="FitsMate: any night, any scope, one stack. Several nights from a Seestar S50 and subs from DWARF telescopes align, calibrate and stack into one deeper image." width="900"></p>
+<p align="center"><img src="docs/images/star-archive-and-fits-management.jpg" alt="FitsMate: Star Archive and FITS management. Organise imaging data by object, scope and date, analyse and manage FITS subs, and import, organise, review and stack on Android and Windows." width="900"></p>
 
 FitsMate gets your subs off a DWARF mini or ZWO Seestar S50 smart telescope before its small disk
 fills up. It copies them to your phone, a PC, or a USB-C NVMe drive over WiFi or a USB cable. It
@@ -30,6 +30,8 @@ and minutes of integration at every level. Tick any mix of objects, telescopes a
 See the [Star Archive guide](docs/star-archive.md) for a walk-through.
 
 ## Stack any night from any scope
+
+<p align="center"><img src="docs/images/any-night-any-scope-one-stack.jpg" alt="FitsMate: any night, any scope, one stack. Several nights from a Seestar S50 and subs from DWARF telescopes align, calibrate and stack into one deeper image." width="900"></p>
 
 Point FitsMate at a target and it stacks **every night from every telescope into one image**. A
 Seestar S50 night, a DWARF mini night and another S50 night a week later all go into the same
