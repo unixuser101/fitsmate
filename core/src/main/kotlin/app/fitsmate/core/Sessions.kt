@@ -28,6 +28,22 @@ private fun isThumbnailName(baseName: String) =
 /** DWARF's stacking outputs: stacked.jpg, stacked.png, stacked.fits, stacked_thumbnail.jpg, … */
 fun isStackedResult(path: String): Boolean = path.substringAfterLast('/').lowercase().startsWith("stacked")
 
+private val SUMMARY_NAME = Regex("""_\d+x\d+(\.\d+)?s(ec)?_""", RegexOption.IGNORE_CASE)
+private val EDIT_STEP = Regex("""_AW\d+_""")
+
+/**
+ * A FITS file that is not a raw sub, though its name may look like one: a stack from any app
+ * (Seestar `Stacked_*`, `DSO_Stacked_*`, DWARF `stacked-16_*`, AstroWizard `*wizardstack*`,
+ * Siril-style `C_9_1350x20sec_*`, FitsMate's own), an AstroWizard edit step (`*_AW3_*`), or a
+ * sub the DWARF marked as failed (`failed_*`).
+ */
+fun isNotRawSub(path: String): Boolean {
+    val n = path.substringAfterLast('/')
+    val l = n.lowercase()
+    return isStackedResult(path) || "stacked" in l || "wizardstack" in l || l.startsWith("failed_") ||
+        n.startsWith("FitsMate_") || EDIT_STEP.containsMatchIn(n) || SUMMARY_NAME.containsMatchIn(n)
+}
+
 /** What a DWARF folder name tells us, e.g. `DWARF_RAW_TELE_M 31_EXP_30_GAIN_70_2025-10-24-22-41-19-941`. */
 data class FolderInfo(
     val lens: Lens? = null,
@@ -175,9 +191,9 @@ data class Session(
     /** Raw light frames: FITS files that are not stacking results. */
     val lightFrames: List<RemoteEntry> get() =
         files.filter {
-            fileKindOf(it.name) == FileKind.FITS && !isStackedResult(it.path) && !isThumbnail(it.path) &&
-                // Darks FitsMate copied alongside, and stacks FitsMate saved here, are not lights.
-                !it.path.contains("/darks/") && DwarfNames.parseCalibration(it.name) == null && !it.name.startsWith("FitsMate_")
+            fileKindOf(it.name) == FileKind.FITS && !isNotRawSub(it.path) && !isThumbnail(it.path) &&
+                // Darks FitsMate copied alongside are not lights.
+                !it.path.lowercase().contains("/darks/") && DwarfNames.parseCalibration(it.name) == null
         }
 
     fun count(kind: FileKind): Int = files.count { !isThumbnail(it.path) && fileKindOf(it.name) == kind }

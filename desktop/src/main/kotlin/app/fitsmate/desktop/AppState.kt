@@ -899,9 +899,9 @@ class AppState {
     fun setCrop(c: app.fitsmate.core.stack.CropRect?) { stack.result?.let { r -> stack = stack.copy(crop = c?.clampTo(r.width, r.height), savedTo = null, savedFiles = emptyList()) } }
 
     /** The name the save dialog suggests. */
-    fun stackFileName(session: Session): String {
+    fun stackFileName(session: Session, title: String = session.title): String {
         val r = stack.result
-        val safe = session.title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
+        val safe = title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
         return "FitsMate_${safe}${if (r?.isMosaic == true) "_mosaic" else ""}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: ""}.fits"
     }
 
@@ -942,12 +942,22 @@ class AppState {
     var batchRunning by mutableStateOf(false)
     private var batchJob: Job? = null
 
-    /** The targets the batch would stack: light sets of the open folder grouped by target name. */
-    fun batchTargets(): List<Pair<String, List<Session>>> = sessions
-        .filter { it.kind == SessionKind.ASTRO && it.lightFrames.size >= 2 }
-        .groupBy { targetKey(it) }.values
-        .map { sets -> sets.first().title to sets.sortedBy { it.path } }
-        .sortedBy { it.first.lowercase() }
+    /**
+     * The stacks the batch would make: light sets of the open folder grouped by target, then split
+     * by filter and sub length so each stack is made of like subs. A sub found in more than one
+     * folder is used once.
+     */
+    fun batchTargets(): List<Pair<String, List<Session>>> {
+        val groups = app.fitsmate.core.BatchPlan.plan(sessions) { targetKey(it) }.groups
+        val splitTargets = groups.groupBy { it.target.lowercase() }.filterValues { it.size > 1 }.keys
+        return groups.map { g ->
+            val name = if (g.target.lowercase() in splitTargets && g.label.isNotEmpty()) "${g.target} (${g.label})" else g.target
+            name to g.sets.sortedBy { it.path }
+        }
+    }
+
+    /** How many subs the batch skips because the same file is in another folder too. */
+    fun batchDuplicates(): Int = app.fitsmate.core.BatchPlan.plan(sessions) { targetKey(it) }.duplicateSubs
 
     /** Where a target's batch stack is saved: its Target folder in the suggested layout, else beside its first set. */
     private fun batchFolder(sets: List<Session>): File? {
@@ -987,10 +997,10 @@ class AppState {
                         val used = item.sets.sumOf { stackFrames(it).size }
                         if (used < 2) { update { it.copy(status = "Skipped: fewer than 2 good subs", done = true) }; continue }
                         update { it.copy(status = "Stacking $used subs from ${item.sets.size} set(s)") }
-                        val ok = runStack(item.sets.first().title, item.sets, emptyList(), showWindow = false)
+                        val ok = runStack(item.target, item.sets, emptyList(), showWindow = false)
                         if (!ok) { update { it.copy(status = "Failed: ${stack.error ?: "no image"}", done = true) }; if (cancelFlag) break else continue }
                         val dir = batchFolder(item.sets) ?: throw IOException("Batch saving needs a folder on this PC.")
-                        val name = stackFileName(item.sets.first()).let { n -> if (File(dir, n).exists()) n.substringBeforeLast('.') + "_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + ".fits" else n }
+                        val name = stackFileName(item.sets.first(), item.target).let { n -> if (File(dir, n).exists()) n.substringBeforeLast('.') + "_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")) + ".fits" else n }
                         val fits = writeStack(File(dir, name))
                         val r = stack.result
                         update { it.copy(status = "Done: ${r?.stacked} subs, %.0f min".format((r?.totalExposure ?: 0.0) / 60), done = true, ok = true, output = fits?.path) }

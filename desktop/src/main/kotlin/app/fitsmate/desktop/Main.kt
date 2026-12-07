@@ -298,7 +298,8 @@ fun SessionsScreen(state: AppState) {
             val targets = if (state.isLocal) state.batchTargets() else emptyList()
             if (targets.isNotEmpty() && state.selected.isEmpty()) Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = { state.startBatch(targets) }, enabled = !state.batchRunning) { Text("Batch: stack ${if (targets.size == 1) "this target" else "all ${targets.size} targets"}") }
-                Text("Checks the subs (${state.strictness.label}), stacks every night and scope of each target, auto-crops and saves FITS, JPG and log in each target's folder. No questions asked.",
+                Text("Checks the subs (${state.strictness.label}), stacks every night and scope of each target, auto-crops and saves FITS, JPG and log in each target's folder. " +
+                    "Stacks, failed subs and copies of the same sub are skipped, and each filter and sub length is stacked on its own. No questions asked.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             LazyVerticalGrid(GridCells.Adaptive(240.dp), Modifier.weight(1f).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

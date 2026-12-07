@@ -22,7 +22,7 @@ object ScopeIdentity {
     /** [header] is the first sub's header when it was cheap to read, else null. */
     fun of(session: Session, header: FitsHeader? = null): Scope? {
         val fromFolder = FolderScheme.parse(session.path)?.scope?.takeIf { it.isNotBlank() }
-        val fromHeader = header?.let { h -> (h.string("TELESCOP") ?: h.string("INSTRUME"))?.trim()?.takeIf { it.isNotBlank() } }
+        val fromHeader = header?.let { h -> (h.string("INSTRUME") ?: h.string("TELESCOP"))?.trim()?.takeIf { it.isNotBlank() } }
         val names = session.lightFrames.take(5).map { it.name }
         val fromNames = when {
             names.any { it.startsWith("Light_") && DwarfNames.parseFrame(it) != null } -> Kind.SEESTAR
