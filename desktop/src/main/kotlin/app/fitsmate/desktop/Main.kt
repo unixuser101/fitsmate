@@ -569,7 +569,6 @@ fun StackScreen(state: AppState, session: Session) {
                     Text("Tick any to combine them, whatever their folders are called. Frames that don't share stars with this set are left out.", style = MaterialTheme.typography.bodySmall)
                     for (o in otherSets) setRow(o)
                 }
-                SetChecks(state, session, st.running)
                 Text("Other telescopes or folders", style = MaterialTheme.typography.titleSmall)
                 for (f in state.stackFolders) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${f.name}: ${f.frames.size} frames from ${f.sessions} session(s)" + if (f.darks > 0) ", darks matched" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -577,6 +576,8 @@ fun StackScreen(state: AppState, session: Session) {
                 }
                 OutlinedButton(onClick = { pickFolder("Add frames from a folder", state.lastDestination)?.let { state.addStackFolder(session, it) } }, enabled = !st.running && !state.busy) { Text("Add frames from a folder…") }
                 Text("For another telescope, copy its session to this computer first, then add that folder.", style = MaterialTheme.typography.bodySmall)
+                HorizontalDivider()
+                SetChecks(state, session, st.running)
                 HorizontalDivider()
                 if (st.running) {
                     val p = st.progress
@@ -586,7 +587,7 @@ fun StackScreen(state: AppState, session: Session) {
                     OutlinedButton(onClick = { state.cancel() }) { Text("Cancel") }
                 } else {
                     st.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Button(onClick = { state.startStack(session) }, enabled = total >= 2) { Text(if (st.result == null) "Start stacking" else "Stack again") }
+                    Button(onClick = { state.startStack(session) }, enabled = total >= 2 && state.analysing == null) { Text(if (st.result == null) "Start stacking" else "Stack again") }
                 }
                 st.result?.let { r ->
                     HorizontalDivider()
@@ -816,55 +817,45 @@ fun CropView(image: ImageBitmap, w: Int, h: Int, crop: app.fitsmate.core.stack.C
 @Composable
 fun SetChecks(state: AppState, session: Session, stacking: Boolean) {
     val sets = state.stackSessions(session)
-    val unchecked = sets.filter { it.path !in state.setChecks }
+    // Every set going into the stack is checked on its own, straight away: saved results are
+    // reused, so only sets (or subs) never analysed before are measured.
+    LaunchedEffect(sets.map { it.path }, stacking, state.analysing == null) { if (!stacking) state.autoCheck(sets) }
     val small = MaterialTheme.typography.bodySmall
-    HorizontalDivider()
-    Text("Check subs before stacking", style = MaterialTheme.typography.titleSmall)
-    Text("Each set (one night on one scope) is measured and judged on its own, because star sizes and counts differ between scopes and nights. Flagged subs are left out of the stack; your files are not touched.", style = small)
     Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Bad subs left out", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
         for (st in app.fitsmate.core.SequenceFlagger.Strictness.entries) {
             androidx.compose.foundation.TooltipArea(tooltip = {
                 Surface(tonalElevation = 4.dp, shape = MaterialTheme.shapes.small) { Text(st.describe, Modifier.padding(8.dp).width(320.dp), style = small) }
             }) {
                 FilterChip(selected = state.strictness == st, onClick = { state.changeStrictnessForStack(sets, st) }, enabled = state.analysing == null && !stacking,
-                    label = { Text(st.label) }, modifier = Modifier.padding(end = 4.dp))
+                    label = { Text(st.label) }, modifier = Modifier.padding(start = 4.dp))
             }
         }
     }
     val a = state.analysing
-    if (a != null) {
-        val set = state.analysingSet
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text("  " + (set?.let { "Set ${it.first} of ${it.second}: " } ?: "") + "analysed ${a.first} of ${a.second} subs", style = small)
-            TextButton(onClick = { state.stopAnalysing() }) { Text("Stop") }
-        }
-    } else {
-        val label = if (unchecked.isEmpty()) "Analyse all ${sets.size} sets again" else if (unchecked.size == sets.size) "Analyse ${sets.size} set${if (sets.size > 1) "s" else ""} for bad subs" else "Analyse ${unchecked.size} unchecked set${if (unchecked.size > 1) "s" else ""}"
-        if (unchecked.isNotEmpty()) Button(onClick = { state.analyseSets(unchecked) }, enabled = !stacking) { Text(label) }
-        else OutlinedButton(onClick = { state.analyseSets(sets) }, enabled = !stacking) { Text(label) }
+    if (a != null) Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        Text("  Checking subs" + (state.analysingSet?.let { ", set ${it.first} of ${it.second}" } ?: "") + ": ${a.first} of ${a.second}", style = small, modifier = Modifier.weight(1f))
+        TextButton(onClick = { state.stopAnalysing() }) { Text("Stop") }
     }
     for (o in sets) {
         val c = state.setChecks[o.path]
         val scheme = app.fitsmate.core.FolderScheme.parse(o.path)
-        val name = listOfNotNull(o.title, scheme?.scope, scheme?.night?.toString() ?: o.info.takenAt?.format(dateFormat)).joinToString(" · ")
+        val name = listOfNotNull(scheme?.scope, scheme?.night?.toString() ?: o.info.takenAt?.format(dateFormat)).joinToString(" · ").ifEmpty { o.title }
+        val detail = if (c == null) {
+            val byHand = o.lightFrames.count { it.path in state.badFrames }
+            if (a != null) "${o.lightFrames.size} subs, waiting to be checked" else "${o.lightFrames.size} subs, not checked" + if (byHand > 0) ", $byHand left out by hand" else ""
+        } else {
+            val why = c.result?.reasons?.values?.flatten()?.map { it.substringBefore(':') }?.groupingBy { it }?.eachCount()
+                ?.entries?.sortedByDescending { it.value }?.joinToString(", ") { "${it.value} ${it.key}" }
+            "${c.leftOut} of ${c.total} left out" + (if (!why.isNullOrEmpty()) " ($why)" else "") + (if (c.failed > 0) ", ${c.failed} unreadable" else "")
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(name, style = MaterialTheme.typography.bodyMedium)
-                val detail = when {
-                    c == null -> "${o.lightFrames.size} subs, not analysed yet: all are used except any you left out by hand."
-                    else -> {
-                        val r = c.result
-                        val why = r?.reasons?.values?.flatten()?.map { it.substringBefore(':') }?.groupingBy { it }?.eachCount()
-                            ?.entries?.sortedByDescending { it.value }?.joinToString(", ") { "${it.value} ${it.key}" }
-                        "${c.total} subs, ${c.leftOut} left out" + (if (!why.isNullOrEmpty()) " ($why)" else "") +
-                            (r?.let { ". Typical FWHM %.2f px, %.0f stars".format(it.medianFwhm, it.medianStars) } ?: "") +
-                            (if (c.failed > 0) ". ${c.failed} could not be measured" else "")
-                    }
-                }
-                Text(detail, style = small, color = if (c != null && c.leftOut > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(170.dp))
+            Text(detail, style = small, modifier = Modifier.weight(1f),
+                color = if (c != null && c.leftOut > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = { state.screen = Screen.Review(o, 0, back = state.screen) }, enabled = !stacking) { Text("Review") }
         }
     }
+    Text("Each night on each scope is judged on its own. Your files are not touched: Review a set to put any sub back.", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

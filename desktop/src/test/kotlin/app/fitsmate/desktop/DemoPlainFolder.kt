@@ -130,8 +130,8 @@ fun main(args: Array<String>) {
                 var checksOk = false
                 if (first != null) {
                     state.openStack(first, state.otherNights(first))
-                    state.analyseSets(state.stackSessions(first))
-                    delay(500)
+                    // No button: opening the Stack screen checks every set going in.
+                    delay(1500)
                     while (state.analysing != null || state.analysingSet != null) delay(200)
                     println("SET CHECKS: ${state.setChecks.map { (k, v) -> "$k measured=${v.measured}/${v.total} leftOut=${v.leftOut}" }}")
                     checksOk = state.stackSessions(first).all { state.setChecks[it.path]?.measured == 8 }
