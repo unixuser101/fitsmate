@@ -16,8 +16,6 @@ colour, so you can keep adding data to a target for as long as you like.
 
 <p align="center"><img src="docs/images/any-night-any-scope.svg" alt="Subs from a Seestar S50 and a DWARF mini on different nights combine into one stack" width="820"></p>
 
-<p align="center"><img src="docs/images/stack-two-scopes.png" alt="The Stack screen with an S50 night and a DWARF mini night stacked together" width="820"><br>
-<em>An S50 night and a DWARF mini night of M45 stacked together. Each set's bad subs are listed above Start stacking.</em></p>
 
 ## Download
 
