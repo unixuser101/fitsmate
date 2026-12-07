@@ -390,6 +390,9 @@ class AppState {
         prefs.setProperty("badFrames", set.joinToString("\n")); savePrefs()
     }
 
+    /** Puts every left-out sub of [session] back in the stack. Files were never touched. */
+    fun putAllBack(session: Session) = setBad(badFrames - session.lightFrames.map { it.path }.toSet())
+
     fun toggleBad(path: String) = setBad(if (path in badFrames) badFrames - path else badFrames + path)
 
     /** Opens the frame reviewer on [session] and starts measuring every sub straight away. */
@@ -446,7 +449,8 @@ class AppState {
                     val r = SequenceFlagger.flag(seq)
                     flagReasons.putAll(r.reasons)
                     setBad(badFrames + r.reasons.keys)
-                    notice = ("Measured ${seq.size} frames. Typical: FWHM %.2f px, b/a %.2f, %.0f stars. Flagged %d as bad (marked in red); check them before deleting."
+                    notice = ("Measured ${seq.size} frames. Typical: FWHM %.2f px, b/a %.2f, %.0f stars. Flagged %d and left them out of the stack (shown in red). " +
+                        "Your files are not touched. Check them, and press B or Put all back for any you want to keep."
                         .format(r.medianFwhm, r.medianRoundness, r.medianStars, r.reasons.size)) + problems
                 } else {
                     error = "None of the ${frames.size} frames could be measured.$problems"
@@ -468,11 +472,29 @@ class AppState {
         notice = "Saved ${file.name}."
     }
 
+    /**
+     * Removes the marked frames. From a folder on this computer they go to the Recycle Bin (or a
+     * "rejected" subfolder where there is none), so they can be restored. On a telescope they are
+     * deleted for good.
+     */
     fun deleteBad(session: Session) = task {
         val targets = session.lightFrames.map { it.path }.filter { it in badFrames }
         var n = 0
+        var trashed = 0
         var problem: String? = null
-        scoped { c ->
+        val local = client as? FileScopeClient
+        if (local != null) {
+            io {
+                val desktop = runCatching { java.awt.Desktop.getDesktop().takeIf { it.isSupported(java.awt.Desktop.Action.MOVE_TO_TRASH) } }.getOrNull()
+                for (p in targets) {
+                    val f = local.fileOf(p)
+                    if (!f.exists()) { n++; continue }
+                    if (desktop != null && runCatching { desktop.moveToTrash(f) }.getOrDefault(false)) { n++; trashed++; continue }
+                    val rejected = File(f.parentFile, "rejected").apply { mkdirs() }
+                    if (f.renameTo(File(rejected, f.name))) n++ else { problem = "Could not move ${f.name}."; break }
+                }
+            }
+        } else scoped { c ->
             for (p in targets) {
                 try { c.delete(p); n++ } catch (e: app.fitsmate.core.DeleteRefusedException) { problem = "${c.brand} doesn't allow deleting over the network."; break } catch (e: IOException) { problem = e.message; break }
             }
@@ -481,10 +503,15 @@ class AppState {
         rescan()
         val updated = sessions.firstOrNull { it.path == session.path }
         screen = updated?.let { Screen.Detail(it) } ?: Screen.Sessions
+        val done = when {
+            local == null -> "Deleted $n bad frames."
+            trashed == n -> "Moved $n bad frames to the Recycle Bin."
+            else -> "Moved $trashed bad frames to the Recycle Bin and ${n - trashed} to a \"rejected\" subfolder."
+        }
         notice = when {
-            problem == null -> "Deleted $n bad frames."
+            problem == null -> done
             n == 0 -> "$problem The marked frames stay marked and are skipped when copying or stacking."
-            else -> "Deleted $n of ${targets.size}. $problem"
+            else -> "$done ${targets.size - n} not removed: $problem"
         }
     }
 

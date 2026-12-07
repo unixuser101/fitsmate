@@ -1,6 +1,8 @@
 package app.fitsmate.desktop
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +42,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -342,12 +346,12 @@ fun DetailScreen(state: AppState, session: Session) {
                 if (session.lightFrames.isNotEmpty()) {
                     val marked = session.lightFrames.count { it.path in state.badFrames }
                     Button(onClick = { state.reviewAndAnalyse(session) }) { Text("Find bad subs: analyse ${session.lightFrames.size} light frames") }
-                    OutlinedButton(onClick = { state.screen = Screen.Review(session, 0) }) { Text("Review ${session.lightFrames.size} light frames" + if (marked > 0) " ($marked marked bad)" else "") }
+                    OutlinedButton(onClick = { state.screen = Screen.Review(session, 0) }) { Text("Review ${session.lightFrames.size} light frames" + if (marked > 0) " ($marked left out of stack)" else "") }
                     OutlinedButton(onClick = { state.openStack(session) }, enabled = state.stackFrames(session).size >= 2) { Text("Stack ${state.stackFrames(session).size} good frames") }
                 }
                 OutlinedButton(onClick = { state.selected = setOf(session.path); pickFolder("Copy to…", state.lastDestination)?.let { state.copySelected(it, false) } }) { Text("Copy this session to a folder…") }
                 HorizontalDivider()
-                for (f in session.files.sortedBy { it.name }.take(400)) Text("${f.name}  ${formatBytes(f.size)}" + if (f.path in state.badFrames) "  ✕ BAD" else "", style = MaterialTheme.typography.bodySmall,
+                for (f in session.files.sortedBy { it.name }.take(400)) Text("${f.name}  ${formatBytes(f.size)}" + if (f.path in state.badFrames) "  ✕ left out of stack" else "", style = MaterialTheme.typography.bodySmall,
                     color = if (f.path in state.badFrames) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
             }
         }
@@ -370,9 +374,9 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
     val marked = frames.count { it.path in state.badFrames }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        title = { Text("Delete $marked bad frames?") },
-        text = { Text("They are deleted from ${state.brand}. This can't be undone.") },
-        confirmButton = { TextButton(onClick = { confirm = false; state.deleteBad(session) }) { Text("Delete") } },
+        title = { Text(if (state.isLocal) "Move $marked left-out files to the Recycle Bin?" else "Delete $marked left-out files?") },
+        text = { Text(if (state.isLocal) "They go to the Recycle Bin, so you can restore them. Where that isn't possible they move to a \"rejected\" subfolder." else "They are deleted from ${state.brand}. This can't be undone.") },
+        confirmButton = { TextButton(onClick = { confirm = false; state.deleteBad(session) }) { Text(if (state.isLocal) "Remove" else "Delete") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
     )
     Page("${session.title}: frame ${i + 1} of ${frames.size}", state, actions = {
@@ -381,9 +385,19 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             Text("  Analysed ${a.first} of ${a.second}")
             TextButton(onClick = { state.stopAnalysing() }) { Text("Stop") }
-        } else Button(onClick = { state.analyse(session) }) { Text("Analyse all ${frames.size} subs") }
+        } else OutlinedButton(onClick = { state.analyse(session) }) { Text("Analyse all ${frames.size} subs") }
+        Spacer(Modifier.width(8.dp))
+        Button(onClick = { state.openStack(session) }, enabled = a == null && frames.size - marked >= 2) { Text("Stack ${frames.size - marked} subs") }
         TextButton(onClick = { pickSaveFile("Save report", "FitsMate frames - ${session.title}.csv")?.let { state.saveCsv(session, it) } }) { Text("Save CSV") }
-        TextButton(onClick = { confirm = true }, enabled = marked > 0) { Text("Delete $marked marked") }
+        var menu by remember { mutableStateOf(false) }
+        Box {
+            IconButton(onClick = { menu = true }) { Text("⋮", style = MaterialTheme.typography.titleLarge) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Put all $marked back in the stack") }, enabled = marked > 0, onClick = { menu = false; state.putAllBack(session) })
+                DropdownMenuItem(text = { Text(if (state.isLocal) "Move the $marked left-out files to the Recycle Bin…" else "Delete the $marked left-out files from ${state.brand}…", color = MaterialTheme.colorScheme.error) },
+                    enabled = marked > 0, onClick = { menu = false; confirm = true })
+            }
+        }
     }) { mod ->
         Row(mod.fillMaxSize().onKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown) false else when (e.key) {
@@ -394,6 +408,10 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
             }
         }.focusRequester(focus).focusable()) {
             Column(Modifier.weight(1f).fillMaxHeight().padding(12.dp)) {
+                if (marked > 0) Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("$marked of ${frames.size} subs are left out of the stack. Your files are not touched.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { state.putAllBack(session) }) { Text("Put all back") }
+                }
                 Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).then(if (bad) Modifier.border(3.dp, MaterialTheme.colorScheme.error) else Modifier), contentAlignment = Alignment.Center) {
                     when (val v = view) {
                         null -> CircularProgressIndicator()
@@ -405,24 +423,12 @@ fun ReviewScreen(state: AppState, session: Session, index: Int) {
                 state.flagReasons[frame.path]?.let { Text("Flagged: " + it.joinToString("; "), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { go(i - 1) }, enabled = i > 0) { Text("◀ Prev") }
-                    Button(onClick = { state.toggleBad(frame.path) }, colors = if (bad) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors()) { Text(if (bad) "Marked bad (B)" else "Mark bad (B)") }
+                    Button(onClick = { state.toggleBad(frame.path) }, colors = if (bad) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors()) { Text(if (bad) "Left out of stack: put back (B)" else "Leave out of stack (B)") }
                     OutlinedButton(onClick = { go(i + 1) }, enabled = i < frames.lastIndex) { Text("Next ▶") }
                     Text("Arrow keys step through frames.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.CenterVertically))
                 }
             }
-            val listState = rememberLazyListState()
-            LaunchedEffect(i) { listState.animateScrollToItem((i - 5).coerceAtLeast(0)) }
-            LazyColumn(Modifier.width(340.dp).fillMaxHeight().padding(8.dp), state = listState) {
-                itemsIndexed(frames, key = { _, f -> f.path }) { k, f ->
-                    val m = state.metrics[f.path]
-                    val isBad = f.path in state.badFrames
-                    Row(Modifier.fillMaxWidth().background(if (k == i) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent).clickable { go(k) }.padding(6.dp)) {
-                        Text("${k + 1}", Modifier.width(36.dp), style = MaterialTheme.typography.bodySmall)
-                        Text(m?.let { "%.2f px  %.2f  %d★".format(it.fwhm, it.roundness, it.stars) } ?: "–", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        if (isBad) Text("✕ BAD", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
+            FrameTable(state, frames, i, Modifier.width(660.dp).fillMaxHeight().padding(8.dp)) { go(it) }
         }
     }
 }
@@ -485,7 +491,7 @@ fun StackScreen(state: AppState, session: Session) {
         Row(mod.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.width(440.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val total = state.stackFrameCount(session)
-                Text("$total frames (frames marked bad are left out).", style = MaterialTheme.typography.titleSmall)
+                Text("$total frames (subs you left out in the reviewer are not used).", style = MaterialTheme.typography.titleSmall)
                 Text("Subtracts the matching dark, debayers, aligns on the stars (rotation, mosaics, other telescopes), matches brightness and colour, weights by noise and rejects outliers such as satellite trails and hot pixels.", style = MaterialTheme.typography.bodySmall)
                 Text("Rejection method", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -539,6 +545,112 @@ fun StackScreen(state: AppState, session: Session) {
             Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black), contentAlignment = Alignment.Center) {
                 st.preview?.let { Image(it, "Stacked image", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                     ?: Text("The stacked image appears here.", color = Color.Gray)
+            }
+        }
+    }
+}
+
+private enum class Col(val title: String, val width: Int, val tip: String) {
+    NUM("#", 36, "Capture order"),
+    NAME("Frame", 150, "File name"),
+    FWHM("FWHM px", 62, "Star size (full width at half maximum) in sensor pixels; lower is sharper"),
+    FWHM_Z("FWHM z", 54, "How far this FWHM is from the typical frame (modified z-score); over 3 is flagged"),
+    ROUND("b/a", 44, "Star roundness, minor/major axis; 1 is round, under 0.75 is flagged as elongated"),
+    STARS("Stars", 50, "Stars measured"),
+    STARS_Z("Stars z", 52, "How far the star count is from the typical frame; under -3 is flagged"),
+    SKY("Sky", 56, "Sky background level"),
+    NOISE("Noise", 50, "Sky noise"),
+    STATUS("Status", 0, "Left out of the stack, and why it was flagged. Files are never touched by this."),
+}
+
+/** The analysis numbers, one row per frame, with headings; click a heading to sort. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun FrameTable(state: AppState, frames: List<RemoteEntry>, current: Int, modifier: Modifier, go: (Int) -> Unit) {
+    var sortBy by remember { mutableStateOf(Col.NUM) }
+    var ascending by remember { mutableStateOf(true) }
+    val measured = frames.filter { it.path in state.metrics }
+    val z = remember(measured.size, frames) {
+        val ms = measured.map { state.metrics[it.path]!! }
+        val fz = app.fitsmate.core.SequenceFlagger.modifiedZ(ms.map { it.fwhm })
+        val sz = app.fitsmate.core.SequenceFlagger.modifiedZ(ms.map { it.stars.toDouble() })
+        measured.indices.associate { measured[it].path to (fz[it] to sz[it]) }
+    }
+    fun key(k: Int, f: RemoteEntry): Comparable<*>? {
+        val m = state.metrics[f.path]
+        return when (sortBy) {
+            Col.NUM -> k
+            Col.NAME -> f.name
+            Col.FWHM -> m?.fwhm?.takeIf { it.isFinite() }
+            Col.FWHM_Z -> z[f.path]?.first
+            Col.ROUND -> m?.roundness?.takeIf { it.isFinite() }
+            Col.STARS -> m?.stars
+            Col.STARS_Z -> z[f.path]?.second
+            Col.SKY -> m?.background
+            Col.NOISE -> m?.noise
+            Col.STATUS -> if (f.path in state.badFrames) 0 else 1
+        }
+    }
+    val rows = frames.withIndex().map { it.index to it.value }.let { all ->
+        val (has, missing) = all.partition { key(it.first, it.second) != null }
+        @Suppress("UNCHECKED_CAST")
+        val sorted = has.sortedWith(compareBy { key(it.first, it.second) as Comparable<Any> })
+        (if (ascending) sorted else sorted.reversed()) + missing // unmeasured frames last
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(current, sortBy, ascending) {
+        val r = rows.indexOfFirst { it.first == current }
+        if (r >= 0) listState.animateScrollToItem((r - 5).coerceAtLeast(0))
+    }
+    val small = MaterialTheme.typography.bodySmall
+    @Composable
+    fun RowScope.cell(c: Col, text: String, color: Color = Color.Unspecified, bold: Boolean = false) {
+        val m = if (c.width > 0) Modifier.width(c.width.dp) else Modifier.weight(1f)
+        Text(text, m.padding(end = 4.dp), style = small, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            fontWeight = if (bold) FontWeight.SemiBold else null,
+            textAlign = if (c == Col.NAME || c == Col.STATUS) null else androidx.compose.ui.text.style.TextAlign.End)
+    }
+    Column(modifier) {
+        Text("${measured.size} of ${frames.size} measured" + if (measured.isEmpty()) ". Click Analyse all to fill in the numbers." else ". Click a heading to sort, a row to view the frame.",
+            style = small, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+        Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(vertical = 6.dp, horizontal = 4.dp)) {
+            for (c in Col.entries) {
+                val arrow = if (sortBy == c) (if (ascending) " ▲" else " ▼") else ""
+                androidx.compose.foundation.TooltipArea(tooltip = {
+                    Surface(tonalElevation = 4.dp, shape = MaterialTheme.shapes.small) { Text(c.tip, Modifier.padding(8.dp), style = small) }
+                }, modifier = if (c.width > 0) Modifier.width(c.width.dp) else Modifier.weight(1f)) {
+                    Row(Modifier.fillMaxWidth().clickable { if (sortBy == c) ascending = !ascending else { sortBy = c; ascending = c != Col.STARS } }) {
+                        cell(Col.STATUS, c.title + arrow, bold = true)
+                    }
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f), state = listState) {
+            items(rows, key = { it.second.path }) { (k, f) ->
+                val m = state.metrics[f.path]
+                val bad = f.path in state.badFrames
+                val err = MaterialTheme.colorScheme.error
+                val reasons = state.flagReasons[f.path]
+                val (fz, sz) = z[f.path] ?: (null to null)
+                Row(Modifier.fillMaxWidth().background(if (k == current) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent).clickable { go(k) }.padding(vertical = 5.dp, horizontal = 4.dp)) {
+                    cell(Col.NUM, "${k + 1}")
+                    cell(Col.NAME, f.name)
+                    cell(Col.FWHM, m?.fwhm?.takeIf { it.isFinite() }?.let { "%.2f".format(it) } ?: "–")
+                    cell(Col.FWHM_Z, fz?.let { "%+.1f".format(it) } ?: "–", if ((fz ?: 0.0) > 3) err else Color.Unspecified)
+                    cell(Col.ROUND, m?.roundness?.takeIf { it.isFinite() }?.let { "%.2f".format(it) } ?: "–", if ((m?.roundness ?: 1.0) < 0.75) err else Color.Unspecified)
+                    cell(Col.STARS, m?.stars?.toString() ?: "–")
+                    cell(Col.STARS_Z, sz?.let { "%+.1f".format(it) } ?: "–", if ((sz ?: 0.0) < -3) err else Color.Unspecified)
+                    cell(Col.SKY, m?.let { "%.0f".format(it.background) } ?: "–")
+                    cell(Col.NOISE, m?.let { "%.1f".format(it.noise) } ?: "–")
+                    cell(Col.STATUS, when {
+                        bad && reasons != null -> "✕ left out: " + reasons.joinToString("; ")
+                        bad -> "✕ left out"
+                        reasons != null -> "kept, flagged: " + reasons.joinToString("; ")
+                        m != null -> "OK"
+                        else -> ""
+                    }, if (bad) err else if (reasons != null) MaterialTheme.colorScheme.tertiary else Color.Unspecified)
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             }
         }
     }

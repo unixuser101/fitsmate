@@ -61,8 +61,30 @@ fun main(args: Array<String>) {
                 while (state.analysing != null || state.busy) delay(200)
                 println("FILES NOTICE: ${state.notice} ERROR: ${state.error} METRICS: ${state.metrics.size}")
                 val filesOk = state.metrics.size == 16
-                println(if (folderOk && filesOk) "PLAIN FOLDER CHECK: OK" else "PLAIN FOLDER CHECK: FAILED")
-                exitProcess(if (folderOk && filesOk) 0 else 1)
+                state.notice = null
+                shot("plain-5-table")
+                // Leaving subs out of the stack and putting them all back touches no files.
+                val s2 = state.sessions.first()
+                s2.lightFrames.take(3).forEach { if (it.path !in state.badFrames) state.toggleBad(it.path) }
+                val leftOut = state.stackFrames(s2).size
+                state.putAllBack(s2)
+                val putBackOk = leftOut == 13 && state.stackFrames(s2).size == 16 && lights.listFiles()!!.count { it.isFile } == 16
+                println("PUT BACK CHECK: leftOut=$leftOut after=${state.stackFrames(s2).size} ok=$putBackOk")
+                // Removing a left-out frame from a PC folder must not delete it for good.
+                val victim = s2.lightFrames.sortedBy { it.name }.first()
+                if (victim.path !in state.badFrames) state.toggleBad(victim.path)
+                state.badFrames.filter { it != victim.path }.forEach { state.toggleBad(it) }
+                state.deleteBad(s2)
+                delay(500)
+                while (state.busy) delay(200)
+                println("REMOVE NOTICE: ${state.notice} ERROR: ${state.error}")
+                val gone = !File(lights, victim.name).exists()
+                val kept = File(lights, "rejected/${victim.name}").exists() || (state.notice ?: "").contains("Recycle Bin")
+                val removeOk = gone && kept
+                println("REMOVE CHECK: gone=$gone kept=$kept")
+                val ok = folderOk && filesOk && removeOk && putBackOk
+                println(if (ok) "PLAIN FOLDER CHECK: OK" else "PLAIN FOLDER CHECK: FAILED")
+                exitProcess(if (ok) 0 else 1)
             }
         }
     }
