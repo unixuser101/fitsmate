@@ -91,6 +91,8 @@ data class StackJob(
     val finishedAt: Long = 0,
     /** Every file that went in, for the `_sources.csv` saved beside the stack. */
     val sources: List<app.fitsmate.core.StackSources.Source> = emptyList(),
+    /** For a comet stack, which of its images the preview shows. */
+    val cometView: AppState.CometView = AppState.CometView.COMBINED,
 )
 
 /** Everything the window shows, and the work behind it. Runs work off the UI thread. */
@@ -807,10 +809,25 @@ class AppState {
 
     fun stackLogText() = stackLog.joinToString(System.lineSeparator())
 
-    fun startStack(session: Session) {
+    /** Stacks [session]; with [comet], also stacks on the comet and puts it back on the stars. */
+    fun startStack(session: Session, comet: Boolean = false) {
         val list = stackSessions(session)
         cancelFlag = false
-        scope.launch { runStack(session.title, list, stackFolders, showWindow = true) }
+        scope.launch { runStack(session.title, list, stackFolders, showWindow = true, comet = comet) }
+    }
+
+    /** Which image of a comet stack the preview shows. */
+    enum class CometView(val label: String) { COMBINED("Comet + stars"), COMET("Comet only"), STARS("Stars only") }
+
+    fun showCometView(v: CometView) {
+        val r = stack.result ?: return
+        val k = r.comet?.takeIf { it.found } ?: return
+        scope.launch {
+            val argb = withContext(Dispatchers.Default) {
+                when (v) { CometView.COMBINED -> r; CometView.COMET -> r.variant(k.cometOnly!!); CometView.STARS -> r.variant(k.starsOnly!!) }.preview()
+            }
+            stack = stack.copy(cometView = v, preview = argbToImage(argb, r.width, r.height))
+        }
     }
 
     // ---- Combining images that are already stacks ----
@@ -840,13 +857,13 @@ class AppState {
     fun combineFileName(dir: File) = "FitsMate_${dir.name.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()}_combined_${stack.result?.stacked ?: 0}.fits"
 
     /** Stacks [list] (plus [folders]) into [stack]; true if it produced an image. */
-    private suspend fun runStack(title: String, list: List<Session>, folders: List<StackFolder>, showWindow: Boolean, files: List<File> = emptyList()): Boolean {
+    private suspend fun runStack(title: String, list: List<Session>, folders: List<StackFolder>, showWindow: Boolean, files: List<File> = emptyList(), comet: Boolean = false): Boolean {
         run {
             val now = System.currentTimeMillis()
             stack = StackJob(running = true, nights = list.size + folders.sumOf { it.sessions }, startedAt = now, stageStartedAt = now)
             stackLog.clear()
             if (showWindow) showStackLog = true
-            logLine("FitsMate build ${BuildInfo.BUILD}, ${System.getProperty("os.name")}. ${if (files.isEmpty()) "Target" else "Combining stacked images:"} $title.")
+            logLine("FitsMate build ${BuildInfo.BUILD}, ${System.getProperty("os.name")}. ${if (files.isEmpty()) "Target" else "Combining stacked images:"} $title." + if (comet) " Comet mode." else "")
             for (f in files) logLine("Image ${f.path} (%.1f MB)".format(f.length() / 1e6))
             for (s in list) logLine("Set ${s.path}: ${stackFrames(s).size} of ${s.lightFrames.size} subs used (${s.lightFrames.size - stackFrames(s).size} left out).")
             for (f in folders) logLine("Folder ${f.id}: ${f.frames.size} subs from ${f.sessions} session(s).")
@@ -876,7 +893,7 @@ class AppState {
                 stack = stack.copy(darks = darkNames.distinct().joinToString(", ").ifEmpty { null })
                 if (files.isEmpty()) logLine("Darks: " + (stack.darks ?: "none matched"))
                 val result = withContext(Dispatchers.Default) {
-                    Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty()),
+                    Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty(), comet = comet && files.isEmpty()),
                         onProgress = { p -> scope.launch {
                             if (p.stage != stack.progress?.stage) { stack = stack.copy(stageStartedAt = System.currentTimeMillis()); logLine("== ${p.stage}") }
                             stack = stack.copy(progress = p)
@@ -913,7 +930,7 @@ class AppState {
     fun stackFileName(session: Session, title: String = session.title): String {
         val r = stack.result
         val safe = title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
-        return "FitsMate_${safe}${if (r?.isMosaic == true) "_mosaic" else ""}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: ""}.fits"
+        return "FitsMate_${safe}${if (r?.isMosaic == true) "_mosaic" else ""}${if (r?.comet?.found == true) "_comet" else ""}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: ""}.fits"
     }
 
     /** Saves the (cropped) stack as [fitsFile] and a JPG with the same name next to it. */
@@ -927,12 +944,27 @@ class AppState {
         val c = (st.crop ?: app.fitsmate.core.stack.CropRect(0, 0, full.width, full.height)).clampTo(full.width, full.height)
         val fits = if (fitsFile.name.contains('.')) fitsFile else File(fitsFile.path + ".fits")
         val jpg = File(fits.parentFile, fits.name.substringBeforeLast('.') + ".jpg")
+        val extra = ArrayList<String>()
         io {
             val r = full.crop(c)
             fits.outputStream().buffered().use { r.writeFits(it) }
             val img = java.awt.image.BufferedImage(c.w, c.h, java.awt.image.BufferedImage.TYPE_INT_RGB)
             for (y in 0 until c.h) img.setRGB(0, y, c.w, 1, argb, (c.y + y) * full.width + c.x, full.width)
             javax.imageio.ImageIO.write(img, "jpg", jpg)
+            // A comet stack also keeps the comet on its own (stars removed) and the stars on their
+            // own (comet removed), for processing each separately.
+            r.comet?.takeIf { it.found }?.let { k ->
+                for ((suffix, planes) in listOf("_cometonly" to k.cometOnly!!, "_starsonly" to k.starsOnly!!)) {
+                    val v = r.variant(planes)
+                    val base = fits.name.substringBeforeLast('.') + suffix
+                    File(fits.parentFile, "$base.fits").outputStream().buffered().use { v.writeFits(it) }
+                    val px = v.preview()
+                    val im = java.awt.image.BufferedImage(c.w, c.h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+                    im.setRGB(0, 0, c.w, c.h, px, 0, c.w)
+                    javax.imageio.ImageIO.write(im, "jpg", File(fits.parentFile, "$base.jpg"))
+                    extra += "$base.fits"; extra += "$base.jpg"
+                }
+            }
         }
         logLine("Saved ${c.w}×${c.h}: ${fits.path}")
         val log = File(fits.parentFile, fits.name.substringBeforeLast('.') + "_log.txt")
@@ -941,7 +973,7 @@ class AppState {
         val sourcesFile = app.fitsmate.core.StackSources.fileFor(fits)
         val sourcesSaved = st.sources.isNotEmpty() && io { runCatching { sourcesFile.writeText(app.fitsmate.core.StackSources.format(st.sources)) }.isSuccess }
         prefs.setProperty("stackDest", fits.parentFile.path); savePrefs()
-        stack = stack.copy(savedTo = fits.parentFile.path, savedFiles = listOf(fits.name, jpg.name) + (if (logSaved) listOf(log.name) else emptyList()) + (if (sourcesSaved) listOf(sourcesFile.name) else emptyList()))
+        stack = stack.copy(savedTo = fits.parentFile.path, savedFiles = listOf(fits.name, jpg.name) + extra + (if (logSaved) listOf(log.name) else emptyList()) + (if (sourcesSaved) listOf(sourcesFile.name) else emptyList()))
         notice = "Saved ${c.w}×${c.h} stack:\n${fits.path}\n${jpg.path}" + if (logSaved) "\n${log.path}" else ""
         return fits
     }

@@ -39,6 +39,11 @@ class Stacker(private val workDir: File) {
          * many frames to mean anything.
          */
         val average: Boolean = false,
+        /**
+         * Comet mode: besides the usual star-aligned stack, find the comet, stack on its nucleus
+         * with the stars removed, and put the sharp comet back on the sharp stars.
+         */
+        val comet: Boolean = false,
     )
 
     /** [done] of [total] steps of [stage]; [percent] when the steps are not frames (show 43%, not 3297 of 7668). */
@@ -80,7 +85,12 @@ class Stacker(private val workDir: File) {
         val scale: Double = 1.0,
         /** Groups that came at a different pixel scale or orientation: other telescopes. */
         val scopes: Int = 1,
+        /** Comet mode's extra images and what it found; [channels] is then stars plus comet. */
+        val comet: CometOutput? = null,
     ) {
+        /** The same stack with other pixels: the comet-only or stars-only image of a comet stack. */
+        fun variant(planes: List<FloatArray>): Result = copy(channels = planes, comet = null)
+
         val isMosaic: Boolean get() = width.toLong() * height > 1.3 * frameWidth * frameHeight
 
         /** Display preview as ARGB, stretched per channel so the sky comes out neutral. */
@@ -99,6 +109,7 @@ class Stacker(private val workDir: File) {
             fun cut(a: FloatArray) = FloatArray(c.w * c.h) { i -> a[(c.y + i / c.w) * width + c.x + i % c.w] }
             return copy(
                 width = c.w, height = c.h, channels = channels.map(::cut),
+                comet = comet?.let { k -> k.copy(cometOnly = k.cometOnly?.map(::cut), starsOnly = k.starsOnly?.map(::cut), nucleusX = k.nucleusX - c.x, nucleusY = k.nucleusY - c.y) },
                 coverage = if (coverage.size == width * height) IntArray(c.w * c.h) { i -> coverage[(c.y + i / c.w) * width + c.x + i % c.w] } else coverage,
                 originX = originX + c.x, originY = originY + c.y,
             )
@@ -127,6 +138,7 @@ class Stacker(private val workDir: File) {
             add("REJECT" to "'${method.name}'")
             add("STACKREF" to "'${reference.take(60).replace("'", "")}'")
             if (isMosaic) add("MOSAIC" to "T")
+            comet?.takeIf { it.found }?.let { add("COMETSTK" to "T"); add("COMETX" to it.nucleusX + 1); add("COMETY" to it.nucleusY + 1) }
             for (k in listOf("OBJECT", "TELESCOP", "INSTRUME", "DATE-OBS", "GAIN", "FOCALLEN", "XPIXSZ", "RA", "DEC")) {
                 header?.string(k)?.let { v -> add(k to (v.toDoubleOrNull() ?: "'${v.take(60).replace("'", "")}'")) }
             }
@@ -283,6 +295,7 @@ class Stacker(private val workDir: File) {
         var refLoc: List<Pair<Double, Double>> = emptyList()
         var refFlux: List<DoubleArray> = emptyList()
         var totalExposure = 0.0
+        val frameTimes = ArrayList<Double?>()
         placedFrames.forEachIndexed { idx, (p, t) ->
             checkCancel()
             onProgress(Progress("Aligning and matching brightness", idx, placedFrames.size, item = p.name))
@@ -316,6 +329,7 @@ class Stacker(private val workDir: File) {
             placed += Placed(out, bx0, by0, bw, bh)
             noiseOf += p.noise
             totalExposure += exposureOf(p.header)
+            frameTimes += Comet.timeOf(p.header, p.name)
         }
 
         val frameWeights = DoubleArray(placed.size) { i ->
@@ -361,25 +375,43 @@ class Stacker(private val workDir: File) {
                 reason = "${method.label} was chosen manually."
             }
 
-            // Full combine, strip by strip.
-            val plane = cw * chh
-            val result = List(channels) { FloatArray(plane) }
-            val coverage = IntArray(plane)
-            val rejected = AtomicLong(); val total = AtomicLong()
-            // As many rows at a time as memory allows: each strip reads a little of every sub, and
-            // its rows are combined in parallel, so one-row strips (many subs, small heap) are slow.
-            val stripRows = (stripBudgetFloats() / (n.toLong() * cw)).toInt().coerceIn(1, 512)
-            val strips = (chh + stripRows - 1) / stripRows
             log("Method: ${method.label}. $reason")
-            log("Combining $n subs, $stripRows row(s) at a time, $strips strip(s) per colour.")
-            val stage = "Combining $n subs" + if (channels == 3) " (red, green, blue)" else ""
-            for (c in 0 until channels) for (s in 0 until strips) {
-                checkCancel()
-                onProgress(Progress(stage, c * strips + s, channels * strips, percent = true))
-                val y0 = s * stripRows; val y1 = minOf(chh, y0 + stripRows)
-                val buf = readStrip(files, placed, norm, c, cw, y0, y1)
-                combineRows(buf, n, cw, y0, y1, frameWeights, method, gesd, result[c], rejected, total, if (c == 0) coverage else null, reject = !options.average)
+            val rejected = AtomicLong(); val total = AtomicLong()
+
+            // Full combine, strip by strip. [set] is the aligned subs, or copies of them shifted
+            // onto the comet; [countRejects] adds to the rejection count reported for the stack.
+            fun combineAll(set: List<Placed>, stage: String, countRejects: Boolean, median: Boolean = false): Pair<List<FloatArray>, IntArray> {
+                val raf = if (set === placed) files else set.map { RandomAccessFile(it.file, "r") }
+                try {
+                    val plane = cw * chh
+                    val result = List(channels) { FloatArray(plane) }
+                    val coverage = IntArray(plane)
+                    val rj = if (countRejects) rejected else AtomicLong(); val tt = if (countRejects) total else AtomicLong()
+                    // As many rows at a time as memory allows: each strip reads a little of every sub, and
+                    // its rows are combined in parallel, so one-row strips (many subs, small heap) are slow.
+                    val stripRows = (stripBudgetFloats() / (n.toLong() * cw)).toInt().coerceIn(1, 512)
+                    val strips = (chh + stripRows - 1) / stripRows
+                    log("$stage: $n subs, $stripRows row(s) at a time, $strips strip(s) per colour.")
+                    val label = stage + if (channels == 3) " (red, green, blue)" else ""
+                    for (c in 0 until channels) for (s in 0 until strips) {
+                        checkCancel()
+                        onProgress(Progress(label, c * strips + s, channels * strips, percent = true))
+                        val y0 = s * stripRows; val y1 = minOf(chh, y0 + stripRows)
+                        val buf = readStrip(raf, set, norm, c, cw, y0, y1)
+                        combineRows(buf, n, cw, y0, y1, frameWeights, method, gesd, result[c], rj, tt, if (c == 0) coverage else null, reject = !options.average, median = median)
+                    }
+                    return result to coverage
+                } finally {
+                    if (raf !== files) raf.forEach { it.close() }
+                }
             }
+
+            val (stars, coverage) = combineAll(placed, "Combining $n subs", true)
+            val comet = if (options.comet && !options.average) {
+                cometStack(CometJob(placed, norm, frameTimes, placedFrames.map { it.first.index }, channels, cw, chh, ::checkCancel, onProgress, log), stars) { set, stage, median -> combineAll(set, stage, false, median).first }
+            } else null
+            val result = if (comet?.model != null) comet.starsOnly!!.mapIndexed { c, p -> FloatArray(p.size) { i -> p[i] + comet.model[c][i] } } else stars
+
             // Trim the thin, noisy wedges that only a few frames reach (rotation, dithering).
             val covered = coverage.filter { it > 0 }.sorted()
             val minCover = maxOf(1, (0.25 * (covered.getOrNull(covered.size / 2) ?: 1)).toInt())
@@ -391,18 +423,226 @@ class Stacker(private val workDir: File) {
             }
             if (x1 < x0) throw IOException("Nothing left after stacking")
             val ow = x1 - x0 + 1; val oh = y1 - y0 + 1
-            val cropped = result.map { p -> FloatArray(ow * oh) { i -> p[(y0 + i / ow) * cw + x0 + i % ow] } }
+            fun cut(p: FloatArray) = FloatArray(ow * oh) { i -> val j = (y0 + i / ow) * cw + x0 + i % ow; if (coverage[j] < minCover) Float.NaN else p[j] }
+            val cropped = result.map(::cut)
             val cov = IntArray(ow * oh) { i -> coverage[(y0 + i / ow) * cw + x0 + i % ow] }
+            val cometOut = comet?.let { c ->
+                CometOutput(c.found, c.message, c.cometOnly?.map(::cut), c.starsOnly?.map(::cut), c.nucleusX - x0, c.nucleusY - y0, c.pixelsPerHour, c.tracked, c.angleDegrees)
+            }
             log("Stacked $n subs into ${ow}×${oh}, %.0f s total exposure, %.2f%% of pixels rejected.".format(totalExposure, if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0))
             onProgress(Progress("Done", 1, 1))
-            return Result(ow, oh, cropped, ref.header, method, reason, trials, n, skipped,
+            return Result(ow, oh, cropped, ref.header, method, if (cometOut != null) "$reason ${cometOut.message}" else reason, trials, n, skipped,
                 if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0, totalExposure, ref.name,
                 frameWidth = (ref.w * canvasScale).toInt(), frameHeight = (ref.h * canvasScale).toInt(), panels = linkedGroups,
-                originX = ox + x0, originY = oy + y0, coverage = cov, scale = canvasScale, scopes = scopes)
+                originX = ox + x0, originY = oy + y0, coverage = cov, scale = canvasScale, scopes = scopes, comet = cometOut)
         } finally {
             files.forEach { it.close() }
             workDir.listFiles()?.forEach { it.delete() }
         }
+    }
+
+    private class CometJob(
+        val placed: List<Placed>, val norm: List<Array<DoubleArray>>, val times: List<Double?>, val inputIndex: List<Int>, val channels: Int, val cw: Int, val ch: Int,
+        val checkCancel: () -> Unit, val onProgress: (Progress) -> Unit, val log: (String) -> Unit,
+    )
+
+    private class CometRun(
+        val found: Boolean, val message: String,
+        val cometOnly: List<FloatArray>? = null, val starsOnly: List<FloatArray>? = null, val model: List<FloatArray>? = null,
+        val nucleusX: Double = 0.0, val nucleusY: Double = 0.0, val pixelsPerHour: Double = 0.0, val tracked: Int = 0, val angleDegrees: Double = 0.0,
+    )
+
+    /**
+     * Comet mode, after the star-aligned stack [stars] is made: find the comet's motion, follow its
+     * nucleus through the subs, stack on the nucleus with the stars taken out, then stack the stars
+     * again with the comet taken out. [combine] stacks a set of aligned subs with rejection.
+     */
+    private fun cometStack(job: CometJob, stars: List<FloatArray>, combine: (List<Placed>, String, Boolean) -> List<FloatArray>): CometRun {
+        val placed = job.placed; val n = placed.size; val cw = job.cw; val ch = job.ch; val log = job.log
+        val lumC = if (job.channels == 3) 1 else 0
+        if (n < 3) return CometRun(false, "Comet mode needs at least 3 subs, so this is a normal star-aligned stack.").also { log(it.message) }
+
+        // Time of each sub: capture time when every sub has one, else the order they were taken in.
+        val known = job.times.filterNotNull()
+        val timed = known.size == n && known.distinct().size > 1
+        val t0 = known.minOrNull() ?: 0.0
+        val t = DoubleArray(n) { if (timed) job.times[it]!! - t0 else job.inputIndex[it].toDouble() }
+        log(if (timed) "Comet: subs span %.1f minutes (capture times from the FITS headers or file names).".format((t.max() - t.min()) / 60)
+            else "Comet: the subs carry no capture times, so their order (by file name) is used as time.")
+        val order = (0 until n).sortedBy { t[it] }
+
+        fun lumOf(i: Int): FloatArray {
+            val pl = placed[i]
+            RandomAccessFile(pl.file, "r").use { f ->
+                val bytes = ByteArray(pl.w * pl.h * 4)
+                f.seek(lumC.toLong() * pl.w * pl.h * 4); f.readFully(bytes)
+                val out = FloatArray(pl.w * pl.h)
+                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(out)
+                val k = job.norm[i][lumC][0]; val add = job.norm[i][lumC][1]
+                for (j in out.indices) out[j] = (out[j] * k + add).toFloat()
+                return out
+            }
+        }
+        /** Median of the luminance of subs [idx], on the canvas. */
+        fun medianOf(idx: List<Int>): FloatArray {
+            val planes = idx.map { i ->
+                job.checkCancel()
+                val pl = placed[i]; val l = lumOf(i)
+                FloatArray(cw * ch) { Float.NaN }.also { a -> for (y in 0 until pl.h) System.arraycopy(l, y * pl.w, a, (pl.y0 + y) * cw + pl.x0, pl.w) }
+            }
+            val vals = FloatArray(planes.size)
+            return FloatArray(cw * ch) { j ->
+                var m = 0
+                for (p in planes) { val v = p[j]; if (v.isFinite()) vals[m++] = v }
+                if (m == 0) Float.NaN else { java.util.Arrays.sort(vals, 0, m); vals[m / 2] }
+            }
+        }
+
+        // 1. The comet's motion: compare the first few subs with the last few. Stars cancel, the
+        //    comet shows where it was at each end. Fewer subs per end catch a fast comet before it
+        //    smears; more beat the noise of a faint one.
+        job.onProgress(Progress("Finding the comet", 0, 1))
+        var model: DoubleArray? = null // x = a + b t, y = c + d t
+        var how = ""
+        val ends = listOf((n / 10).coerceIn(1, 5), 1).distinct()
+        for (k in ends) {
+            val e = order.take(k); val l = order.takeLast(k)
+            if (e.intersect(l.toSet()).isNotEmpty()) continue
+            val m = Comet.findMotion(medianOf(e), medianOf(l), cw, ch) ?: continue
+            val te = e.map { t[it] }.average(); val tl = l.map { t[it] }.average()
+            if (tl == te) continue
+            val bx = (m.second.x - m.first.x) / (tl - te); val by = (m.second.y - m.first.y) / (tl - te)
+            model = doubleArrayOf(m.first.x - bx * te, bx, m.first.y - by * te, by)
+            how = "found by comparing the first and last ${if (k == 1) "sub" else "$k subs"} (%.0f sigma)".format(m.third)
+            break
+        }
+        // 2. Fallback: the brightest fuzzy objects in the first subs, followed sub to sub; the comet
+        //    is the one that moves against the stars in a straight line.
+        if (model == null) {
+            val first = medianOf(order.take((n / 10).coerceIn(1, 5)))
+            val wide = Comet.smooth(first, cw, ch, 4.0)
+            val (bg, sigma) = Comet.stats(wide)
+            for (cand in Comet.peaks(wide, cw, ch, bg + 5 * sigma, 6, sep = 15.0)) {
+                job.checkCancel()
+                var px = cand.x; var py = cand.y
+                val tx = DoubleArray(n); val ty = DoubleArray(n); val ok = BooleanArray(n)
+                for (i in order) {
+                    val pl = placed[i]
+                    val p = Comet.nucleusNear(lumOf(i), pl.w, pl.h, px - pl.x0, py - pl.y0, 8, 2.5) ?: continue
+                    px = p.x + pl.x0; py = p.y + pl.y0
+                    tx[i] = px; ty[i] = py; ok[i] = true
+                }
+                if (ok.count { it } < maxOf(3, n / 2)) continue
+                val fx = Comet.fitLine(t, tx, ok); val fy = Comet.fitLine(t, ty, ok)
+                val moved = kotlin.math.hypot(fx.second, fy.second) * (t.max() - t.min())
+                if (moved < 2) continue
+                model = doubleArrayOf(fx.first, fx.second, fy.first, fy.second)
+                how = "found as the brightest fuzzy object that moves against the stars"
+                break
+            }
+        }
+        if (model == null) {
+            return CometRun(false, "No moving comet was found: it is either too faint to follow or moved less than about 2 pixels during the session, and then the star-aligned stack already shows it sharp.").also { log("Comet: " + it.message) }
+        }
+
+        // 3. Follow the nucleus sub by sub near where the motion puts it, then fit a straight line
+        //    to time (a comet moves steadily over a night), which smooths out seeing and noise.
+        val xs = DoubleArray(n); val ys = DoubleArray(n); val ok = BooleanArray(n)
+        for ((k, i) in order.withIndex()) {
+            job.checkCancel()
+            job.onProgress(Progress("Following the comet", k, n))
+            val pl = placed[i]
+            val ex = model[0] + model[1] * t[i]; val ey = model[2] + model[3] * t[i]
+            val p = Comet.nucleusNear(lumOf(i), pl.w, pl.h, ex - pl.x0, ey - pl.y0, 6) ?: continue
+            xs[i] = p.x + pl.x0; ys[i] = p.y + pl.y0; ok[i] = true
+        }
+        val fx = Comet.fitLine(t, xs, ok); val fy = Comet.fitLine(t, ys, ok)
+        val tracked = (0 until n).count { fx.third[it] && fy.third[it] }
+        if (tracked >= maxOf(3, (0.4 * n).toInt())) {
+            model = doubleArrayOf(fx.first, fx.second, fy.first, fy.second)
+        } else {
+            log("Comet: the nucleus could be measured in only $tracked of $n subs, so the motion from step 1 is used.")
+        }
+        val m = model
+        val posX = DoubleArray(n) { m[0] + m[1] * t[it] }; val posY = DoubleArray(n) { m[2] + m[3] * t[it] }
+        val moved = kotlin.math.hypot(m[1], m[3]) * (t.max() - t.min())
+        val perHour = if (timed) kotlin.math.hypot(m[1], m[3]) * 3600 else Double.NaN
+        val angle = Math.toDegrees(kotlin.math.atan2(m[3], m[1]))
+        log("Comet: $how. Nucleus followed in $tracked of $n subs; it moved %.1f pixels over the session".format(moved) +
+            (if (timed) " (%.1f pixels per hour)".format(perHour) else "") + ", direction %.0f°.".format(angle))
+        if (moved < 1.0) {
+            return CometRun(false, "The comet moved only %.1f pixels during the session, so the star-aligned stack already shows it sharp.".format(moved)).also { log("Comet: " + it.message) }
+        }
+        // Offsets from the reference sub (index 0): the comet stack puts the nucleus where it was then.
+        val offX = DoubleArray(n) { posX[it] - posX[0] }; val offY = DoubleArray(n) { posY[it] - posY[0] }
+
+        /**
+         * Copies of the aligned subs, minus [sub] (canvas images, normalised units) sampled
+         * [subShift] away, then moved by [shift] so that output (x, y) shows sub (x + dx, y + dy).
+         */
+        fun derive(tag: String, stage: String, sub: List<FloatArray>?, subShift: Boolean, shift: Boolean): List<Placed> = placed.mapIndexed { i, pl ->
+            job.checkCancel()
+            job.onProgress(Progress(stage, i, n))
+            val src = readPlanes(pl.file, job.channels, pl.w * pl.h)
+            if (sub != null) for (c in 0 until job.channels) {
+                val k = job.norm[i][c][0]; val p = src[c]; val model = sub[c]
+                for (y in 0 until pl.h) for (x in 0 until pl.w) {
+                    val X = pl.x0 + x; val Y = pl.y0 + y
+                    val v = if (subShift) Comet.sample(model, cw, ch, X - offX[i], Y - offY[i]) else model[Y * cw + X]
+                    if (v.isFinite() && v != 0f) p[y * pl.w + x] = (p[y * pl.w + x] - v / k).toFloat()
+                }
+            }
+            val out = File(workDir, "${tag}_$i.f32")
+            if (!shift || (offX[i] == 0.0 && offY[i] == 0.0)) {
+                writePlanes(out, src)
+                Placed(out, pl.x0, pl.y0, pl.w, pl.h)
+            } else {
+                val sx = offX[i]; val sy = offY[i]
+                val nx0 = floor(pl.x0 - sx).toInt().coerceIn(0, cw - 1); val ny0 = floor(pl.y0 - sy).toInt().coerceIn(0, ch - 1)
+                val nx1 = kotlin.math.ceil(pl.x0 + pl.w - 1 - sx).toInt().coerceIn(0, cw - 1); val ny1 = kotlin.math.ceil(pl.y0 + pl.h - 1 - sy).toInt().coerceIn(0, ch - 1)
+                val bw = nx1 - nx0 + 1; val bh = ny1 - ny0 + 1
+                val moved2 = src.map { p -> FloatArray(bw * bh) { j -> Comet.sample(p, pl.w, pl.h, nx0 + j % bw + sx - pl.x0, ny0 + j / bw + sy - pl.y0) } }
+                writePlanes(out, moved2)
+                Placed(out, nx0, ny0, bw, bh)
+            }
+        }
+        fun dropFiles(set: List<Placed>) = set.forEach { it.file.delete() }
+
+        val nx = posX[0]; val ny = posY[0]
+        val maxR = 0.45 * minOf(cw, ch)
+        /** The comet alone in a comet-aligned stack: its outline above the sky, zero elsewhere. */
+        fun cometModel(k: List<FloatArray>): Pair<List<FloatArray>, Int> {
+            val region = Comet.region(k[lumC], cw, ch, nx, ny, maxR)
+            return k.map { p ->
+                val bg = Comet.stats(p).first
+                FloatArray(p.size) { j -> val v = p[j]; if (region[j] && v.isFinite()) (v - bg).toFloat() else 0f }
+            } to region.count { it }
+        }
+
+        // 4. A first comet-aligned stack, as a median so star trails can't survive in it. It is
+        //    only used to take the comet out of the subs for modelling the stars.
+        val first = derive("cm", "Shifting subs onto the comet", null, subShift = false, shift = true)
+        val roughComet = cometModel(combine(first, "Comet-aligned median", true)).first
+        dropFiles(first)
+        // 5. Stars without the comet, then the stars alone: the compact light in that stack.
+        val roughSet = derive("rs", "Removing the comet from each sub", roughComet, subShift = true, shift = false)
+        val roughStars = combine(roughSet, "Star stack without the comet (first pass)", false)
+        dropFiles(roughSet)
+        job.onProgress(Progress("Modelling the stars", 0, 1))
+        val starModel = Comet.compactLight(roughStars, lumC, cw, ch)
+        // 6. Comet only: subs minus the stars, shifted onto the nucleus and stacked with rejection,
+        //    which takes out what is left of the stars and any satellite trails.
+        val noStars = derive("cs", "Removing stars, shifting onto the comet", starModel, subShift = false, shift = true)
+        val cometOnly = combine(noStars, "Comet stack without stars", false)
+        dropFiles(noStars)
+        val (cometM, area) = cometModel(cometOnly)
+        // 7. Stars only: subs minus this cleaner comet where it was in each, stacked on the stars.
+        val noComet = derive("ss", "Removing the comet from each sub", cometM, subShift = true, shift = false)
+        val starsOnly = combine(noComet, "Star stack without the comet", false)
+        dropFiles(noComet)
+        log("Comet: outlined over $area pixels; stars removed from the comet stack and the comet from the star stack, then the two were added.")
+        val msg = "Comet stacked on its nucleus ($how; moved %.1f px%s), stars and comet both sharp.".format(moved, if (timed) ", %.1f px/hour".format(perHour) else "")
+        return CometRun(true, msg, cometOnly, starsOnly, cometM, nx, ny, perHour, tracked, angle)
     }
 
     private fun trial(files: List<RandomAccessFile>, placed: List<Placed>, norm: List<Array<DoubleArray>>, weights: DoubleArray, w: Int, h: Int, c: Int, method: RejectMethod, gesd: GesdTable): MethodTrial {
@@ -453,7 +693,7 @@ class Stacker(private val workDir: File) {
         return buf
     }
 
-    private fun combineRows(buf: FloatArray, n: Int, w: Int, y0: Int, y1: Int, weights: DoubleArray, method: RejectMethod, gesd: GesdTable, out: FloatArray, rejected: AtomicLong, total: AtomicLong, coverage: IntArray?, reject: Boolean = true) {
+    private fun combineRows(buf: FloatArray, n: Int, w: Int, y0: Int, y1: Int, weights: DoubleArray, method: RejectMethod, gesd: GesdTable, out: FloatArray, rejected: AtomicLong, total: AtomicLong, coverage: IntArray?, reject: Boolean = true, median: Boolean = false) {
         IntStream.range(0, y1 - y0).parallel().forEach { r ->
             val comb = Combiner(n, gesd)
             val vals = FloatArray(n)
@@ -461,7 +701,7 @@ class Stacker(private val workDir: File) {
             for (x in 0 until w) {
                 System.arraycopy(buf, (r * w + x) * n, vals, 0, n)
                 val i = (y0 + r) * w + x
-                out[i] = comb.combine(vals, weights, n, method, reject)
+                out[i] = comb.combine(vals, weights, n, method, reject, median)
                 rej += comb.lastRejected
                 tot += comb.lastCount
                 if (coverage != null) coverage[i] = comb.lastCount

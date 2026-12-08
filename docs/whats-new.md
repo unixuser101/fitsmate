@@ -5,6 +5,17 @@ This page groups the changes by feature, newest first, up to Build 79.
 
 [Back to the README](../README.md)
 
+## Comet stacking (Windows and Android)
+
+- **Stack comet** button next to Start stacking. It finds the comet by itself (no clicking on the
+  nucleus), follows it through the subs using their capture times, and stacks the way dedicated tools
+  do: once on the stars and once on the comet with the stars taken out, then puts the sharp comet back
+  on the sharp stars.
+- Saving writes the combined picture plus the **comet only** (stars removed) and **stars only** (comet
+  removed) images, as FITS and JPG, for processing each on its own. On Windows the preview can show
+  any of the three.
+- If the comet can't be found, or hardly moved, it says so and you get the normal stack.
+
 ## Star Archive server (Windows and Android)
 
 - **FitsMate on the PC can serve the Star Archive** on your network. Turn on **Star Archive server**

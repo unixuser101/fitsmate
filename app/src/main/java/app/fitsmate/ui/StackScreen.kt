@@ -126,6 +126,8 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 } else {
                     st.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Button(onClick = { vm.startStack(session) }, enabled = total >= 2) { Text("Start stacking") }
+                    OutlinedButton(onClick = { vm.startStack(session, comet = true) }, enabled = total >= 3) { Text("☄ Stack comet") }
+                    Text("Stack comet: for a comet that moves against the stars. Finds the comet and follows it through the subs by their capture times, stacks on the stars and on the comet, then puts the sharp comet back on the sharp stars.", style = MaterialTheme.typography.bodySmall)
                 }
             } else {
                 st.preview?.let { bmp ->
@@ -136,6 +138,10 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 Text("Stacked ${r.stacked} frames" + (if (st.nights > 1) " from ${st.nights} nights" else "") + ", %.0f s total exposure, ${r.width}×${r.height}.".format(r.totalExposure))
                 if (r.scopes > 1) Text("Combined ${r.scopes} telescopes or setups, at the finest pixel scale.", style = MaterialTheme.typography.titleSmall)
                 if (r.isMosaic) Text("Mosaic: ${r.panels} panel group${if (r.panels == 1) "" else "s"} joined, %.1f× the area of one frame.".format(r.width.toDouble() * r.height / (r.frameWidth * r.frameHeight)), style = MaterialTheme.typography.titleSmall)
+                r.comet?.let { k ->
+                    Text(if (k.found) "☄ Comet stack: comet and stars both sharp" else "☄ Comet not found", style = MaterialTheme.typography.titleSmall, color = if (k.found) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                    if (k.found) Text("Saving also writes the comet only (stars removed) and the stars only (comet removed).", style = MaterialTheme.typography.bodySmall)
+                }
                 Text("Method: ${r.method.label}", style = MaterialTheme.typography.titleSmall)
                 Text(r.reason)
                 for (t in r.trials) Text("• ${t.method.label}: noise %.2f, rejected %.2f%%".format(t.noise, t.rejectedPercent), style = MaterialTheme.typography.bodySmall)
