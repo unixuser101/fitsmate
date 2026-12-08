@@ -661,7 +661,8 @@ class AppState {
     data class CheckTiming(val seconds: Double, val analysed: Int, val fromEarlier: Int, val workers: Int)
     private val checkTimings = java.util.concurrent.ConcurrentHashMap<String, CheckTiming>()
 
-    private suspend fun measure(session: Session): SetCheck {
+    /** Checks [session]'s subs; with [toLog], each sub's numbers and every sub left out (and why) go to the details log. */
+    private suspend fun measure(session: Session, toLog: Boolean = false): SetCheck {
         val frames = session.lightFrames.sortedBy { it.name }
         var failed = 0
         var firstProblem: String? = null
@@ -669,6 +670,12 @@ class AppState {
         val todo = frames.filter { it.path !in metrics }
         val done = frames.size - todo.size
         analysing = done to frames.size
+        val number = frames.withIndex().associate { (i, f) -> f.path to i + 1 }
+        val lines = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        if (toLog) {
+            logLine("Checking ${frames.size} subs in ${session.path}.")
+            if (done > 0) logLine("$done sub(s) were checked before; using their saved results.")
+        }
         // One sub per core at a time. Each needs a few arrays the size of the frame, so
         // the heap caps the count too (about 250 MB each, enough for 4K colour subs).
         val cores = Runtime.getRuntime().availableProcessors()
@@ -687,6 +694,7 @@ class AppState {
         fun flush() {
             for (k in found.keys.toList()) found.remove(k)?.let { metrics[k] = it }
             analysing = doneCount.get() to frames.size
+            while (true) logLine(lines.poll() ?: break)
         }
         kotlinx.coroutines.coroutineScope {
             val ticker = launch(Dispatchers.Main) { while (true) { delay(250); flush() } }
@@ -696,12 +704,15 @@ class AppState {
                         for (f in queue) {
                             try {
                                 val file = local(f)
-                                found[f.path] = FrameAnalyzer().analyze(file.inputStream().buffered(1 shl 16).use { Fits.readLuminance(it) })
+                                val m = FrameAnalyzer().analyze(file.inputStream().buffered(1 shl 16).use { Fits.readLuminance(it) })
+                                found[f.path] = m
+                                if (toLog) lines += "Sub ${number[f.path]} of ${frames.size} ${f.name}: ${m.stars} stars, FWHM %.2f, roundness %.2f, sky %.0f, noise %.1f".format(m.fwhm, m.roundness, m.background, m.noise)
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (e: Throwable) {
                                 failedCount.incrementAndGet()
                                 problem.compareAndSet(null, "${f.name}: " + if (e is OutOfMemoryError) "ran out of memory" else e.message ?: e.toString())
+                                if (toLog) lines += "Sub ${number[f.path]} of ${frames.size} ${f.name}: could not be read (${e.message ?: e.javaClass.simpleName})"
                             }
                             doneCount.incrementAndGet()
                         }
@@ -715,6 +726,18 @@ class AppState {
         firstProblem = problem.get()
         checkTimings[session.path] = CheckTiming((System.currentTimeMillis() - started) / 1000.0, todo.size, frames.size - todo.size, workers)
         val r = reflag(session)
+        if (toLog) {
+            r?.let { logLine("Typical sub: FWHM %.2f, %.0f stars, roundness %.2f. Strictness: ${strictness.label}.".format(it.medianFwhm, it.medianStars, it.medianRoundness)) }
+            var out = 0
+            for (f in frames) {
+                if (f.path !in badFrames) continue
+                out++
+                val why = flagReasons[f.path]?.takeIf { it.isNotEmpty() }?.joinToString("; ")
+                    ?: if (f.path in autoFlagged) "flagged" else "left out by hand"
+                logLine("Sub ${number[f.path]} ${f.name}: left out, $why")
+            }
+            logLine("Kept ${frames.size - out} of ${frames.size} subs; $out left out." + if (failedCount.get() > 0) " ${failedCount.get()} could not be read." else "")
+        }
         withContext(Dispatchers.IO) { saveAnalysis(frames.map { it.path }) }
         val check = SetCheck(sequence(session).size, frames.size, frames.count { it.path in badFrames }, failed, firstProblem, r)
         setChecks[session.path] = check
@@ -937,12 +960,12 @@ class AppState {
     fun combineFileName(dir: File) = "FitsMate_${dir.name.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()}_combined_${stack.result?.stacked ?: 0}.fits"
 
     /** Stacks [list] (plus [folders]) into [stack]; true if it produced an image. */
-    private suspend fun runStack(title: String, list: List<Session>, folders: List<StackFolder>, showWindow: Boolean, files: List<File> = emptyList(), comet: Boolean = false): Boolean {
+    private suspend fun runStack(title: String, list: List<Session>, folders: List<StackFolder>, showWindow: Boolean, files: List<File> = emptyList(), comet: Boolean = false, keepLog: Boolean = false): Boolean {
         run {
             val now = System.currentTimeMillis()
             stack = StackJob(running = true, nights = list.size + folders.sumOf { it.sessions }, startedAt = now, stageStartedAt = now)
             liveJpeg = null; liveCaptionNow = null
-            stackLog.clear()
+            if (keepLog) stackLog += "---- Stacking (times from here count from the start of the stack) ----" else stackLog.clear()
             if (showWindow) showStackLog = true
             logLine("FitsMate build ${BuildInfo.BUILD}, ${System.getProperty("os.name")}. ${if (files.isEmpty()) "Target" else "Combining stacked images:"} $title." + if (comet) " Comet mode." else "")
             for (f in files) logLine("Image ${f.path} (%.1f MB)".format(f.length() / 1e6))
@@ -1186,14 +1209,17 @@ class AppState {
                         val itemStarted = System.currentTimeMillis()
                         if (item.sets.isNotEmpty()) {
                             update { it.copy(status = "Checking subs") }
-                            item.sets.forEachIndexed { k, s -> analysingSet = (k + 1) to item.sets.size; measure(s) }
+                            // The details window shows the check as it happens; the stack's own lines follow.
+                            if (!stack.running) { stack = StackJob(startedAt = System.currentTimeMillis()); stackLog.clear() }
+                            logLine("FitsMate build ${BuildInfo.BUILD}. Target ${item.target}: checking subs.")
+                            item.sets.forEachIndexed { k, s -> analysingSet = (k + 1) to item.sets.size; measure(s, toLog = true) }
                             analysing = null; analysingSet = null
                             if (cancelFlag) break
                             val used = item.sets.sumOf { stackFrames(it).size }
                             if (used < 2 && item.stacks.size < 2) { update { it.copy(status = "Skipped: fewer than 2 good subs", done = true) }; continue }
                             if (used >= 2) {
                                 update { it.copy(status = (if (comet) "Comet stacking" else "Stacking") + " $used subs from ${item.sets.size} set(s)") }
-                                val ok = runStack(item.target, item.sets, emptyList(), showWindow = false, comet = comet)
+                                val ok = runStack(item.target, item.sets, emptyList(), showWindow = false, comet = comet, keepLog = true)
                                 if (!ok) { update { it.copy(status = "Failed: ${stack.error ?: "no image"}", done = true) }; if (cancelFlag) break else continue }
                                 val dir = batchFolder(item.sets, item.target) ?: throw IOException("Batch saving needs a folder on this PC.")
                                 fits = writeStack(File(dir, freeName(dir, stackFileName(item.sets.first(), item.target))))
