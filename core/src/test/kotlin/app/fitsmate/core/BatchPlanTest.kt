@@ -39,6 +39,7 @@ class BatchPlanTest {
         assertTrue(isNotRawSub("/Star Archive/M 1/Stacked/M1.fits"))
         assertFalse(isNotRawSub("/Seestar S50/Stacked/M 1_sub/Light_M 1_10.0s_IRCUT_20241130-203044.fit"))
         assertTrue(isInStacksFolder("M 1/Old stacks/m1_final.fit"))
+        assertTrue(isNotRawSub("_trash/20261208-100000/M 45/S50/2025-11-18/lights/Light_M 45_10.0s_IRCUT_20251118-220000.fit"))
         assertFalse(isInStacksFolder("M 1/Stacked/old/m1_final.fit"))
         assertTrue(isInStacksFolder("M 45/Stacked/stacked-16_M45_15s60_Astro_20261201-043700000.fits"))
         assertFalse(isInStacksFolder("M 1/S50/2024-11-30/lights/Light_M 1_10.0s_IRCUT_20241130-203044.fit"))

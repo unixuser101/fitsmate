@@ -33,6 +33,7 @@ This page groups the changes by feature, newest first, up to Build 79.
 The headline feature: one place to manage every object, telescope and night. See the
 [Star Archive guide](star-archive.md).
 
+- **Delete old stacks** (🗑 in Stacked) and **bad subs** (Bad subs… on each object), to the Recycle Bin.
 - **Zoom and crop in the Final window**: a crop is saved as a new Final picture; the original is kept.
 - **Check archive…** finds subs in the wrong object or telescope folder and moves the ones you tick.
 - **What made each stack** is saved beside it (`_sources.csv`); **Stacked (n)** lists an object's stacks

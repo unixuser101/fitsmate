@@ -236,6 +236,38 @@ fun main(args: Array<String>) {
                 val files = clean.walkTopDown().filter { it.isFile }.map { it.relativeTo(clean).invariantSeparatorsPath }.filter { !app.fitsmate.core.isInStacksFolder(it) && !app.fitsmate.core.isInFinalFolder(it) && !it.startsWith("M1/") }
                     // Stacks saved in an object's own folder (M 45/FitsMate_…) are outputs, not archived subs.
                     .filter { !(it.count { c -> c == '/' } == 1 && it.substringAfter('/').startsWith("FitsMate_")) }.toList()
+
+                // Trashcan: delete an old stack (and its JPG, log, sources). No Recycle Bin here, so it goes to _trash.
+                val oldStack = File(clean, "M 45/Stacked").listFiles()!!.first { it.name.startsWith("FitsMate_M 45_26x_") && it.name.endsWith(".fits") && "plus" !in it.name }
+                val family = state.stackFamily(oldStack).map { it.name }
+                state.showingStacks = state.libraryTree.first { it.name == "M 45" }
+                delay(1000)
+                shot("library-18-stacks-before-delete")
+                state.deleteStack(oldStack).join(); delay(500); idle()
+                val trashed = File(clean, "_trash").walkTopDown().filter { it.isFile }.map { it.name }.toList()
+                println("TRASH stack " + family + " -> " + trashed + " shown=" + state.showingStacks?.let(state::stacksOf)?.map { it.name })
+                val stackDeleted = family.size >= 3 && family.none { File(oldStack.parentFile, it).exists() } && family.all { it in trashed } &&
+                    state.showingStacks?.let(state::stacksOf)?.none { it.name == oldStack.name } == true
+                state.showingStacks = null
+
+                // Bad subs: check M 45's nights, then move the bad ones to the trash.
+                val subsBefore = state.libraryTree.first { it.name == "M 45" }.subs
+                state.checkBadSubs(state.libraryTree.first { it.name == "M 45" })
+                while (state.badSubs?.checking == true) delay(300)
+                val badCount = state.badSubs?.count ?: -1
+                val badNames = state.badSubs?.bad?.flatMap { it.second }?.map { it.name }.orEmpty()
+                println("BAD SUBS " + badCount + " " + badNames)
+                shot("library-19-bad-subs")
+                var badDeleted = true
+                if (badCount > 0) {
+                    state.deleteBadSubs()
+                    while (state.badSubs?.done == null) delay(300)
+                    val subsAfter = state.libraryTree.first { it.name == "M 45" }.subs
+                    val nowTrashed = File(clean, "_trash").walkTopDown().filter { it.isFile }.map { it.name }.toSet()
+                    println("BAD SUBS done: " + state.badSubs?.done + " subs " + subsBefore + " -> " + subsAfter)
+                    badDeleted = subsAfter == subsBefore - badCount && badNames.all { it in nowTrashed }
+                }
+                state.closeBadSubs()
                 val problems = listOfNotNull(
                     "old archive changed".takeIf { old.walkTopDown().count { it.isFile } != oldCount },
                     "a stack or failed sub was archived".takeIf { files.any { f -> app.fitsmate.core.isNotRawSub(f) } },
@@ -258,6 +290,8 @@ fun main(args: Array<String>) {
                     "archive check missed a misplaced sub".takeIf { planted.any { p -> found.none { it.entry.path == p && it.suggested != null } } },
                     "archive check didn't move the subs".takeIf { !movedOk },
                     "Final crops not saved right".takeIf { !cropsOk },
+                    "old stack not moved to the trash".takeIf { !stackDeleted },
+                    "bad subs not checked or not deleted".takeIf { badCount < 0 || !badDeleted },
                     "picture choice not kept".takeIf { pickedName != "M45_v2_signed.jpg" },
                     "Final not listed".takeIf { m45final.finals.size != 1 || m45final.signed.size != 1 || !signed.isFile },
                     "earlier stacks not listed".takeIf { withStacks.stacks.size != 1 || m1 == null || m1.stacks.size != 2 || m1.subs != 0 || withStacks.subs != state.libraryTree.first { it.name == "M 45" }.subs },

@@ -173,14 +173,58 @@ fun LibraryScreen(state: AppState) {
     StacksDialog(state)
     FinalsWindow(state)
     ArchiveCheckDialog(state)
+    BadSubsDialog(state)
+}
+
+/** An object's bad subs (from the sub check), and moving them to the Recycle Bin. */
+@Composable
+fun BadSubsDialog(state: AppState) {
+    val j = state.badSubs ?: return
+    var sure by remember(j.target) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { state.closeBadSubs() },
+        title = { Text("Bad subs of ${j.target}") },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                when {
+                    j.checking -> {
+                        val a = state.analysing; val set = state.analysingSet
+                        Text("Checking subs" + (set?.let { " in set ${it.first} of ${it.second}" } ?: "") + (a?.let { ": ${it.first} of ${it.second}" } ?: "") + " (saved results are reused)…")
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    j.done != null -> Text(j.done)
+                    j.count == 0 -> Text("No bad subs: every sub of ${j.target} passed the check at the current strictness.")
+                    else -> {
+                        Text("${j.count} subs are marked bad (trailing satellites, cloud, poor stars or trails, or marked by hand). They are already left out of stacks.",
+                            style = MaterialTheme.typography.bodySmall)
+                        for ((s, list) in j.bad) {
+                            Text("${s.path}  (${list.size} of ${s.lightFrames.size})", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+                            for (e in list) Text("   " + e.name, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                        }
+                        if (sure) Text("Move ${j.count} subs to the Recycle Bin? You can restore them from there. Originals elsewhere (e.g. in your old Star Data) are not touched.",
+                            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!j.checking && j.done == null && j.count > 0) {
+                if (!sure) Button(onClick = { sure = true }, enabled = !j.deleting) { Text("Delete ${j.count} bad subs…") }
+                else Button(onClick = { state.deleteBadSubs() }, enabled = !j.deleting,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(if (j.deleting) "Moving…" else "Move to Recycle Bin") }
+            }
+        },
+        dismissButton = { if (!j.deleting) TextButton(onClick = { state.closeBadSubs() }) { Text(if (j.checking) "Stop waiting" else "Close") } },
+    )
 }
 
 /** An object's stacks: name, when it was made, and what it was made from (its `_sources.csv`). */
 @Composable
 fun StacksDialog(state: AppState) {
     val t = state.showingStacks ?: return
-    val stacks = remember(t) { state.stacksOf(t) }
+    val stacks = remember(t, state.libraryOutputs) { state.stacksOf(t) }
     var open by remember(t) { mutableStateOf<String?>(null) }
+    var confirmDelete by remember(t) { mutableStateOf<String?>(null) }
     val fmt = remember { java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm") }
     AlertDialog(
         onDismissRequest = { state.showingStacks = null },
@@ -201,6 +245,13 @@ fun StacksDialog(state: AppState) {
                             }
                             TextButton(onClick = { state.sendToAstroWizard(f) }) { Text("AstroWizard") }
                             TextButton(onClick = { state.openFolder(f.parentFile) }) { Text("Folder") }
+                            if (confirmDelete != f.path) TextButton(onClick = { confirmDelete = f.path }) { Text("🗑", color = MaterialTheme.colorScheme.error) }
+                        }
+                        if (confirmDelete == f.path) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Move this stack and its ${state.stackFamily(f).size - 1} saved file(s) (JPG, log, sources) to the Recycle Bin?",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                            Button(onClick = { confirmDelete = null; state.deleteStack(f) }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
+                            TextButton(onClick = { confirmDelete = null }) { Text("Keep") }
                         }
                         if (sources == null) Text("Made from: not recorded (made before Build 96, or by another app).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else {
@@ -543,6 +594,7 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                     val nStacks = remember(t, state.libraryOutputs[t.name]) { state.stacksOf(t).size }
                     TextButton(onClick = { state.showingStacks = t }) { Text("Stacked ($nStacks)") }
                     TextButton(onClick = { state.showingFinals = t }, enabled = t.finals.isNotEmpty()) { Text("Final (${t.finals.size})") }
+                    TextButton(onClick = { state.checkBadSubs(t) }, enabled = t.subs > 0 && state.isLocal && state.badSubs == null && !state.batchRunning) { Text("Bad subs…") }
                 }
             }
         }
