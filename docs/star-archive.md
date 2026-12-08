@@ -143,6 +143,18 @@ an object's row lists all its stacks with the date each was made and what it was
 **Show files** lists every source file by folder. Stacks made before Build 96 or by other apps say
 "not recorded".
 
+Each stack also shows its **Nights**: the telescope and date of every night of subs in it, with the
+number of subs, such as "S50 2025-11-18 (8), DwarfMini 2026-11-30 (13)". For a stack that combined
+earlier stacks, their nights are counted in too. The same nights show beside each stack under
+**Earlier stacks** in the Library.
+
+### Combining saved stacks
+
+In **Stacked (n)**, tick two or more stacks and press **Combine N stacks**. FitsMate aligns them and
+makes a weighted average, saved in the object's Stacked folder as
+`FitsMate_<object>_combined_<n>_stacks.fits`. If the ticked stacks were made from some of the same subs,
+it warns you first, because those subs would count twice.
+
 ### Deleting old stacks and bad subs
 
 In **Stacked (n)**, the 🗑 beside a stack moves it, with its JPG, log and sources file, to the

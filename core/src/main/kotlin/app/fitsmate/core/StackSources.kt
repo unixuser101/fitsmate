@@ -51,5 +51,43 @@ object StackSources {
         if (cells.size < 4) null else Source(cells[2], cells[3].toLongOrNull() ?: 0, cells[1], cells[0] == "yes", cells.getOrElse(4) { "" })
     }
 
+    /** One night of subs in a stack: the telescope folder and date (from `Object/Scope/Date/lights`), and how many subs. */
+    data class Night(val scope: String?, val date: String?, val folder: String, val subs: Int) {
+        val label: String get() = listOfNotNull(scope, date).joinToString(" ").ifEmpty { folder.substringAfterLast('/').substringAfterLast('\\') }
+    }
+
+    private val DATE = Regex("""^\d{4}-\d{2}-\d{2}$""")
+
+    /**
+     * The nights of subs that went into a stack. For an earlier stack that went in, its own
+     * sources are read with [nested] (one level is enough: a combined stack lists the stacks it
+     * combined, and each of those lists its subs). Nights are oldest first.
+     */
+    fun nights(sources: List<Source>, nested: (String) -> List<Source>? = { null }): List<Night> {
+        val subs = subsOf(sources, nested)
+        return subs.groupBy { it.folder }.map { (folder, list) ->
+            val parts = folder.replace('\\', '/').trimEnd('/').split('/')
+            val i = parts.indexOfLast { DATE.matches(it) }
+            Night(if (i >= 1) parts[i - 1] else null, if (i >= 0) parts[i] else null, folder, list.distinctBy { it.name.lowercase() + "|" + it.bytes }.size)
+        }.sortedWith(compareBy({ it.date ?: "9999" }, { it.scope ?: "" }))
+    }
+
+    /** Every sub used, directly or through earlier stacks (read with [nested]); stacks with no record are left out. */
+    fun subsOf(sources: List<Source>, nested: (String) -> List<Source>? = { null }): List<Source> =
+        sources.filter { it.used }.flatMap { s ->
+            when (s.role) {
+                SUB -> listOf(s)
+                STACK -> nested(s.path).orEmpty().filter { it.used && it.role == SUB }
+                else -> emptyList()
+            }
+        }
+
+    /** Subs (by name and size) that two or more of [stacks] each used: combining those counts them twice. */
+    fun shared(stacks: List<List<Source>>): Set<String> {
+        val seen = HashMap<String, Int>()
+        for (list in stacks) for (k in list.map { it.name.lowercase() + "|" + it.bytes }.toSet()) seen.merge(k, 1, Int::plus)
+        return seen.filterValues { it > 1 }.keys
+    }
+
     fun read(stack: File): List<Source>? = fileFor(stack).takeIf { it.isFile }?.let { runCatching { parse(it.readText()) }.getOrNull() }
 }

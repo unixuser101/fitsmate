@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import app.fitsmate.core.LibraryTree
 import app.fitsmate.core.ScopeIdentity
 import java.io.File
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -155,7 +156,8 @@ fun LibraryScreen(state: AppState) {
                                     Checkbox(id in state.librarySelected, onCheckedChange = { on ->
                                         state.librarySelected = if (on) state.librarySelected + id else state.librarySelected - id
                                     })
-                                    Text(st.file.name + if (state.isOwnStack(st)) "  (made by FitsMate: tick only if its subs aren't ticked too)" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    val stNights = remember(st.file.path, st.file.lastModified()) { state.stackNights(st.file) }
+                                    Text(st.file.name + (stNights?.takeIf { it.isNotEmpty() }?.let { n -> "  · " + n.joinToString(", ") { "${it.label} (${it.subs})" } } ?: "") + if (state.isOwnStack(st)) "  (made by FitsMate: tick only if its subs aren't ticked too)" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                     Text("%.0f MB · %s".format(st.file.length() / 1e6,
                                         java.time.Instant.ofEpochMilli(st.file.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()),
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -225,6 +227,7 @@ fun StacksDialog(state: AppState) {
     val stacks = remember(t, state.libraryOutputs) { state.stacksOf(t) }
     var open by remember(t) { mutableStateOf<String?>(null) }
     var confirmDelete by remember(t) { mutableStateOf<String?>(null) }
+    var ticked by remember(t) { mutableStateOf<Set<String>>(emptySet()) }
     val fmt = remember { java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm") }
     AlertDialog(
         onDismissRequest = { state.showingStacks = null },
@@ -238,6 +241,7 @@ fun StacksDialog(state: AppState) {
                     val made = java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).format(fmt)
                     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small).padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(f.path in ticked, onCheckedChange = { on -> ticked = if (on) ticked + f.path else ticked - f.path })
                             Column(Modifier.weight(1f)) {
                                 Text(f.name, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
                                 Text("Made $made · %.0f MB".format(f.length() / 1e6) + (if (f.parentFile.path != stacks.first().parentFile.path) " · in ${f.parentFile.path}" else ""),
@@ -253,7 +257,10 @@ fun StacksDialog(state: AppState) {
                             Button(onClick = { confirmDelete = null; state.deleteStack(f) }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
                             TextButton(onClick = { confirmDelete = null }) { Text("Keep") }
                         }
-                        if (sources == null) Text("Made from: not recorded (made before Build 96, or by another app).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val nights = remember(f.path, f.lastModified()) { state.stackNights(f) }
+                        if (!nights.isNullOrEmpty()) Text("Nights: " + nights.joinToString(", ") { "${it.label} (${it.subs})" },
+                            style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
+                        if (sources == null) Text("Made from: not recorded (made before Build 97, or by another app).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else {
                             val used = sources.filter { it.used }
                             val subs = used.filter { it.role == app.fitsmate.core.StackSources.SUB }
@@ -278,7 +285,23 @@ fun StacksDialog(state: AppState) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { state.showingStacks = null }) { Text("Close") } },
+        confirmButton = {
+            val picked = stacks.filter { it.path in ticked }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (picked.size >= 2) {
+                    val shared = remember(ticked) {
+                        val lists = picked.mapNotNull { p -> app.fitsmate.core.StackSources.read(p)?.let { src -> app.fitsmate.core.StackSources.subsOf(src) { q -> app.fitsmate.core.StackSources.read(File(q)) } } }
+                        if (lists.size >= 2) app.fitsmate.core.StackSources.shared(lists).size else 0
+                    }
+                    if (shared > 0) Text("$shared subs are in more than one ticked stack, so they'd count twice.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error, modifier = Modifier.widthIn(max = 320.dp))
+                }
+                Button(onClick = { state.combineStacks(t, picked) }, enabled = picked.size >= 2 && !state.batchRunning) {
+                    Text(if (picked.size < 2) "Tick 2 or more to combine" else "Combine ${picked.size} stacks")
+                }
+                TextButton(onClick = { state.showingStacks = null }) { Text("Close") }
+            }
+        },
     )
 }
 
