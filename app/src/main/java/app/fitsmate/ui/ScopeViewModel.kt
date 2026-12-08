@@ -73,6 +73,7 @@ data class StackState(
     val progress: app.fitsmate.core.stack.Stacker.Progress? = null,
     val frames: Int = 0,
     val darkName: String? = null,
+    val flatName: String? = null,
     val nights: Int = 1,
     val result: app.fitsmate.core.stack.Stacker.Result? = null,
     val preview: android.graphics.Bitmap? = null,
@@ -199,6 +200,10 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         return DarkMatcher.match(target, _state.value.darkLibrary)
     }
 
+    /** The flats (and bias for them) kept with a light session's night, if any. */
+    fun matchFlats(session: Session): app.fitsmate.core.FlatMatcher.Match? =
+        if (session.kind != SessionKind.ASTRO) null else app.fitsmate.core.FlatMatcher.match(session, _state.value.sessions.flatMap { it.files })
+
     fun setStackedOnly(on: Boolean) {
         prefs.edit().putBoolean("stackedOnly", on).apply()
         _state.update { it.copy(stackedOnly = on) }
@@ -318,7 +323,11 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     fun stackFrameCount(session: Session) = stackSessions(session).sumOf { stackFrames(it).size } + _state.value.stackFolders.sumOf { it.frames }
 
     /** Frames (with their dark) from a phone or USB folder, read through its own client. */
-    private class FolderSource(val client: app.fitsmate.data.DocumentScopeClient, val frames: List<Pair<RemoteEntry, RemoteEntry?>>)
+    private class FolderSource(
+        val client: app.fitsmate.data.DocumentScopeClient, val frames: List<Pair<RemoteEntry, RemoteEntry?>>,
+        /** Flats (and bias) for each light frame's path, where its night has them. */
+        val flats: Map<String, app.fitsmate.core.FlatMatcher.Match> = emptyMap(),
+    )
     private val folderSources = HashMap<String, FolderSource>()
 
     /**
@@ -337,12 +346,15 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
             val darkLib = DarkMatcher.darkFiles(all) + all.flatMap { it.files }.filter { it.path.contains("/darks/") }
                 .mapNotNull { e -> app.fitsmate.core.DwarfNames.parseCalibration(e.name)?.takeIf { it.type == "dark" }?.let { e to it } }
             var darks = 0
+            val allFiles = all.flatMap { it.files }
+            val flats = HashMap<String, app.fitsmate.core.FlatMatcher.Match>()
             val frames = chosen.flatMap { s ->
                 val dark = DarkMatcher.target(s, null)?.let { DarkMatcher.match(it, darkLib.distinctBy { d -> d.first.path }) }?.dark
                 if (dark != null) darks++
+                app.fitsmate.core.FlatMatcher.match(s, allFiles)?.let { m -> s.lightFrames.forEach { flats[it.path] = m } }
                 s.lightFrames.sortedBy { it.name }.map { it to dark }
             }
-            StackFolderInfo(uri.toString(), client.brand, frames.size, chosen.size, darks) to FolderSource(client, frames)
+            StackFolderInfo(uri.toString(), client.brand, frames.size, chosen.size, darks) to FolderSource(client, frames, flats)
         }
         folderSources[info.id] = source
         _state.update { st -> st.copy(stackFolders = st.stackFolders.filter { it.id != info.id } + info) }
@@ -355,10 +367,11 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun folderInputs(): List<app.fitsmate.core.stack.Stacker.Input> = _state.value.stackFolders.flatMap { f ->
         val src = folderSources[f.id] ?: return@flatMap emptyList()
-        val darkInputs = HashMap<String, app.fitsmate.core.stack.Stacker.Input>()
+        val calInputs = HashMap<String, app.fitsmate.core.stack.Stacker.Input>()
+        fun cal(e: RemoteEntry) = calInputs.getOrPut(e.path) { app.fitsmate.core.stack.Stacker.Input(e.name) { block -> src.client.read(e.path) { block(it) } } }
         src.frames.map { (e, dark) ->
-            val d = dark?.let { dk -> darkInputs.getOrPut(dk.path) { app.fitsmate.core.stack.Stacker.Input(dk.name) { block -> src.client.read(dk.path) { block(it) } } } }
-            app.fitsmate.core.stack.Stacker.Input(e.name, d) { block -> src.client.read(e.path) { block(it) } }
+            val fm = src.flats[e.path]
+            app.fitsmate.core.stack.Stacker.Input(e.name, dark?.let(::cal), flats = fm?.flats.orEmpty().map(::cal), bias = fm?.bias?.let(::cal)) { block -> src.client.read(e.path) { block(it) } }
         }
     }
 
@@ -381,14 +394,21 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val inputs = ArrayList<app.fitsmate.core.stack.Stacker.Input>()
                 val darkNames = ArrayList<String>()
+                val flatNames = ArrayList<String>()
+                val calInputs = HashMap<String, app.fitsmate.core.stack.Stacker.Input>()
+                fun cal(e: RemoteEntry) = calInputs.getOrPut(e.path) { repo.stackInput(e) }
                 for (s in sessions) {
                     val dark = runCatching { matchDark(s) }.getOrNull()
                     dark?.let { darkNames += it.dark.name }
-                    val darkInput = dark?.dark?.let { repo.stackInput(it) }
-                    inputs += stackFrames(s).map { repo.stackInput(it, darkInput) }
+                    val darkInput = dark?.dark?.let(::cal)
+                    val fm = runCatching { matchFlats(s) }.getOrNull()
+                    fm?.let { flatNames += it.describe() }
+                    val flatInputs = fm?.flats.orEmpty().map(::cal)
+                    val biasInput = fm?.bias?.let(::cal)
+                    inputs += stackFrames(s).map { repo.stackInput(it, darkInput, flatInputs, biasInput) }
                 }
                 inputs += folderInputs()
-                _state.update { it.copy(stack = it.stack.copy(darkName = darkNames.distinct().joinToString(", ").ifEmpty { null })) }
+                _state.update { it.copy(stack = it.stack.copy(darkName = darkNames.distinct().joinToString(", ").ifEmpty { null }, flatName = flatNames.distinct().joinToString(", ").ifEmpty { null })) }
                 val result = withContext(Dispatchers.Default) {
                     val work = File(getApplication<Application>().cacheDir, "stackwork")
                     app.fitsmate.core.stack.Stacker(work).stack(

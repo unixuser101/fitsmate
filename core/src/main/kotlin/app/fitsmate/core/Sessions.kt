@@ -231,7 +231,9 @@ data class Session(
         files.filter {
             fileKindOf(it.name) == FileKind.FITS && !isNotRawSub(it.path) && !isThumbnail(it.path) &&
                 // Darks FitsMate copied alongside are not lights.
-                !it.path.lowercase().contains("/darks/") && DwarfNames.parseCalibration(it.name) == null
+                !it.path.lowercase().contains("/darks/") && DwarfNames.parseCalibration(it.name) == null &&
+                // Nor are flats and bias kept in their own folders.
+                !FlatMatcher.isFlat(it) && !FlatMatcher.isBias(it)
         }
 
     fun count(kind: FileKind): Int = files.count { !isThumbnail(it.path) && fileKindOf(it.name) == kind }

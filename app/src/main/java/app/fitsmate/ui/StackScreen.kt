@@ -121,6 +121,7 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                     if (p != null && p.total > 0) LinearProgressIndicator(progress = { (p.done.toFloat() / p.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
                     st.darkName?.let { Text("Dark: $it", style = MaterialTheme.typography.bodySmall) }
+                    st.flatName?.let { Text("Flats: $it", style = MaterialTheme.typography.bodySmall) }
                     st.live?.let { bmp ->
                         Image(bmp.asImageBitmap(), "Live stack", Modifier.fillMaxWidth().aspectRatio(bmp.width.toFloat() / bmp.height), contentScale = ContentScale.Fit)
                         st.liveCaption?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -151,6 +152,7 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 for (t in r.trials) Text("• ${t.method.label}: noise %.2f, rejected %.2f%%".format(t.noise, t.rejectedPercent), style = MaterialTheme.typography.bodySmall)
                 Text("Pixels rejected overall: %.2f%%".format(r.rejectedPercent), style = MaterialTheme.typography.bodySmall)
                 Text(st.darkName?.let { "Darks subtracted: $it" } ?: "No matching dark was found, so none was subtracted.", style = MaterialTheme.typography.bodySmall)
+                Text(st.flatName?.let { "Flats applied: $it" } ?: "No flats beside the lights, so no flat correction.", style = MaterialTheme.typography.bodySmall)
                 if (r.skipped.isNotEmpty()) Text("Left out: " + r.skipped.joinToString("; "), style = MaterialTheme.typography.bodySmall)
                 Text("Saved as a 32-bit FITS (for Siril, PixInsight, etc.) and a stretched JPG.", style = MaterialTheme.typography.bodySmall)
                 st.savedTo?.let { Text("Saved to $it.", color = MaterialTheme.colorScheme.primary) }

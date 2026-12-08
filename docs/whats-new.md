@@ -1,9 +1,22 @@
 # What's new in FitsMate
 
 Every change to `main` publishes a new build on the [latest release](https://github.com/unixuser101/fitsmate/releases/latest).
-This page groups the changes by feature, newest first, up to Build 139.
+This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
+
+## Flats in stacking (Windows and Android)
+
+- **Flats are used**: each night's flats are divided out after the dark is subtracted, as Siril and
+  DeepSkyStacker do, which removes vignetting and dust shadows. Several flats are median-combined into
+  a master flat, a bias is taken off them, and the master is normalised per Bayer colour so the colour
+  balance doesn't change.
+- **Found by themselves**: DWARF `flat_…_ir_1` / `ir_2` files beside the lights (the one for the lights'
+  filter: Astro or duo-band), and any flats in a `Flats` folder, with the bias from a `Bias` folder.
+  In the Star Archive that is `flats` and `bias` beside `lights` under the night's date. Flats are only
+  taken from the same night, never from another night or object.
+- The stacking window says **Flats applied: …** and the log names the master flat and how much
+  vignetting it corrects; `_sources.csv` lists the flats and bias with the subs.
 
 ## Star Archive backup (Windows)
 

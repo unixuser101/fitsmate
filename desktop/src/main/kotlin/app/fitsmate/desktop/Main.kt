@@ -438,6 +438,7 @@ fun CopyDialog(state: AppState, job: CopyJob) {
 @Composable
 fun DetailScreen(state: AppState, session: Session) {
     val dark by produceState<String?>(null, session.path) { value = runCatching { state.matchDark(session) }.getOrNull()?.dark?.name }
+    val flats = remember(session.path) { runCatching { state.matchFlats(session) }.getOrNull()?.describe() }
     LaunchedEffect(session.path) { state.restore(session) }
     Page(session.title, state) { mod ->
         Row(mod.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -447,6 +448,7 @@ fun DetailScreen(state: AppState, session: Session) {
                 Text(listOfNotNull(session.info.takenAt?.format(dateFormat), session.info.lens?.name, session.info.exposureSeconds?.let { "%.0f s".format(it) }, session.info.gain?.let { "gain $it" }).joinToString(" · "))
                 Text("${session.files.size} files, ${formatBytes(session.totalBytes)}")
                 if (session.kind == SessionKind.ASTRO) Text(dark?.let { "Matching dark: $it" } ?: "Matching dark: none found for these settings.", style = MaterialTheme.typography.bodySmall)
+                if (session.kind == SessionKind.ASTRO) Text(flats?.let { "Flats: $it" } ?: "Flats: none with this night's lights.", style = MaterialTheme.typography.bodySmall)
                 if (session.lightFrames.isNotEmpty()) {
                     val marked = session.lightFrames.count { it.path in state.badFrames }
                     state.setChecks[session.path]?.let { c ->
@@ -655,7 +657,7 @@ fun StackScreen(state: AppState, session: Session) {
                 }
                 Text("Other telescopes or folders", style = MaterialTheme.typography.titleSmall)
                 for (f in state.stackFolders) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${f.name}: ${f.frames.size} frames from ${f.sessions} session(s)" + if (f.darks > 0) ", darks matched" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Text("${f.name}: ${f.frames.size} frames from ${f.sessions} session(s)" + (if (f.darks > 0) ", darks matched" else "") + (if (f.flats.isNotEmpty()) ", flats found" else ""), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     TextButton(onClick = { state.removeStackFolder(f.id) }, enabled = !st.running) { Text("Remove") }
                 }
                 OutlinedButton(onClick = { pickFolder("Add frames from a folder", state.lastDestination)?.let { state.addStackFolder(session, it) } }, enabled = !st.running && !state.busy) { Text("Add frames from a folder…") }
@@ -1055,6 +1057,7 @@ fun StackResultPanel(state: AppState, saveName: String, combined: Boolean = fals
         for (t in r.trials) Text("• ${t.method.label}: noise %.2f, rejected %.2f%%".format(t.noise, t.rejectedPercent), style = MaterialTheme.typography.bodySmall)
         if (!combined) Text("Pixels rejected overall: %.2f%%".format(r.rejectedPercent), style = MaterialTheme.typography.bodySmall)
         if (!combined) Text(st.darks?.let { "Darks subtracted: $it" } ?: "No matching dark was found, so none was subtracted.", style = MaterialTheme.typography.bodySmall)
+        if (!combined) Text(st.flats?.let { "Flats applied: $it" } ?: "No flats beside the lights, so no flat correction.", style = MaterialTheme.typography.bodySmall)
         if (r.skipped.isNotEmpty()) Text("Left out: " + r.skipped.joinToString("; "), style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
         Text("Crop", style = MaterialTheme.typography.titleSmall)

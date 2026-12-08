@@ -18,18 +18,25 @@ import kotlin.math.floor
 import kotlin.math.sqrt
 
 /**
- * Stacks light frames: dark subtraction, superpixel debayer, star alignment, additive-with-
+ * Stacks light frames: dark subtraction, flat-field division, superpixel debayer, star alignment, additive-with-
  * scaling normalisation, noise weighting and pixel rejection. Frames are spilled to [workDir]
  * so memory stays at a few frames regardless of how many are stacked.
  */
 class Stacker(private val workDir: File) {
 
-    /** A frame to stack, with the dark that suits it (frames from different nights can differ). */
+    /**
+     * A frame to stack, with the calibration frames that suit it (frames from different nights can
+     * differ): a dark, the flats of its night and filter, and a bias for those flats.
+     */
     class Input(
         val name: String,
         val dark: Input? = null,
         /** True when [read] opens a file on this computer, so several can be read at once. */
         val local: Boolean = false,
+        /** Flats (or one master flat) for this frame; several are median-combined into a master. */
+        val flats: List<Input> = emptyList(),
+        /** Bias taken off the flats (and off the frame itself when it has no dark). */
+        val bias: Input? = null,
         val read: ((InputStream) -> Unit) -> Unit,
     )
 
@@ -37,6 +44,9 @@ class Stacker(private val workDir: File) {
         val method: RejectMethod = RejectMethod.AUTO,
         /** Dark for frames that don't name their own. */
         val dark: Input? = null,
+        /** Flats and bias for frames that don't name their own. */
+        val flats: List<Input> = emptyList(),
+        val bias: Input? = null,
         /** Largest output canvas, in pixels, so a runaway mosaic can't exhaust memory. */
         val maxCanvasPixels: Long = 40_000_000,
         /**
@@ -211,14 +221,31 @@ class Stacker(private val workDir: File) {
 
         val readLock = Any()
         val darks = HashMap<Input, Fits.Image?>()
-        fun darkFor(f: Input): Fits.Image? {
-            val d = f.dark ?: options.dark ?: return null
-            return darks.getOrPut(d) {
-                runCatching {
-                    var img: Fits.Image? = null
-                    if (d.local) d.read { img = Fits.readImage(it) } else synchronized(readLock) { d.read { img = Fits.readImage(it) } }
-                    img
-                }.getOrNull()
+        fun load(d: Input): Fits.Image? = darks.getOrPut(d) {
+            runCatching {
+                var img: Fits.Image? = null
+                if (d.local) d.read { img = Fits.readImage(it) } else synchronized(readLock) { d.read { img = Fits.readImage(it) } }
+                img
+            }.getOrNull()
+        }
+        fun darkFor(f: Input): Fits.Image? = (f.dark ?: options.dark)?.let(::load)
+        fun biasFor(f: Input): Fits.Image? = (f.bias ?: options.bias)?.let(::load)
+        // One master flat per set of flats (and bias), built the first time a sub needs it.
+        val masters = HashMap<List<String>, Calibration.MasterFlat?>()
+        fun flatFor(f: Input): Calibration.MasterFlat? {
+            val flats = f.flats.ifEmpty { options.flats }
+            if (flats.isEmpty()) return null
+            val bias = f.bias ?: options.bias
+            val key = flats.map { it.name } + listOfNotNull(bias?.name?.let { "bias:$it" })
+            return masters.getOrPut(key) {
+                val images = flats.mapNotNull { fl -> load(fl).also { if (it == null) log("Flat ${fl.name}: could not be read, left out") } }
+                val b = bias?.let(::load)
+                // Without a bias, the dark's level stands in for the camera's offset.
+                val offset = if (b == null) darkFor(f)?.planes?.get(0)?.let { d -> val s = d.copyOf(); s.sort(); s[s.size / 2] } ?: 0f else 0f
+                val (m, how) = Calibration.masterFlat(images, b, offset)
+                if (m == null) log("Flats ${flats.joinToString(", ") { it.name }}: not used, $how.")
+                else log("Master flat from ${flats.joinToString(", ") { it.name }}${bias?.let { " and bias ${it.name}" } ?: ""}: $how, corrects %.1f%% vignetting.".format(m.vignettingPercent))
+                m
             }
         }
 
@@ -245,6 +272,12 @@ class Stacker(private val workDir: File) {
                 if (d != null && darkOk) {
                     for (c in im.planes.indices) { val p = im.planes[c]; val q = d.planes[c]; for (i in p.indices) p[i] -= q[i] }
                 }
+                // No dark: take off the bias, so the flat divides light and not the camera's offset.
+                val b = if (darkOk) null else synchronized(darks) { biasFor(f) }?.takeIf { it.width == im.width && it.height == im.height && it.planes.size == im.planes.size }
+                if (b != null) for (c in im.planes.indices) { val p = im.planes[c]; val q = b.planes[c]; for (i in p.indices) p[i] -= q[i] }
+                val flat = synchronized(darks) { flatFor(f) }
+                val flatOk = flat != null && Calibration.applyFlat(im.planes, im.width, im.height, flat)
+                if (flat != null && !flatOk) notes += "${f.name}: flat is ${flat.width}×${flat.height}, sub is ${im.width}×${im.height}: not used"
                 val (fw, fh, planes) = debayer(im)
                 val lum = planes[if (planes.size == 3) 1 else 0]
                 val stars = FrameAnalyzer().findStars(lum, fw, fh, im.saturation, max = 80)
@@ -258,7 +291,7 @@ class Stacker(private val workDir: File) {
                 }
                 val spill = Spill.create(store, "raw_$idx", planes)
                 val p = Prepared(idx, f.name, spill, fw, fh, stars, im.header, diffNoise(lum, fw, fh))
-                notes += "${f.name}: ${im.width}×${im.height}${if (im.bayer != null) " ${im.bayer}" else ""}, " + (if (d != null && darkOk) "dark subtracted, " else "") + "${stars.size} stars, noise %.1f".format(p.noise)
+                notes += "${f.name}: ${im.width}×${im.height}${if (im.bayer != null) " ${im.bayer}" else ""}, " + (if (d != null && darkOk) "dark subtracted, " else "") + (if (b != null) "bias subtracted, " else "") + (if (flatOk) "flat applied, " else "") + "${stars.size} stars, noise %.1f".format(p.noise)
                 Calibrated(p, planes.size, null, notes.joinToString("\n"))
             } catch (e: InterruptedException) {
                 throw e
