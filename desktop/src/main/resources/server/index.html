@@ -196,6 +196,9 @@ let note = '';
 function alertBanner(msg) { note = msg; pollStatus(); }
 
 let wasBusy = false, timer = null;
+const liveImg = document.createElement('img');
+liveImg.alt = 'Live stack';
+liveImg.style.cssText = 'max-width:100%;border-radius:8px;margin:6px 0;background:#000;display:block';
 async function pollStatus() {
   clearTimeout(timer);
   let st;
@@ -209,11 +212,19 @@ async function pollStatus() {
   if (st.batch && st.batch.length) {
     h += '<div class="banner' + (st.stacking ? ' busy' : '') + '"><b>' + (st.stacking ? 'Stacking on the PC' : 'Last stack') + '</b>' +
       (st.stacking && st.stackProgress ? '<div class="dim">' + esc(st.stackProgress) + (st.analysing ? ' · checking sub ' + esc(st.analysing) : '') + '</div>' : '') +
+      (st.stacking && st.liveVersion ? '<div id="liveSlot"></div>' + (st.liveCaption ? '<div class="dim">' + esc(st.liveCaption) + '</div>' : '') : '') +
       st.batch.map(b => '<div class="row"><span>' + esc(b.target) + '</span><span class="' + (b.done ? (b.ok ? 'ok' : 'err') : 'dim') + '">' + esc(b.status) + '</span></div>' +
         (b.jpg ? '<div><img src="' + fileUrl(b.jpg) + '" data-view="' + esc(b.jpg) + '" style="max-width:100%;border-radius:8px;margin:6px 0;cursor:pointer" alt=""></div>' : '')).join('') +
       (st.stacking ? '<button id="cancelStack" style="margin-top:6px">Stop stacking</button>' : '') + '</div>';
   }
   $('status').innerHTML = h;
+  // The live view keeps one image element, so it doesn't flicker as the status redraws.
+  const slot = $('liveSlot');
+  if (slot) {
+    const v = String(st.liveVersion);
+    if (liveImg.dataset.v !== v) { liveImg.src = '/api/live.jpg?v=' + enc(v); liveImg.dataset.v = v; }
+    slot.appendChild(liveImg);
+  }
   const c = $('cancelStack'); if (c) c.onclick = () => api('/api/stack/cancel', { method: 'POST' });
   $('status').querySelectorAll('[data-view]').forEach(i => i.onclick = () => { $('viewImg').src = fileUrl(i.dataset.view); $('viewCap').textContent = ''; $('viewer').style.display = 'flex'; });
   updateBar();
