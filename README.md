@@ -79,6 +79,10 @@ FitsMate includes an integrated stacking engine with:
 - Multi-night and multi-telescope stacking.
 - Mosaic support and automatic cropping.
 - FITS and JPEG output.
+- Fast: subs are checked, calibrated and aligned on every CPU core and kept in memory between steps.
+- A live view of the stack building up, and how long each stack took ("Stacked in 21 s").
+- A details window with every sub's measurements and why any sub was left out.
+- A performance log of every stack, to see where the time goes.
 
 Windows users can also batch-process multiple targets and combine previously completed stacks.
 
@@ -94,6 +98,7 @@ FitsMate brings your astrophotography workflow together across mobile and deskto
 - Preview and inspect FITS images.
 - Analyse subs, find poor-quality exposures and leave them out.
 - Stack multiple nights and telescopes on the phone.
+- Send new nights straight into the Star Archive on your PC, and stack there from the phone.
 
 ### Windows
 
@@ -103,8 +108,12 @@ FitsMate brings your astrophotography workflow together across mobile and deskto
 - Organise existing imaging collections.
 - Ingest new telescope sessions.
 - Batch-stack multiple targets.
-- Manage and combine completed stacks.
-- Hand finished images to AstroWizard.
+- Manage and combine completed stacks, and see the nights each stack came from.
+- Hand finished images to AstroWizard, including older stacks whose subs are gone.
+- Serve the Star Archive to your phone or a browser, at home or over Tailscale, and update the PC
+  from there.
+- Back up the Star Archive to another drive or Google Drive, with scheduled daily differential
+  backups and restore.
 
 ## FitsMate – Your data. Your nights. One universe.
 
@@ -121,7 +130,8 @@ The [latest release](../../releases/latest) is rebuilt on every change.
 
 ## More detail
 
-- [Star Archive guide](docs/star-archive.md): the Library, building a clean archive, ingesting new nights, stacking and AstroWizard.
+- [Star Archive guide](docs/star-archive.md): the Library, building a clean archive, ingesting new nights, stacking,
+  AstroWizard, the Star Archive server and backups.
 - [What's new](docs/whats-new.md): every change, grouped by feature.
 - [Google Drive setup](docs/google-drive-setup.md): optional uploads to Google Drive.
 

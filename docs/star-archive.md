@@ -16,6 +16,10 @@ folder, for example `D:\Astronomy\Star Data`. FitsMate remembers it, so next tim
 **Open Library: D:\Astronomy\Star Data** and goes straight back. **Another archive…** opens a
 different one. With a folder already open, **Library** is also at the top right of that page.
 
+The first screen shows only the Library and the **Star Archive server**. Connecting a telescope,
+opening a folder or FITS files, and combining stacks are under **Other tools…** at the top of the
+Library. Before you have an archive, they show on the first screen as well.
+
 ## 2. Find your way around
 
 <img src="images/library.png" alt="The Library: object cards with thumbnails, telescopes and nights" width="900">
@@ -116,6 +120,28 @@ The stacks run as a batch:
 - Nights, telescopes and sub lengths of an object go into one stack. Broadband subs (IRCUT, Astro)
   and dual-band subs (LP, duo-band) are stacked apart.
 - Each stack is auto-cropped and saved as a 32-bit FITS, a JPG and a log.
+
+While it runs:
+
+- **Live view**: about once a second the picture shows the sub being prepared, then the stack
+  building up as each sub is added.
+- **Show details** lists each sub as it is checked (stars, FWHM, roundness, sky and noise), each sub
+  left out and why (for example `left out, FWHM 4.1 (z 3.6)`, or "left out by hand"), and a summary
+  such as `Kept 379 of 515 subs; 136 left out.` The stacking log follows in the same window, with a
+  line like `Checking subs took 4.2 s … reading 310 ms per sub (13 MB/s), measuring 60 ms per sub.`
+- When it finishes, each object says how long it took, for example `Done: 600 subs, 200 min, in 35 s`,
+  and the stacking window says `Finished: 600 subs stacked in 21 s (plus 4 s checking subs first).`
+
+Subs are read one at a time in name order, which suits hard drives, and measured and stacked on all
+cores. FitsMate uses at most half of the PC's memory and gives it back to Windows after each stack.
+
+### Performance log
+
+Every stack, comet stack and combine adds one line to `FitsMate performance log.csv`, in a
+`FitsMate logs` folder next to the archive (for example `D:\Astronomy\FitsMate logs\`). Each line has
+the object, the subs in and stacked, cores and memory used, how fast the files were read, the seconds
+spent checking subs and on each stacking step, and the CPU use. **Performance log** in the stacking
+window opens the folder. Open the file in Excel to compare stacks or to see where the time goes.
 
 ### Earlier stacks (when the original subs are gone)
 
@@ -229,6 +255,14 @@ there, at home or away over Tailscale.
 The server speaks plain HTTP on one port (8642 unless you change it). On your home WiFi that stays in
 your home; away from home, use Tailscale, which encrypts the connection. **Listen on** can limit the
 server to one network, such as the PC's Tailscale address. Any browser works too, at the same address.
+
+- **The pass code is remembered.** The browser offers to save it like a password and logs in again by
+  itself. The PC's server panel also shows a link with the pass code in it; bookmark it on the phone
+  to go straight in.
+- **Update the PC from the phone.** When a newer build is out, the Star Archive page offers **Update
+  the PC now**. FitsMate on the PC downloads and installs it, restarts with the server still on, and
+  the page reconnects by itself. It won't start while a stack, copy or archive build is running.
+- **Live view**: a stack started from the phone shows the same live picture on the page as it builds.
 
 
 ## Back up the archive
