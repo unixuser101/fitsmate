@@ -1,7 +1,7 @@
 # What's new in FitsMate
 
 Every change to `main` publishes a new build on the [latest release](https://github.com/unixuser101/fitsmate/releases/latest).
-This page groups the changes by feature, newest first, up to Build 79.
+This page groups the changes by feature, newest first, up to Build 139.
 
 [Back to the README](../README.md)
 
@@ -13,17 +13,49 @@ This page groups the changes by feature, newest first, up to Build 79.
   since the full backup. **Back up changes every day at 02:00** runs it daily, and **Also when FitsMate is
   closed** adds a Windows Task Scheduler task for it.
 - Old sets are pruned (keep 2 full and 7 differentials by default), an interrupted full backup carries
-  on, and **Restore…** rebuilds the archive from any set into an empty folder.
+  on, and **Restore…** rebuilds the archive from any set into an empty folder. ([#50](https://github.com/unixuser101/fitsmate/pull/50))
+
+## Faster stacking and checking subs (Windows and Android)
+
+- **Faster stacking**: subs are calibrated and aligned on several cores at once and kept in memory
+  between steps instead of written to disk and read back. A 60-sub test went from 56 s to 9 s. ([#37](https://github.com/unixuser101/fitsmate/pull/37))
+- **Live stacking view**: about once a second the picture shows the sub being prepared, then the
+  stack building up as each sub is added. It shows on the Stack screen, in the stacking window, on the
+  Batch screen (where Library stacks run), on the Android Stack screen and on the Star Archive page from
+  the phone or a browser. ([#37](https://github.com/unixuser101/fitsmate/pull/37))
+- **"Stacked in X s"**: the stacking window says, for example, `Finished: 600 subs stacked in 21 s
+  (plus 4 s checking subs first)`, and each Library or batch target says `Done: 600 subs, 200 min,
+  in 35 s`. ([#43](https://github.com/unixuser101/fitsmate/pull/43))
+- **Faster checking of subs**: the check before a stack no longer waits on the window between subs, so
+  every core keeps measuring. The files are read one at a time in name order, which is much quicker on
+  a hard drive, and measured on all cores. ([#39](https://github.com/unixuser101/fitsmate/pull/39), [#49](https://github.com/unixuser101/fitsmate/pull/49))
+- **Each sub's result in Show details**: while subs are checked, **Show details** lists every sub as it
+  is measured (stars, FWHM, roundness, sky, noise), every sub left out with its reason (such as
+  `left out, FWHM 4.1 (z 3.6)` or "left out by hand"), and `Kept 379 of 515 subs; 136 left out.`
+  The stack's own log follows in the same window. ([#46](https://github.com/unixuser101/fitsmate/pull/46))
+- **Reading and measuring timed apart**: the log says how long checking took, split into reading the
+  files and measuring them, for example `reading 310 ms per sub (13 MB/s), measuring 60 ms per sub`,
+  so a slow drive or virus scanner shows up. ([#48](https://github.com/unixuser101/fitsmate/pull/48))
+- **Performance log**: every stack, comet stack and combine adds a line to `FitsMate performance
+  log.csv` in a `FitsMate logs` folder beside the archive: subs in and stacked, cores, memory, read
+  speed, seconds for each step, CPU use and the time spent checking subs. The **Performance log**
+  button in the stacking window opens the folder. ([#38](https://github.com/unixuser101/fitsmate/pull/38), [#39](https://github.com/unixuser101/fitsmate/pull/39))
+- **Memory is given back to Windows**: FitsMate uses at most half of the PC's memory, keeps fewer subs
+  in memory (up to 6 GB), and returns the memory right after each stack instead of holding on to it
+  while idle. ([#47](https://github.com/unixuser101/fitsmate/pull/47))
+- **Fix**: stacking (for example C 39 on Build 117) failed with
+  `com/sun/management/OperatingSystemMXBean`. It works again, and the performance log can never stop a
+  stack. ([#40](https://github.com/unixuser101/fitsmate/pull/40))
 
 ## Combine saved stacks and see their nights (Windows)
 
 - **Open in AstroWizard** for stacks whose subs are gone: each row under Earlier stacks has an
   **AstroWizard** button, and an object with only earlier stacks (like M1) opens its newest one from the
-  object row.
+  object row. ([#45](https://github.com/unixuser101/fitsmate/pull/45))
 - **Stacked (n)** has a tick box on each stack and a **Combine N stacks** button that merges the ticked
-  stacks into a new one in the Stacked folder. It warns when the ticked stacks share subs.
+  stacks into a new one in the Stacked folder. It warns when the ticked stacks share subs. ([#44](https://github.com/unixuser101/fitsmate/pull/44))
 - Each stack shows the nights (telescope and date, with the number of subs) it was made from, in
-  Stacked (n) and under Earlier stacks in the Library.
+  Stacked (n) and under Earlier stacks in the Library. ([#44](https://github.com/unixuser101/fitsmate/pull/44))
 
 ## Comet stacking (Windows and Android)
 
@@ -48,10 +80,11 @@ This page groups the changes by feature, newest first, up to Build 79.
   Ingest new subs does. Files already sent are skipped, so an interrupted upload can be started again.
 - Works on home WiFi, and from anywhere over Tailscale (use the PC's Tailscale address).
 - **Update the PC from the phone or a browser**: when a new build is out, the archive page offers
-  **Update the PC now**; FitsMate on the PC installs it, restarts with the server on, and the page reconnects.
-- **The browser remembers the pass code**, and the PC shows a link with the pass code in it to bookmark.
+  **Update the PC now**; FitsMate on the PC installs it, restarts with the server on, and the page
+  reconnects. It waits if a stack or copy is running. ([#42](https://github.com/unixuser101/fitsmate/pull/42))
+- **The browser remembers the pass code**, and the PC shows a link with the pass code in it to bookmark. ([#42](https://github.com/unixuser101/fitsmate/pull/42))
 - **A simpler first screen on Windows**: just Open Library and the Star Archive server. Telescopes,
-  folders, FITS files and Combine are under **Other tools…** in the Library.
+  folders, FITS files and Combine are under **Other tools…** in the Library. ([#42](https://github.com/unixuser101/fitsmate/pull/42))
 
 ## Star Archive and the Library (Windows)
 
