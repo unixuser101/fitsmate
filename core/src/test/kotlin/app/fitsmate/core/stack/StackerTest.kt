@@ -144,6 +144,19 @@ class StackerTest {
         assertTrue(last.argb.any { it and 0xFFFFFF != 0 }, "live preview is black")
     }
 
+    /** Nothing from a stack stays reachable afterwards: memory after many stacks is back where it started. */
+    @Test fun memoryIsReleasedAfterStacking() {
+        val frames = inputs(sky, singlePoses)
+        val rt = Runtime.getRuntime()
+        fun used(): Long { repeat(3) { System.gc(); Thread.sleep(50) }; return rt.totalMemory() - rt.freeMemory() }
+        Stacker(Files.createTempDirectory("warm").toFile()).stack(frames, Stacker.Options(method = RejectMethod.WINSORIZED, comet = true))
+        val before = used()
+        repeat(5) { Stacker(Files.createTempDirectory("leak").toFile()).stack(frames, Stacker.Options(method = RejectMethod.WINSORIZED, comet = true), onPreview = {}) }
+        val after = used()
+        println("memory before %.1f MB, after 5 stacks %.1f MB".format(before / 1e6, after / 1e6))
+        assertTrue(after - before < 20_000_000, "memory grew by ${(after - before) / 1e6} MB over 5 stacks")
+    }
+
     @Test fun stacksWithEachMethod() {
         val dir = Files.createTempDirectory("stack").toFile()
         val frames = inputs(sky, singlePoses)

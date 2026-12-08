@@ -41,7 +41,12 @@ tasks.named("compileKotlin") { dependsOn(buildInfo) }
 compose.desktop {
     application {
         mainClass = "app.fitsmate.desktop.MainKt"
-        jvmArgs += listOf("-XX:MaxRAMPercentage=60")
+        // Up to half the PC's memory while stacking, and give it back to Windows when idle: a
+        // periodic collection every 30 s shrinks the heap to what is really in use.
+        jvmArgs += listOf(
+            "-XX:MaxRAMPercentage=50", "-XX:+UseG1GC", "-XX:G1PeriodicGCInterval=30000",
+            "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=30",
+        )
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "FitsMate"

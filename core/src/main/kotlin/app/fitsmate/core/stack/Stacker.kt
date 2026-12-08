@@ -52,7 +52,7 @@ class Stacker(private val workDir: File) {
         val comet: Boolean = false,
         /** Subs worked on at once; 0 picks from the cores and memory. */
         val threads: Int = 0,
-        /** Bytes of subs kept in memory between passes (the rest go to [workDir]); null: 40 % of the heap. */
+        /** Bytes of subs kept in memory between passes (the rest go to [workDir]); null: [SpillStore.defaultBudget]. */
         val memoryBudget: Long? = null,
     )
 
