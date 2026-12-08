@@ -27,6 +27,8 @@ class StackerTest {
         val night: Int = 0, val hot: Boolean = true,
         /** Another telescope: frame pixels per sky unit, flipped sensor, frame size, brightness. */
         val scale: Double = 1.0, val mirror: Boolean = false, val fw: Int = 220, val fh: Int = 170, val gain: Double = 1.0,
+        /** Vignetting and a dust shadow, fixed on the sensor, as a flat would record them. */
+        val vignette: Boolean = false,
     )
 
     /** A synthetic sky (stars spread wider than one frame) and frames looking at it. */
@@ -75,10 +77,26 @@ class StackerTest {
         // Flux per frame pixel: sky density times pixel area, times the telescope's throughput.
         val cells = Array(p.fh) { y -> DoubleArray(p.fw) { x -> val (sx, sy) = toSky(p, x.toDouble(), y.toDouble()); p.bg + p.gain * skyValue(sky, sx, sy) / (p.scale * p.scale) } }
         return fitsBytes(2 * p.fw, 2 * p.fh, extraCards = listOf("BAYERPAT= 'RGGB'", "EXPTIME =                 15.0", "OBJECT  = 'M45'")) { _, x, y ->
-            var v = cells[y / 2][x / 2] + r.nextDouble(-1.0, 1.0) * noise * sqrt(3.0) + darkLevel(p.night, x, y)
+            var v = cells[y / 2][x / 2] * (if (p.vignette) optics(x, y, p) else 1.0) + r.nextDouble(-1.0, 1.0) * noise * sqrt(3.0) + darkLevel(p.night, x, y)
             if (p.trail && abs(y / 2 - (0.6 * (x / 2) + 20)) < 1.2) v += 600
             if (p.hot && (x to y) in hotPixels) v += 8000
             v.roundToInt().coerceIn(0, 65535)
+        }
+    }
+
+    /** Light reaching raw pixel x, y: 1 in the centre, 0.6 in the corners, 0.75 under a dust mote. */
+    private fun optics(x: Int, y: Int, p: Pose): Double {
+        val r = hypot(x - p.fw.toDouble(), y - p.fh.toDouble()) / hypot(p.fw.toDouble(), p.fh.toDouble())
+        val dust = if (hypot(x - 150.0, y - 120.0) < 18) 0.75 else 1.0
+        return (1 - 0.4 * r * r) * dust
+    }
+
+    /** A flat: an even light through the optics, with the panel's colour, plus the camera offset 200. */
+    private fun flatFrame(p: Pose, seed: Int): ByteArray {
+        val r = Random(seed)
+        return fitsBytes(2 * p.fw, 2 * p.fh, extraCards = listOf("BAYERPAT= 'RGGB'")) { _, x, y ->
+            val panel = when ((y % 2) * 2 + x % 2) { 0 -> 0.7; 3 -> 0.55; else -> 1.0 }
+            (200 + 20000 * panel * optics(x, y, p) + r.nextDouble(-30.0, 30.0)).roundToInt()
         }
     }
 
@@ -225,6 +243,40 @@ class StackerTest {
         // Background is normalised to the reference night, so compare against its level.
         val ref = poses[r.reference.removePrefix("f").toInt()]
         check(r, sky, poses.map { it.copy(bg = ref.bg) }, noise / sqrt(2.0) / sqrt(8.0) * 1.6, "nights", minCoverage = 8)
+    }
+
+    @Test fun flatsRemoveVignettingAndDust() {
+        // The flats carry an offset of 200, which their bias takes off.
+        val poses = List(12) { i -> val r = Random(400 + i); Pose(r.nextDouble(-3.0, 3.0), r.nextDouble(-3.0, 3.0), 0.0, hot = false, vignette = true) }
+        val bias = fitsBytes(2 * 220, 2 * 170, extraCards = listOf("BAYERPAT= 'RGGB'")) { _, _, _ -> 200 }.let { b -> Stacker.Input("bias") { it(b.inputStream()) } }
+        val flats = (0 until 5).map { k -> flatFrame(poses[0], 900 + k).let { b -> Stacker.Input("flat$k") { it(b.inputStream()) } } }
+        // The lights' dark (no dark current, no offset), which also stands for their bias.
+        val dark = darkFrame(0, 220, 170).let { b -> Stacker.Input("dark0") { it(b.inputStream()) } }
+        val lines = ArrayList<String>()
+        val plain = Stacker(Files.createTempDirectory("noflat").toFile()).stack(inputs(sky, poses))
+        val withFlats = Stacker(Files.createTempDirectory("flat").toFile()).stack(
+            poses.mapIndexed { i, p -> val b = frame(sky, p, 100 + i); Stacker.Input("f$i", dark, flats = flats, bias = bias) { it(b.inputStream()) } },
+            log = { lines += it })
+        assertTrue(lines.any { "Master flat" in it && "median of 5 flats" in it && "bias subtracted" in it }, lines.joinToString("\n"))
+        assertTrue(lines.any { "flat applied" in it }, lines.joinToString("\n"))
+        // Background in a corner against the centre: vignetted without flats, even with them.
+        fun cornerToCentre(r: Stacker.Result): Double {
+            val g = r.channels[1]
+            fun med(x0: Int, y0: Int) = (y0 until y0 + 12).flatMap { y -> (x0 until x0 + 12).map { x -> g[y * r.width + x] } }.filter { it.isFinite() }.sorted().let { it[it.size / 2] }
+            return med(4, 4) / med(r.width / 2 - 6, r.height / 2 - 6).toDouble()
+        }
+        // The dust shadow (raw 150,120 is 75,60 after debayering) against the sky just beside it.
+        fun dustToSky(r: Stacker.Result): Double {
+            val g = r.channels[1]
+            fun med(cx: Int, cy: Int) = (cy - 3..cy + 3).flatMap { y -> (cx - 3..cx + 3).map { x -> g[y * r.width + x] } }.filter { it.isFinite() }.sorted().let { it[it.size / 2] }
+            val x = 75 - r.originX; val y = 60 - r.originY
+            return med(x, y) / med(x + 16, y).toDouble()
+        }
+        println("corner/centre without flats %.3f, with flats %.3f; dust/sky without %.3f, with %.3f".format(cornerToCentre(plain), cornerToCentre(withFlats), dustToSky(plain), dustToSky(withFlats)))
+        assertTrue(cornerToCentre(plain) < 0.8, "the test needs visible vignetting")
+        assertTrue(dustToSky(plain) < 0.85, "the test needs a visible dust shadow")
+        assertEquals(1.0, cornerToCentre(withFlats), 0.03)
+        assertEquals(1.0, dustToSky(withFlats), 0.05)
     }
 
     @Test fun combinesTwoTelescopes() {

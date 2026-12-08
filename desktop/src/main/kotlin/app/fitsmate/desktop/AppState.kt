@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import app.fitsmate.core.CopyPlan
 import app.fitsmate.core.DarkMatcher
+import app.fitsmate.core.FlatMatcher
 import app.fitsmate.core.DwarfNames
 import app.fitsmate.core.FileScopeClient
 import app.fitsmate.core.Fits
@@ -66,7 +67,11 @@ sealed interface Screen {
 
 class FitsView(val image: ImageBitmap, val header: FitsHeader, val width: Int, val height: Int)
 
-data class StackFolder(val id: String, val name: String, val client: ScopeClient, val frames: List<Pair<RemoteEntry, RemoteEntry?>>, val sessions: Int, val darks: Int)
+data class StackFolder(
+    val id: String, val name: String, val client: ScopeClient, val frames: List<Pair<RemoteEntry, RemoteEntry?>>, val sessions: Int, val darks: Int,
+    /** Flats (and bias) for each light frame's path, where its night has them. */
+    val flats: Map<String, FlatMatcher.Match> = emptyMap(),
+)
 
 data class CopyJob(val progress: CopyProgress? = null, val result: CopyResult? = null, val error: String? = null, val destination: String = "", val move: Boolean = false)
 
@@ -77,6 +82,7 @@ data class StackJob(
     val preview: ImageBitmap? = null,
     val previewArgb: IntArray? = null,
     val darks: String? = null,
+    val flats: String? = null,
     val nights: Int = 1,
     val error: String? = null,
     val savedTo: String? = null,
@@ -421,6 +427,10 @@ class AppState {
         val t = DarkMatcher.target(s, shotsInfo(s)) ?: return null
         return DarkMatcher.match(t, DarkMatcher.darkFiles(sessions))
     }
+
+    /** The flats (and bias for them) kept with a light session's night, if any. */
+    fun matchFlats(s: Session): FlatMatcher.Match? =
+        if (s.kind != SessionKind.ASTRO) null else FlatMatcher.match(s, sessions.flatMap { it.files })
 
     // ---- Selection and copying ----
 
@@ -892,20 +902,23 @@ class AppState {
             val darkLib = (DarkMatcher.darkFiles(all) + all.flatMap { it.files }.filter { it.path.contains("/darks/") }
                 .mapNotNull { e -> DwarfNames.parseCalibration(e.name)?.takeIf { it.type == "dark" }?.let { e to it } }).distinctBy { it.first.path }
             var darks = 0
+            val allFiles = all.flatMap { it.files }
+            val flats = HashMap<String, FlatMatcher.Match>()
             val frames = chosen.flatMap { s ->
                 val d = DarkMatcher.target(s, null)?.let { DarkMatcher.match(it, darkLib) }?.dark
                 if (d != null) darks++
+                FlatMatcher.match(s, allFiles)?.let { m -> s.lightFrames.forEach { flats[it.path] = m } }
                 s.lightFrames.sortedBy { it.name }.map { it to d }
             }
-            StackFolder(dir.path, dir.name, c, frames, chosen.size, darks)
+            StackFolder(dir.path, dir.name, c, frames, chosen.size, darks, flats)
         }
         stackFolders = stackFolders.filter { it.id != f.id } + f
     }
 
     fun removeStackFolder(id: String) { stackFolders = stackFolders.filter { it.id != id } }
 
-    private fun input(e: RemoteEntry, dark: Stacker.Input?): Stacker.Input = Stacker.Input(e.name, dark,
-        local = client is FileScopeClient || cacheFile(e).let { it.isFile && it.length() == e.size }) { block ->
+    private fun input(e: RemoteEntry, dark: Stacker.Input?, flats: List<Stacker.Input> = emptyList(), bias: Stacker.Input? = null): Stacker.Input = Stacker.Input(e.name, dark,
+        local = client is FileScopeClient || cacheFile(e).let { it.isFile && it.length() == e.size }, flats = flats, bias = bias) { block ->
         val f = (client as? FileScopeClient)?.fileOf(e.path) ?: cacheFile(e).takeIf { it.isFile && it.length() == e.size }
         if (f != null) f.inputStream().buffered(1 shl 16).use(block)
         else runBlocking { lock.withLock { client!!.also { it.ensureAlive() }.read(e.path) { block(it) } } }
@@ -1055,27 +1068,44 @@ class AppState {
                 fun where(e: RemoteEntry, c: ScopeClient? = client) = (c as? FileScopeClient)?.fileOf(e.path)?.absolutePath ?: (sourceName + e.path)
                 for (f in files) { inputs += Stacker.Input(f.name, local = true) { b -> f.inputStream().buffered(1 shl 16).use(b) }; sources += app.fitsmate.core.StackSources.Source(f.absolutePath, f.length(), app.fitsmate.core.StackSources.STACK, true) }
                 val darkNames = ArrayList<String>()
+                val flatNames = ArrayList<String>()
+                // One input per calibration file, shared by every sub that uses it, so its master is built once.
+                val calInputs = HashMap<String, Stacker.Input>()
+                fun calInput(e: RemoteEntry, role: String, c: ScopeClient?, read: (RemoteEntry) -> Stacker.Input): Stacker.Input = calInputs.getOrPut(e.path) {
+                    sources += app.fitsmate.core.StackSources.Source(where(e, c), e.size, role, true)
+                    read(e)
+                }
                 for (s in list) {
                     val d = runCatching { matchDark(s) }.getOrNull()
-                    d?.let { darkNames += it.dark.name; sources += app.fitsmate.core.StackSources.Source(where(it.dark), it.dark.size, app.fitsmate.core.StackSources.DARK, true) }
-                    val di = d?.dark?.let { input(it, null) }
+                    d?.let { darkNames += it.dark.name }
+                    val di = d?.dark?.let { calInput(it, app.fitsmate.core.StackSources.DARK, client) { e -> input(e, null) } }
+                    val fm = runCatching { matchFlats(s) }.getOrNull()
+                    fm?.let { flatNames += it.describe() }
+                    val fi = fm?.flats.orEmpty().map { calInput(it, app.fitsmate.core.StackSources.FLAT, client) { e -> input(e, null) } }
+                    val bi = fm?.bias?.let { calInput(it, app.fitsmate.core.StackSources.BIAS, client) { e -> input(e, null) } }
                     val frames = stackFrames(s)
-                    inputs += frames.map { input(it, di) }
+                    inputs += frames.map { input(it, di, fi, bi) }
                     sources += frames.map { app.fitsmate.core.StackSources.Source(where(it), it.size, app.fitsmate.core.StackSources.SUB, true) }
                 }
                 for (f in folders) {
-                    val darkInputs = HashMap<String, Stacker.Input>()
+                    val local = f.client is FileScopeClient
+                    fun read(e: RemoteEntry) = Stacker.Input(e.name, local = local) { b -> f.client.read(e.path) { b(it) } }
                     for ((e, d) in f.frames) {
-                        val di = d?.let { dk -> darkNames += dk.name; darkInputs.getOrPut(dk.path) { sources += app.fitsmate.core.StackSources.Source(where(dk, f.client), dk.size, app.fitsmate.core.StackSources.DARK, true); Stacker.Input(dk.name, local = f.client is FileScopeClient) { b -> f.client.read(dk.path) { b(it) } } } }
-                        inputs += Stacker.Input(e.name, di, local = f.client is FileScopeClient) { b -> f.client.read(e.path) { b(it) } }
+                        val di = d?.let { dk -> darkNames += dk.name; calInput(dk, app.fitsmate.core.StackSources.DARK, f.client, ::read) }
+                        val fm = f.flats[e.path]
+                        fm?.let { flatNames += it.describe() }
+                        val fi = fm?.flats.orEmpty().map { calInput(it, app.fitsmate.core.StackSources.FLAT, f.client, ::read) }
+                        val bi = fm?.bias?.let { calInput(it, app.fitsmate.core.StackSources.BIAS, f.client, ::read) }
+                        inputs += Stacker.Input(e.name, di, local = local, flats = fi, bias = bi) { b -> f.client.read(e.path) { b(it) } }
                         sources += app.fitsmate.core.StackSources.Source(where(e, f.client), e.size, app.fitsmate.core.StackSources.SUB, true)
                     }
                 }
                 stack = stack.copy(sources = sources.distinctBy { it.path })
-                stack = stack.copy(darks = darkNames.distinct().joinToString(", ").ifEmpty { null })
+                stack = stack.copy(darks = darkNames.distinct().joinToString(", ").ifEmpty { null }, flats = flatNames.distinct().joinToString(", ").ifEmpty { null })
                 if (files.isEmpty()) logLine("Darks: " + (stack.darks ?: "none matched"))
+                if (files.isEmpty()) logLine("Flats: " + (stack.flats ?: "none beside the lights"))
                 subsIn = inputs.size
-                sources.filter { it.role != app.fitsmate.core.StackSources.DARK }.let { s -> inputBytes = s.sumOf { it.bytes }; sourcePaths += s.map { it.path } }
+                sources.filter { it.role == app.fitsmate.core.StackSources.SUB || it.role == app.fitsmate.core.StackSources.STACK }.let { s -> inputBytes = s.sumOf { it.bytes }; sourcePaths += s.map { it.path } }
                 val result = withContext(Dispatchers.Default) {
                     Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty(), comet = comet && files.isEmpty()),
                         onProgress = { p ->

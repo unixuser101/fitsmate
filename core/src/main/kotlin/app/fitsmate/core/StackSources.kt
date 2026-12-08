@@ -3,7 +3,7 @@ package app.fitsmate.core
 import java.io.File
 
 /**
- * What a stack was made from, kept beside it as `<stack>_sources.csv`: every sub, dark and earlier
+ * What a stack was made from, kept beside it as `<stack>_sources.csv`: every sub, dark, flat, bias and earlier
  * stack that went in, whether it was used or left out (and why), with its full path and size.
  */
 object StackSources {
@@ -15,6 +15,8 @@ object StackSources {
 
     const val SUB = "sub"
     const val DARK = "dark"
+    const val FLAT = "flat"
+    const val BIAS = "bias"
     const val STACK = "stack"
 
     fun fileFor(stack: File): File = File(stack.parentFile, stack.name.substringBeforeLast('.') + "_sources.csv")

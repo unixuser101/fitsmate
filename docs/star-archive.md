@@ -41,6 +41,8 @@ What is counted, and what is left out:
 - A sub copied into two folders counts once.
 - Darks kept in a `Darks` folder beside the lights are found and used.
 - A night is the evening it started, so subs taken after midnight keep that evening's date.
+- Flats and bias are found too: DWARF `flat_…` and `bias_…` files, and anything in a `flats` or `bias`
+  folder beside the lights. They are used when stacking that night (see [Flats](#flats)).
 
 ### Object cards
 
@@ -134,6 +136,23 @@ While it runs:
 
 Subs are read one at a time in name order, which suits hard drives, and measured and stacked on all
 cores. FitsMate uses at most half of the PC's memory and gives it back to Windows after each stack.
+
+### Flats
+
+When a night has flats, every sub of that night is divided by them after its dark is subtracted,
+which evens out vignetting and removes dust shadows. FitsMate looks for them only with that night:
+
+- in the lights' own folder (DWARF puts `flat_gain_2_bin_1_ir_1.fits` there; `ir_1` is the Astro
+  filter and `ir_2` duo-band, and only the one for the lights' filter is used),
+- in a `Flats` folder inside it or beside it, such as `M 45\S50\2025-11-18\flats` next to `lights`.
+
+The bias comes from a `Bias` folder in the same places. Several flats are combined into one master
+flat (the median of each pixel, with the bias taken off). Without a bias, the dark's level stands in.
+The master is scaled per Bayer colour, so flats taken with a coloured panel don't tint the stack.
+
+The stacking window shows **Flats applied: …**, the log says how much vignetting the master flat
+corrects, and the stack's `_sources.csv` lists the flats and bias. A night with no flats is stacked as
+before.
 
 ### Performance log
 
