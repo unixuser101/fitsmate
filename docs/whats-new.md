@@ -5,6 +5,13 @@ This page groups the changes by feature, newest first, up to Build 79.
 
 [Back to the README](../README.md)
 
+## Combine saved stacks and see their nights (Windows)
+
+- **Stacked (n)** has a tick box on each stack and a **Combine N stacks** button that merges the ticked
+  stacks into a new one in the Stacked folder. It warns when the ticked stacks share subs.
+- Each stack shows the nights (telescope and date, with the number of subs) it was made from, in
+  Stacked (n) and under Earlier stacks in the Library.
+
 ## Comet stacking (Windows and Android)
 
 - **☄ Stack comet** button on every stacking screen: next to Start stacking, next to Stack selected in the

@@ -28,6 +28,19 @@ class ArchiveCheckTest {
     }
 
     @Test
+    fun nightsOfAStackIncludeThoseOfTheStacksItCombined() {
+        fun sub(p: String) = StackSources.Source(p, 100, StackSources.SUB, true)
+        val a = listOf(sub("D:\\Star Archive\\M 45\\S50\\2025-11-18\\lights\\a1.fit"), sub("D:\\Star Archive\\M 45\\S50\\2025-11-18\\lights\\a2.fit"),
+            StackSources.Source("D:\\Star Archive\\M 45\\S50\\2025-11-18\\lights\\bad.fit", 100, StackSources.SUB, false, "too few stars"))
+        val b = listOf(sub("/arch/M 45/DwarfMini/2026-11-30/lights/b1.fits"), sub("D:\\Star Archive\\M 45\\S50\\2025-11-18\\lights\\a1.fit"))
+        val combined = listOf(StackSources.Source("A.fits", 1, StackSources.STACK, true), StackSources.Source("B.fits", 1, StackSources.STACK, true),
+            StackSources.Source("old.fits", 1, StackSources.STACK, true))
+        val nights = StackSources.nights(combined) { mapOf("A.fits" to a, "B.fits" to b)[it] }
+        assertEquals(listOf("S50 2025-11-18" to 2, "DwarfMini 2026-11-30" to 1), nights.map { it.label to it.subs })
+        assertEquals(setOf("a1.fit|100"), StackSources.shared(listOf(a, b)))
+    }
+
+    @Test
     fun sourcesRoundTrip() {
         val s = listOf(
             StackSources.Source("D:\\Star Archive\\M 45\\S50\\2025-11-18\\lights\\Light_M 45, \"a\".fit", 123, StackSources.SUB, true),

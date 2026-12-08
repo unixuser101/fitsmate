@@ -237,6 +237,22 @@ fun main(args: Array<String>) {
                     // Stacks saved in an object's own folder (M 45/FitsMate_…) are outputs, not archived subs.
                     .filter { !(it.count { c -> c == '/' } == 1 && it.substringAfter('/').startsWith("FitsMate_")) }.toList()
 
+                // Nights per stack, and combining two saved stacks ticked in the Stacked list.
+                val m45t = state.libraryTree.first { it.name == "M 45" }
+                val m45own = state.stacksOf(m45t).filter { it.name.startsWith("FitsMate_M 45_") && it.extension == "fits" }
+                val plusStack = m45own.firstOrNull { "plus" in it.name }
+                val plusNights = plusStack?.let(state::stackNights).orEmpty()
+                println("NIGHTS " + m45own.map { it.name + " = " + state.stackNights(it)?.map { n -> n.label + "(" + n.subs + ")" } })
+                val toCombine = m45own.filter { "combined" !in it.name }.take(2)
+                state.showingStacks = m45t; delay(800); shot("library-17b-stack-nights")
+                state.combineStacks(m45t, toCombine)
+                delay(500); while (state.batchRunning) delay(300)
+                val combinedOut = File(clean, "M 45/Stacked").listFiles()!!.firstOrNull { "_combined_2_stacks" in it.name && it.extension == "fits" }
+                println("COMBINED " + state.batch.firstOrNull()?.let { it.status + " -> " + it.output } + " file=" + combinedOut?.name)
+                val combinedNights = combinedOut?.let(state::stackNights).orEmpty()
+                val nightsOk = plusNights.size >= 2 && plusNights.all { it.date != null && it.scope != null } && toCombine.size == 2 && combinedOut != null && combinedNights.isNotEmpty()
+                state.back(); delay(500); idle()
+
                 // Trashcan: delete an old stack (and its JPG, log, sources). No Recycle Bin here, so it goes to _trash.
                 val oldStack = File(clean, "M 45/Stacked").listFiles()!!.first { it.name.startsWith("FitsMate_M 45_26x_") && it.name.endsWith(".fits") && "plus" !in it.name }
                 val family = state.stackFamily(oldStack).map { it.name }
@@ -294,6 +310,7 @@ fun main(args: Array<String>) {
                     "archive check didn't move the subs".takeIf { !movedOk },
                     "Final crops not saved right".takeIf { !cropsOk },
                     "old stack not moved to the trash".takeIf { !stackDeleted },
+                    "stack nights not shown or stacks not combined".takeIf { !nightsOk },
                     "bad subs not checked or not deleted".takeIf { badCount < 0 || !badDeleted },
                     "picture choice not kept".takeIf { pickedName != "M45_v2_signed.jpg" },
                     "Final not listed".takeIf { m45final.finals.size != 1 || m45final.signed.size != 1 || !signed.isFile },

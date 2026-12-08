@@ -1393,6 +1393,17 @@ class AppState {
     var showingStacks by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
     var showingFinals by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
 
+    /** What [f] was made from, and the nights of subs in it (through any stacks it combined). */
+    fun stackNights(f: File): List<app.fitsmate.core.StackSources.Night>? =
+        app.fitsmate.core.StackSources.read(f)?.let { src -> app.fitsmate.core.StackSources.nights(src) { p -> app.fitsmate.core.StackSources.read(File(p)) } }
+
+    /** Combines the chosen saved stacks of [t] (aligned, noise-weighted average) into a new stack in its Stacked folder. */
+    fun combineStacks(t: app.fitsmate.core.LibraryTree.Target, files: List<File>) {
+        if (files.size < 2 || batchRunning) return
+        showingStacks = null
+        startBatch(listOf(t.name to emptyList()), mapOf(t.name to files))
+    }
+
     /** Every stack of [t]: its Stacked folder and FitsMate's saved stacks, newest first. */
     fun stacksOf(t: app.fitsmate.core.LibraryTree.Target): List<File> =
         (t.stacks.map { it.file } + libraryOutputs[t.name].orEmpty().map { it.file }).filter { it.isFile }
