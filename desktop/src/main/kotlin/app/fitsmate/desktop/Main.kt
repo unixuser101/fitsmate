@@ -919,7 +919,7 @@ fun StackLogWindow(state: AppState) {
                     Text(when {
                         st.running -> p?.toString() ?: "Starting…"
                         st.error != null -> st.error
-                        st.result != null -> "Finished: ${st.result.stacked} subs stacked."
+                        st.result != null -> "Finished: ${st.result.stacked} subs stacked" + (st.took?.let { " $it" } ?: "") + "."
                         else -> "Not stacking."
                     }, style = MaterialTheme.typography.titleMedium)
                     if (st.running) {
@@ -1021,7 +1021,7 @@ fun StackResultPanel(state: AppState, saveName: String, combined: Boolean = fals
     val st = state.stack
     st.result?.let { r ->
         HorizontalDivider()
-        if (combined) Text("Combined ${r.stacked} stacked images, ${r.width}×${r.height}.") else Text("Stacked ${r.stacked} frames" + (if (st.nights > 1) " from ${st.nights} sessions" else "") + ", %.0f s total exposure, ${r.width}×${r.height}.".format(r.totalExposure))
+        if (combined) Text("Combined ${r.stacked} stacked images, ${r.width}×${r.height}.") else Text("Stacked ${r.stacked} frames" + (if (st.nights > 1) " from ${st.nights} sessions" else "") + (st.took?.let { " $it" } ?: "") + ", %.0f s total exposure, ${r.width}×${r.height}.".format(r.totalExposure))
         if (r.scopes > 1) Text("Combined ${r.scopes} telescopes or setups, at the finest pixel scale.", fontWeight = FontWeight.SemiBold)
         if (r.isMosaic) Text("Mosaic: ${r.panels} panel group(s), %.1f× the area of one frame.".format(r.width.toDouble() * r.height / (r.frameWidth * r.frameHeight)), fontWeight = FontWeight.SemiBold)
         r.comet?.let { k ->
