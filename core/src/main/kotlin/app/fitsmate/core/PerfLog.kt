@@ -46,11 +46,14 @@ object PerfLog {
         val cpuPercent: Double,
         val width: Int,
         val height: Int,
+        /** Checking the subs before stacking (not in [totalSeconds]), and how many were measured rather than cached. */
+        val checkSeconds: Double? = null,
+        val checkedSubs: Int = 0,
     )
 
     val header: String get() = (listOf("time", "build", "os", "kind", "target", "subs_in", "stacked", "outcome", "cores", "threads",
         "heap_max_gb", "heap_peak_gb", "subs_to_disk", "input_mb", "read_mb_per_s", "source", "total_s") +
-        STAGES.map { it.second } + listOf("other_s", "cpu_percent", "width", "height")).joinToString(",")
+        STAGES.map { it.second } + listOf("other_s", "cpu_percent", "width", "height", "check_s", "checked_subs")).joinToString(",")
 
     /** Which column a stage reported by the stacker counts towards (comet steps all go to comet_s). */
     fun columnOf(stage: String): String? = when {
@@ -74,7 +77,7 @@ object PerfLog {
         fun f(v: Double?, digits: Int = 1) = v?.let { "%.${digits}f".format(java.util.Locale.ROOT, it) } ?: ""
         return (listOf(e.time, e.build.toString(), csv(e.os), e.kind, csv(e.target), e.subsIn.toString(), e.stacked.toString(), csv(e.outcome),
             e.cores.toString(), e.threads.toString(), f(e.heapMaxGb), f(e.heapPeakGb), e.subsToDisk.toString(), f(e.inputMb, 0), f(readRate), csv(e.source), f(e.totalSeconds)) +
-            STAGES.map { f(cols[it.second]) } + listOf(f(other), f(e.cpuPercent), e.width.toString(), e.height.toString())).joinToString(",")
+            STAGES.map { f(cols[it.second]) } + listOf(f(other), f(e.cpuPercent), e.width.toString(), e.height.toString(), f(e.checkSeconds), e.checkedSubs.toString())).joinToString(",")
     }
 
     /** Adds [e] to the log in [dir], writing the header first when the file is new. */

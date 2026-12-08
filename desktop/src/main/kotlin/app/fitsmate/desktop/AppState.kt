@@ -644,13 +644,17 @@ class AppState {
     }
 
     /** Measures the set's unmeasured subs on every core, then flags at the current strictness. */
+    /** How long checking a set's subs took, for the next stack's log and the performance log. */
+    data class CheckTiming(val seconds: Double, val analysed: Int, val fromEarlier: Int, val workers: Int)
+    private val checkTimings = java.util.concurrent.ConcurrentHashMap<String, CheckTiming>()
+
     private suspend fun measure(session: Session): SetCheck {
         val frames = session.lightFrames.sortedBy { it.name }
         var failed = 0
         var firstProblem: String? = null
         loadSaved(session)
         val todo = frames.filter { it.path !in metrics }
-        var done = frames.size - todo.size
+        val done = frames.size - todo.size
         analysing = done to frames.size
         // One sub per core at a time. Each needs a few arrays the size of the frame, so
         // the heap caps the count too (about 250 MB each, enough for 4K colour subs).
@@ -660,30 +664,43 @@ class AppState {
         val queue = kotlinx.coroutines.channels.Channel<RemoteEntry>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         todo.forEach { queue.trySend(it) }
         queue.close()
+        // Workers never wait for the window: results collect here and are shown four times a
+        // second. Handing each sub to the UI thread one by one kept the cores idle.
+        val started = System.currentTimeMillis()
+        val found = java.util.concurrent.ConcurrentHashMap<String, FrameMetrics>()
+        val doneCount = java.util.concurrent.atomic.AtomicInteger(done)
+        val failedCount = java.util.concurrent.atomic.AtomicInteger()
+        val problem = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        fun flush() {
+            for (k in found.keys.toList()) found.remove(k)?.let { metrics[k] = it }
+            analysing = doneCount.get() to frames.size
+        }
         kotlinx.coroutines.coroutineScope {
-            repeat(workers) {
-                launch(Dispatchers.Default) {
-                    for (f in queue) {
-                        val result = try {
-                            val file = local(f)
-                            Result.success(FrameAnalyzer().analyze(file.inputStream().buffered(1 shl 16).use { Fits.readLuminance(it) }))
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (e: Throwable) {
-                            Result.failure(e)
-                        }
-                        withContext(Dispatchers.Main) {
-                            result.onSuccess { metrics[f.path] = it }.onFailure { e ->
-                                failed++
-                                if (firstProblem == null) firstProblem = "${f.name}: " + if (e is OutOfMemoryError) "ran out of memory" else e.message ?: e.toString()
+            val ticker = launch(Dispatchers.Main) { while (true) { delay(250); flush() } }
+            kotlinx.coroutines.coroutineScope {
+                repeat(workers) {
+                    launch(Dispatchers.Default) {
+                        for (f in queue) {
+                            try {
+                                val file = local(f)
+                                found[f.path] = FrameAnalyzer().analyze(file.inputStream().buffered(1 shl 16).use { Fits.readLuminance(it) })
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                failedCount.incrementAndGet()
+                                problem.compareAndSet(null, "${f.name}: " + if (e is OutOfMemoryError) "ran out of memory" else e.message ?: e.toString())
                             }
-                            done++
-                            analysing = done to frames.size
+                            doneCount.incrementAndGet()
                         }
                     }
                 }
             }
+            ticker.cancel()
         }
+        withContext(Dispatchers.Main) { flush() }
+        failed = failedCount.get()
+        firstProblem = problem.get()
+        checkTimings[session.path] = CheckTiming((System.currentTimeMillis() - started) / 1000.0, todo.size, frames.size - todo.size, workers)
         val r = reflag(session)
         withContext(Dispatchers.IO) { saveAnalysis(frames.map { it.path }) }
         val check = SetCheck(sequence(session).size, frames.size, frames.count { it.path in badFrames }, failed, firstProblem, r)
@@ -907,6 +924,9 @@ class AppState {
             logLine("FitsMate build ${BuildInfo.BUILD}, ${System.getProperty("os.name")}. ${if (files.isEmpty()) "Target" else "Combining stacked images:"} $title." + if (comet) " Comet mode." else "")
             for (f in files) logLine("Image ${f.path} (%.1f MB)".format(f.length() / 1e6))
             for (s in list) logLine("Set ${s.path}: ${stackFrames(s).size} of ${s.lightFrames.size} subs used (${s.lightFrames.size - stackFrames(s).size} left out).")
+            // Checking the subs (which chose the ones above) happens before this log's clock starts.
+            val checks = list.mapNotNull { checkTimings.remove(it.path) }
+            for (c in checks) logLine("Checking subs took %.1f s: %d measured on %d threads, %d from earlier analysis.".format(c.seconds, c.analysed, c.workers, c.fromEarlier))
             for (f in folders) logLine("Folder ${f.id}: ${f.frames.size} subs from ${f.sessions} session(s).")
             // For the performance log: when each stage started, the most memory in use, and CPU time.
             val marks = ArrayList<Pair<String, Long>>()
@@ -997,6 +1017,7 @@ class AppState {
                     heapMaxGb = Runtime.getRuntime().maxMemory() / 1e9, heapPeakGb = heapPeak.get() / 1e9, subsToDisk = r?.subsToDisk ?: 0,
                     inputMb = inputBytes / 1e6, source = sharedFolder(sourcePaths), totalSeconds = wall / 1000.0, stageSeconds = stages,
                     cpuPercent = cpu, width = r?.width ?: 0, height = r?.height ?: 0,
+                    checkSeconds = checks.takeIf { it.isNotEmpty() }?.sumOf { it.seconds }, checkedSubs = checks.sumOf { it.analysed },
                 )
             }
             val perfDir = perfLogDir
