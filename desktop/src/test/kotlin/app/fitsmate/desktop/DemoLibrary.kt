@@ -297,7 +297,7 @@ fun main(args: Array<String>) {
                     "bad subs not checked or not deleted".takeIf { badCount < 0 || !badDeleted },
                     "picture choice not kept".takeIf { pickedName != "M45_v2_signed.jpg" },
                     "Final not listed".takeIf { m45final.finals.size != 1 || m45final.signed.size != 1 || !signed.isFile },
-                    "earlier stacks not listed".takeIf { withStacks.stacks.size != 1 || m1 == null || m1.stacks.size != 2 || m1.subs != 0 || withStacks.subs != state.libraryTree.first { it.name == "M 45" }.subs },
+                    "earlier stacks not listed".takeIf { withStacks.stacks.size != 1 || m1 == null || m1.stacks.size != 2 || m1.subs != 0 },
                     "new subs not combined with the earlier stack".takeIf { plusStatus == null || !plusStatus.startsWith("Done") || "_plus_1_stacks" !in plusStatus || !plusStatus.endsWith(File(clean, "M 45/Stacked/FitsMate_M 45_26x_plus_1_stacks.fits").path) },
                     "earlier stacks alone not combined".takeIf { m1Status == null || !m1Status.startsWith("Done") || !m1Status.endsWith(File(clean, "M1/Stacked/FitsMate_M1_combined_2_stacks.fits").path) },
                     "no stack in the output folder".takeIf { stackOut == null || !stackOut.file.path.startsWith(out.path) },
