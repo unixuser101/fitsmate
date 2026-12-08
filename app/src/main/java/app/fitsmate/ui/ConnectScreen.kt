@@ -21,6 +21,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -84,6 +86,7 @@ fun ConnectScreen(state: UiState, vm: ScopeViewModel, onOpenFiles: () -> Unit) {
             Text(if (state.busy) "Connecting and reading folders…" else "Connect")
         }
         if (state.busy) CircularProgressIndicator()
+        ServerSection(state, vm)
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = vm::toggleNight) { Text(if (state.nightMode) "Night mode: on" else "Night mode: off") }
         val openFolder = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -100,4 +103,28 @@ fun ConnectScreen(state: UiState, vm: ScopeViewModel, onOpenFiles: () -> Unit) {
         Text("Build ${app.fitsmate.BuildConfig.VERSION_CODE}", style = MaterialTheme.typography.bodySmall)
         state.update?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
+}
+
+/** The PC running FitsMate as the Star Archive server: its address and pass code, and its page. */
+@Composable
+private fun ServerSection(state: UiState, vm: ScopeViewModel) {
+    var address by androidx.compose.runtime.remember(state.serverAddress) { androidx.compose.runtime.mutableStateOf(state.serverAddress) }
+    var key by androidx.compose.runtime.remember(state.serverKey) { androidx.compose.runtime.mutableStateOf(state.serverKey) }
+    androidx.compose.material3.HorizontalDivider()
+    Text("Star Archive on PC", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "Send subs to your archive on the PC and stack there. In FitsMate on the PC, turn on Star Archive server and type the address and pass code it shows. " +
+            "Works on your home WiFi, or from anywhere with Tailscale on (use the PC's Tailscale name or 100.x address).",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    OutlinedTextField(address, { address = it }, label = { Text("PC address, e.g. 192.168.1.20:8642") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(key, { key = it }, label = { Text("Pass code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { vm.setServer(address, key); vm.openServer() }, enabled = address.isNotBlank() && key.isNotBlank() && !state.busy, modifier = Modifier.weight(1f)) {
+            Text("Open Star Archive")
+        }
+        OutlinedButton(onClick = { vm.setServer(address, key); vm.openServer(show = false) }, enabled = address.isNotBlank() && key.isNotBlank() && !state.busy) { Text("Test") }
+    }
+    state.serverCheck?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    if (state.serverSet) Text("To send subs: connect your telescope (or open a phone or USB folder), select nights, then choose Star Archive on PC.", style = MaterialTheme.typography.bodySmall)
 }

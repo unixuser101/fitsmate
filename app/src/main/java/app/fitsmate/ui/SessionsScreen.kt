@@ -87,6 +87,16 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
     }
     val context = LocalContext.current
     var confirmDriveMove by remember { mutableStateOf(false) }
+    var confirmServerMove by remember { mutableStateOf(false) }
+    if (confirmServerMove) {
+        AlertDialog(
+            onDismissRequest = { confirmServerMove = false },
+            title = { Text("Move ${state.selected.size} folders to the Star Archive on your PC?") },
+            text = { Text("Each file is sent to FitsMate on the PC, checked, then deleted from the telescope. Darks are never deleted. The PC files the subs into the archive as Object, Scope, Date.") },
+            confirmButton = { TextButton(onClick = { vm.copyToServer(move = true); confirmServerMove = false }) { Text("Move") } },
+            dismissButton = { TextButton(onClick = { confirmServerMove = false }) { Text("Cancel") } },
+        )
+    }
     if (confirmDriveMove) {
         AlertDialog(
             onDismissRequest = { confirmDriveMove = false },
@@ -183,6 +193,11 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
                             }
                             OutlinedButton(onClick = { pickFolder.launch(null) }, modifier = Modifier.weight(1f)) {
                                 Text(if (saved != null) "Other folder…" else "Phone or USB folder…", maxLines = 1)
+                            }
+                        }
+                        if (state.serverSet) {
+                            Button(onClick = { if (moveMode) confirmServerMove = true else vm.copyToServer(move = false) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Star Archive on PC")
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

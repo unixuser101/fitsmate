@@ -271,6 +271,7 @@ fun ConnectScreen(state: AppState) {
                 if (state.libraryRoot == null) Button(onClick = { pickFolder("Your archive folder (for example D:\\Astronomy\\Star Data)", state.lastFolder)?.let(state::openLibraryAt) }, enabled = !state.busy) { Text("Open Library…") }
                 else OutlinedButton(onClick = { pickFolder("Your archive folder", state.libraryRoot)?.let(state::openLibraryAt) }, enabled = !state.busy) { Text("Another archive…") }
             }
+            ServerPanel(state)
             HorizontalDivider()
             Text("Or work on copies already on this computer or a USB drive:", style = MaterialTheme.typography.bodyMedium)
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {

@@ -5,6 +5,17 @@ This page groups the changes by feature, newest first, up to Build 79.
 
 [Back to the README](../README.md)
 
+## Star Archive server (Windows and Android)
+
+- **FitsMate on the PC can serve the Star Archive** on your network. Turn on **Star Archive server**
+  on the first screen; it shows the address and a pass code. The phone app (first screen, **Star Archive
+  on PC**) or any browser can then see the Library, tick nights, stack on the PC and look at or download
+  the stacks.
+- **Copy or move from the telescope straight into the archive**: select nights on the phone and choose
+  **Star Archive on PC**. The PC files them as `Object\Scope\Date\lights` with their darks, as
+  Ingest new subs does. Files already sent are skipped, so an interrupted upload can be started again.
+- Works on home WiFi, and from anywhere over Tailscale (use the PC's Tailscale address).
+
 ## Star Archive and the Library (Windows)
 
 The headline feature: one place to manage every object, telescope and night. See the

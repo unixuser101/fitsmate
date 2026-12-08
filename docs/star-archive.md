@@ -179,3 +179,25 @@ The settings above the object list decide where stacks go:
 - **Open each new stack in AstroWizard:** when ticked, each stack made from the Library opens in
   AstroWizard as soon as it is saved. **Open in AstroWizard** on an object card or in the batch
   list does the same by hand. It works like dropping the file on `AstroWizard.exe`.
+
+## Use the archive from your phone (Star Archive server)
+
+FitsMate on the PC can act as a server, so the phone app can send subs into the archive and stack
+there, at home or away over Tailscale.
+
+1. On the PC, open your archive in the Library once (for example `D:\Astronomy\Star Data`).
+2. On FitsMate's first screen, turn on **Star Archive server**. Note the address (such as
+   `http://192.168.1.20:8642`, or the one marked Tailscale) and the pass code. If Windows asks whether
+   FitsMate may use the network, allow **Private networks**.
+3. On the phone, on FitsMate's first screen under **Star Archive on PC**, type the address and pass
+   code and tap **Open Star Archive**: the Library opens, where you can tick nights, press **Stack** and
+   see or download the results.
+4. To send new subs, connect the telescope (or open a phone or USB folder), select the nights and
+   choose **Star Archive on PC** (Copy or Move). The PC receives them in `FitsMate Incoming` beside the
+   archive and files them as `Object\Scope\Date\lights` with their darks. Stacks and pictures from the
+   telescope stay in `FitsMate Incoming`.
+
+The server speaks plain HTTP on one port (8642 unless you change it). On your home WiFi that stays in
+your home; away from home, use Tailscale, which encrypts the connection. **Listen on** can limit the
+server to one network, such as the PC's Tailscale address. Any browser works too, at the same address.
+

@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import app.fitsmate.data.FolderDestination
+import app.fitsmate.data.ArchiveServerClient
+import app.fitsmate.data.ServerDestination
 import app.fitsmate.core.isStackedResult
 import app.fitsmate.core.isThumbnail
 import android.app.PendingIntent
@@ -57,6 +59,8 @@ sealed interface Screen {
     data class Stack(val session: Session) : Screen
     /** FITS (or image) files opened one by one from the phone, a USB drive or another app. */
     data class Files(val files: List<OpenedFile>, val index: Int, val back: Screen) : Screen
+    /** The Star Archive on the PC: its own page, shown in the app. */
+    data object Server : Screen
 }
 
 /** A file opened with the file picker or "Open with" / Share from another app. */
@@ -118,7 +122,13 @@ data class UiState(
     val stackExtra: Set<String> = emptySet(),
     /** Phone or USB folders added to the stack, e.g. another telescope's frames. */
     val stackFolders: List<StackFolderInfo> = emptyList(),
+    /** The PC running FitsMate as the Star Archive server, and its pass code. */
+    val serverAddress: String = "",
+    val serverKey: String = "",
+    /** "Connected to FitsMate build N" or why not. */
+    val serverCheck: String? = null,
 ) {
+    val serverSet: Boolean get() = serverAddress.isNotBlank() && serverKey.isNotBlank()
     val selectedSessions: List<Session> get() = sessions.filter { it.path in selected }
     val plan: CopyPlan get() = CopyPlan.of(selectedSessions, includeThumbnails = includeThumbnails, skipLightFrames = stackedOnly)
     val darkLibrary get() = DarkMatcher.darkFiles(sessions)
@@ -129,7 +139,8 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     val repo = ScopeRepository(app)
     private val prefs = app.getSharedPreferences("fitsmate", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true), uploadLater = prefs.getBoolean("uploadLater", false),
-        badFrames = prefs.getStringSet("badFrames", emptySet())!!.toSet()))
+        badFrames = prefs.getStringSet("badFrames", emptySet())!!.toSet(),
+        serverAddress = prefs.getString("serverAddress", "") ?: "", serverKey = prefs.getString("serverKey", "") ?: ""))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var copyJob: Job? = null
 
@@ -564,8 +575,8 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     val lastWasDrive: Boolean get() = prefs.getString("destKind", null) == "drive"
 
-    private fun transfer(label: String, move: Boolean, queueTree: Uri? = null, destination: suspend () -> Destination) {
-        if (!label.startsWith("Google Drive")) prefs.edit().putString("destKind", "folder").apply()
+    private fun transfer(label: String, move: Boolean, queueTree: Uri? = null, after: suspend (CopyResult) -> Unit = {}, destination: suspend () -> Destination) {
+        if (!label.startsWith("Google Drive") && !label.startsWith("Star Archive")) prefs.edit().putString("destKind", "folder").apply()
         val st = _state.value
         val sessions = st.selectedSessions
         if (sessions.isEmpty()) return
@@ -588,6 +599,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                 val result = repo.copy(plan, destination, deletable) { p ->
                     _state.update { s -> s.copy(transfer = s.transfer?.copy(progress = p)) }
                 }
+                after(result)
                 if (queueTree != null && result.copied + result.skipped > 0) {
                     DriveQueue.add(getApplication(), sessions.map { DriveQueue.Entry(queueTree, it.path.trim('/').split('/').filter { p -> p.isNotEmpty() }) })
                     DriveQueue.schedule(getApplication())
@@ -619,6 +631,33 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
             File(File(dir, i.toString()).apply { mkdirs() }, name).also { f.copyTo(it, overwrite = true) }
         }
         onReady(named)
+    }
+
+    // ---- Star Archive server (FitsMate on the PC) ----
+
+    fun setServer(address: String, key: String) {
+        prefs.edit().putString("serverAddress", address.trim()).putString("serverKey", key.trim()).apply()
+        _state.update { it.copy(serverAddress = address.trim(), serverKey = key.trim(), serverCheck = null) }
+    }
+
+    fun server(): ArchiveServerClient? = _state.value.takeIf { it.serverSet }?.let { ArchiveServerClient(it.serverAddress, it.serverKey) }
+
+    /** Checks the address and pass code, then opens the archive's page. */
+    fun openServer(show: Boolean = true) = task {
+        val s = server() ?: throw java.io.IOException("Type the PC's address and the pass code first.")
+        val build = try { withContext(Dispatchers.IO) { s.hello() } } catch (e: java.io.IOException) {
+            _state.update { it.copy(serverCheck = "Could not reach ${s.base}: ${e.message}") }
+            throw java.io.IOException("Could not reach FitsMate at ${s.base}. Check FitsMate is open on the PC with Star Archive server on, the phone is on the same WiFi (or Tailscale is on), and the pass code.\n\n${e.message}")
+        }
+        _state.update { it.copy(serverCheck = "Connected to FitsMate build $build on the PC", screen = if (show) Screen.Server else it.screen) }
+    }
+
+    /** Uploads the selected nights to the PC, which files them into the Star Archive. */
+    fun copyToServer(move: Boolean) {
+        val s = server() ?: run { _state.update { it.copy(error = "Set up the Star Archive server first: on the first screen, under Star Archive on PC.") }; return }
+        val source = app.fitsmate.core.FolderScheme.clean(repo.brand)
+        prefs.edit().putString("destKind", "server").apply()
+        transfer("Star Archive on PC", move, after = { r -> if (r.copied + r.skipped > 0) withContext(Dispatchers.IO) { s.fileUploads() } }) { ServerDestination(s, source) }
     }
 
     fun cancelCopy() {
@@ -675,6 +714,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch { repo.disconnect() }; Screen.Connect
             }
             Screen.Connect -> return false
+            Screen.Server -> Screen.Connect
         }
         _state.update { it.copy(screen = next) }
         return true
