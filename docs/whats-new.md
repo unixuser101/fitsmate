@@ -5,6 +5,20 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Full-resolution stacking and drizzle (Windows and Android)
+
+- **Stacks are full resolution**: colour subs used to be debayered at half size (one pixel per 2×2
+  colour cell). They are now debayered at every sensor pixel with the same gradient-corrected
+  interpolation DeepSkyStacker uses, so a DWARF mini stack is 1997×1113 instead of 999×556 and stars
+  are about 25% tighter (on 12 real M 31 subs: 2.6 instead of 3.5 sensor pixels across).
+- **Drizzle ×2** (Bayer drizzle, as in Siril and PixInsight): each sub's raw pixels are placed straight
+  onto a grid twice as fine, with no interpolation, and the subs' small movements fill in the colours.
+  Sharpest with 50 or more subs; with few subs it is noisier.
+- **Resolution** setting on the Stack screen, in the Library (**Stack at:**) and on the phone: **Auto**
+  (full where there is room, the default), **Half size** (fastest), **Full resolution** or **Drizzle ×2**.
+  If a mosaic would be too big or the aligned subs wouldn't fit on the disk, it steps down and says so
+  in the log. Comet stacks and combining saved stacks stay at half size.
+
 ## Flats in stacking (Windows and Android)
 
 - **Flats are used**: each night's flats are divided out after the dark is subtracted, as Siril and

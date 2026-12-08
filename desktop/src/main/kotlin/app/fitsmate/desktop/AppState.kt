@@ -166,6 +166,10 @@ class AppState {
     val flagReasons = mutableStateMapOf<String, List<String>>()
     var analysing by mutableStateOf<Pair<Int, Int>?>(null)
     var stackMethod by mutableStateOf(RejectMethod.AUTO)
+    /** How finely colour subs are stacked: remembered, and used by the Library, batch and the server too. */
+    var stackResolution by mutableStateOf(runCatching { app.fitsmate.core.stack.Resolution.valueOf(prefs.getProperty("resolution", "AUTO")) }.getOrDefault(app.fitsmate.core.stack.Resolution.AUTO))
+        private set
+    fun chooseResolution(r: app.fitsmate.core.stack.Resolution) { stackResolution = r; prefs.setProperty("resolution", r.name); savePrefs() }
     var stackExtra by mutableStateOf<Set<String>>(emptySet())
     var stackFolders by mutableStateOf<List<StackFolder>>(emptyList())
     var stack by mutableStateOf(StackJob())
@@ -1107,7 +1111,7 @@ class AppState {
                 subsIn = inputs.size
                 sources.filter { it.role == app.fitsmate.core.StackSources.SUB || it.role == app.fitsmate.core.StackSources.STACK }.let { s -> inputBytes = s.sumOf { it.bytes }; sourcePaths += s.map { it.path } }
                 val result = withContext(Dispatchers.Default) {
-                    Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty(), comet = comet && files.isEmpty()),
+                    Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty(), comet = comet && files.isEmpty(), resolution = stackResolution),
                         onProgress = { p ->
                             synchronized(marks) { if (marks.lastOrNull()?.first != p.stage) marks += p.stage to System.currentTimeMillis() }
                             sampleHeap()

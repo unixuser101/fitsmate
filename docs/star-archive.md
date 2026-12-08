@@ -122,6 +122,10 @@ The stacks run as a batch:
 - Nights, telescopes and sub lengths of an object go into one stack. Broadband subs (IRCUT, Astro)
   and dual-band subs (LP, duo-band) are stacked apart.
 - Each stack is auto-cropped and saved as a 32-bit FITS, a JPG and a log.
+- **Stack at:** (above the object list) sets the resolution: **Auto** (full resolution where there
+  is room), **Half size** (fastest, one pixel per 2×2 colour cell), **Full resolution** (every sensor
+  pixel, as Siril and DeepSkyStacker do) or **Drizzle ×2** (twice the sensor's resolution, for 50+
+  subs). The log says which was used, and why if it had to step down.
 
 While it runs:
 

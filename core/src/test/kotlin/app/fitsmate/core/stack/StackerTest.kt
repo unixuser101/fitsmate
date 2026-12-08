@@ -21,6 +21,8 @@ class StackerTest {
     private val w = 220
     private val h = 170
     private val noise = 20.0
+    /** Half size: these tests check positions and noise in half-size pixels. */
+    private val half = Stacker.Options(resolution = Resolution.HALF)
 
     private data class Pose(
         val dx: Double, val dy: Double, val theta: Double, val bg: Double = 1000.0, val trail: Boolean = false,
@@ -148,9 +150,9 @@ class StackerTest {
     /** Several subs at once, in memory or on disk, must give exactly the one-at-a-time stack, and show it growing. */
     @Test fun parallelAndInMemoryMatchSerialOnDisk() {
         val frames = inputs(sky, singlePoses)
-        val serial = Stacker(Files.createTempDirectory("stack1").toFile()).stack(frames, Stacker.Options(method = RejectMethod.WINSORIZED, threads = 1, memoryBudget = 0))
+        val serial = Stacker(Files.createTempDirectory("stack1").toFile()).stack(frames, Stacker.Options(method = RejectMethod.WINSORIZED, threads = 1, memoryBudget = 0, resolution = Resolution.HALF))
         val previews = java.util.Collections.synchronizedList(ArrayList<Stacker.LivePreview>())
-        val parallel = Stacker(Files.createTempDirectory("stack4").toFile()).stack(frames, Stacker.Options(method = RejectMethod.WINSORIZED, threads = 4),
+        val parallel = Stacker(Files.createTempDirectory("stack4").toFile()).stack(frames, Stacker.Options(method = RejectMethod.WINSORIZED, threads = 4, resolution = Resolution.HALF),
             onPreview = { previews += it })
         assertEquals(serial.width, parallel.width); assertEquals(serial.height, parallel.height)
         assertEquals(serial.reference, parallel.reference)
@@ -179,7 +181,7 @@ class StackerTest {
         val dir = Files.createTempDirectory("stack").toFile()
         val frames = inputs(sky, singlePoses)
         for (m in listOf(RejectMethod.WINSORIZED, RejectMethod.GESDT, RejectMethod.AUTO)) {
-            val r = Stacker(dir).stack(frames, Stacker.Options(method = m))
+            val r = Stacker(dir).stack(frames, Stacker.Options(method = m, resolution = Resolution.HALF))
             assertEquals(20, r.stacked)
             assertEquals(300.0, r.totalExposure)
             assertTrue(!r.isMosaic)
@@ -204,7 +206,7 @@ class StackerTest {
     @Test fun stacksAMosaic() {
         // 2x2 panels with about a third overlap, 5 frames each, small drift and rotation.
         val poses = mosaicPoses()
-        val r = Stacker(Files.createTempDirectory("mosaic").toFile()).stack(inputs(bigSky, poses))
+        val r = Stacker(Files.createTempDirectory("mosaic").toFile()).stack(inputs(bigSky, poses), half)
         assertEquals(20, r.stacked, r.skipped.toString())
         assertTrue(r.isMosaic)
         assertTrue(r.width > 340 && r.height > 260, "canvas ${r.width}x${r.height}")
@@ -238,7 +240,7 @@ class StackerTest {
             if (i < 8) Pose(r.nextDouble(-3.0, 3.0), r.nextDouble(-3.0, 3.0), 0.0, trail = i == 2, hot = false)
             else Pose(40 + r.nextDouble(-3.0, 3.0), 10 + r.nextDouble(-3.0, 3.0), Math.toRadians(25.0), bg = 1300.0, night = 1, hot = false)
         }
-        val r = Stacker(Files.createTempDirectory("nights").toFile()).stack(inputs(sky, poses))
+        val r = Stacker(Files.createTempDirectory("nights").toFile()).stack(inputs(sky, poses), half)
         assertEquals(16, r.stacked, r.skipped.toString())
         // Background is normalised to the reference night, so compare against its level.
         val ref = poses[r.reference.removePrefix("f").toInt()]
@@ -253,10 +255,10 @@ class StackerTest {
         // The lights' dark (no dark current, no offset), which also stands for their bias.
         val dark = darkFrame(0, 220, 170).let { b -> Stacker.Input("dark0") { it(b.inputStream()) } }
         val lines = ArrayList<String>()
-        val plain = Stacker(Files.createTempDirectory("noflat").toFile()).stack(inputs(sky, poses))
+        val plain = Stacker(Files.createTempDirectory("noflat").toFile()).stack(inputs(sky, poses), half)
         val withFlats = Stacker(Files.createTempDirectory("flat").toFile()).stack(
             poses.mapIndexed { i, p -> val b = frame(sky, p, 100 + i); Stacker.Input("f$i", dark, flats = flats, bias = bias) { it(b.inputStream()) } },
-            log = { lines += it })
+            half, log = { lines += it })
         assertTrue(lines.any { "Master flat" in it && "median of 5 flats" in it && "bias subtracted" in it }, lines.joinToString("\n"))
         assertTrue(lines.any { "flat applied" in it }, lines.joinToString("\n"))
         // Background in a corner against the centre: vignetted without flats, even with them.
@@ -288,7 +290,7 @@ class StackerTest {
                 Pose(r.nextDouble(-2.0, 2.0), r.nextDouble(-2.0, 2.0), Math.toRadians(90.0 + r.nextDouble(-0.3, 0.3)),
                     bg = 400.0, night = 2, hot = false, scale = 0.7, mirror = true, fw = 140, fh = 180, gain = 2.5)
             }
-        val r = Stacker(Files.createTempDirectory("scopes").toFile()).stack(inputs(sky, poses))
+        val r = Stacker(Files.createTempDirectory("scopes").toFile()).stack(inputs(sky, poses), half)
         assertEquals(20, r.stacked, r.skipped.toString())
         assertEquals(2, r.scopes)
         val ref = poses[r.reference.removePrefix("f").toInt()]
@@ -310,7 +312,7 @@ class StackerTest {
     @Test fun combinesStackedImages() {
         val dir = Files.createTempDirectory("stack").toFile()
         val stacks = listOf(singlePoses.take(10), singlePoses.drop(10)).mapIndexed { k, poses ->
-            val r = Stacker(dir).stack(inputs(sky, poses), Stacker.Options(method = RejectMethod.WINSORIZED))
+            val r = Stacker(dir).stack(inputs(sky, poses), Stacker.Options(method = RejectMethod.WINSORIZED, resolution = Resolution.HALF))
             val bytes = ByteArrayOutputStream().also { r.writeFits(it) }.toByteArray()
             r to Stacker.Input("stack$k") { it(bytes.inputStream()) }
         }
@@ -326,7 +328,7 @@ class StackerTest {
 
     @Test fun writesReadableFits() {
         val dir = Files.createTempDirectory("stack").toFile()
-        val r = Stacker(dir).stack(inputs(sky, singlePoses.take(6)), Stacker.Options(method = RejectMethod.AUTO))
+        val r = Stacker(dir).stack(inputs(sky, singlePoses.take(6)), Stacker.Options(method = RejectMethod.AUTO, resolution = Resolution.HALF))
         assertEquals(RejectMethod.WINSORIZED, r.method) // too few frames for GESD
         val out = ByteArrayOutputStream()
         r.writeFits(out)

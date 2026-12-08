@@ -122,6 +122,7 @@ data class UiState(
     val transfer: CopyState? = null,
     val stack: StackState = StackState(),
     val stackMethod: app.fitsmate.core.stack.RejectMethod = app.fitsmate.core.stack.RejectMethod.AUTO,
+    val stackResolution: app.fitsmate.core.stack.Resolution = app.fitsmate.core.stack.Resolution.AUTO,
     /** Other sessions (nights) of the same target to stack together with the open one. */
     val stackExtra: Set<String> = emptySet(),
     /** Phone or USB folders added to the stack, e.g. another telescope's frames. */
@@ -144,7 +145,8 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("fitsmate", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true), uploadLater = prefs.getBoolean("uploadLater", false),
         badFrames = prefs.getStringSet("badFrames", emptySet())!!.toSet(),
-        serverAddress = prefs.getString("serverAddress", "") ?: "", serverKey = prefs.getString("serverKey", "") ?: ""))
+        serverAddress = prefs.getString("serverAddress", "") ?: "", serverKey = prefs.getString("serverKey", "") ?: "",
+        stackResolution = runCatching { app.fitsmate.core.stack.Resolution.valueOf(prefs.getString("resolution", "AUTO") ?: "AUTO") }.getOrDefault(app.fitsmate.core.stack.Resolution.AUTO)))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var copyJob: Job? = null
 
@@ -300,6 +302,10 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var stackCancelled = false
 
     fun setStackMethod(m: app.fitsmate.core.stack.RejectMethod) = _state.update { it.copy(stackMethod = m) }
+    fun setStackResolution(r: app.fitsmate.core.stack.Resolution) {
+        prefs.edit().putString("resolution", r.name).apply()
+        _state.update { it.copy(stackResolution = r) }
+    }
 
     /** Frames that go into a stack: every light frame not marked bad. */
     fun stackFrames(session: Session) = session.lightFrames.filter { it.path !in _state.value.badFrames }.sortedBy { it.name }
@@ -388,6 +394,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     fun startStack(session: Session, comet: Boolean = false) {
         val sessions = stackSessions(session)
         val method = _state.value.stackMethod
+        val resolution = _state.value.stackResolution
         stackCancelled = false
         stackJob = viewModelScope.launch {
             _state.update { it.copy(stack = StackState(running = true, frames = stackFrameCount(session), nights = sessions.size + it.stackFolders.sumOf { f -> f.sessions })) }
@@ -413,7 +420,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                     val work = File(getApplication<Application>().cacheDir, "stackwork")
                     app.fitsmate.core.stack.Stacker(work).stack(
                         inputs,
-                        app.fitsmate.core.stack.Stacker.Options(method, comet = comet),
+                        app.fitsmate.core.stack.Stacker.Options(method, comet = comet, resolution = resolution),
                         onProgress = { p -> _state.update { it.copy(stack = it.stack.copy(progress = p)) } },
                         isCancelled = { stackCancelled },
                         onPreview = { lp ->

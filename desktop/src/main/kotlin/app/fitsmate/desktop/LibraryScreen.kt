@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Card
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -642,6 +643,10 @@ fun OutputFolders(state: AppState) {
             TextButton(onClick = { pickProgram("Choose AstroWizard.exe", found?.parentFile ?: File(exe).parentFile)?.let { exe = it.path; state.chooseAstroWizardExe(it.path) } }) { Text("Browse…") }
             Text(found?.let { "Found: ${it.path}" } ?: "Not found: Browse to AstroWizard.exe", style = MaterialTheme.typography.bodySmall,
                 color = if (found != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Stack at:", style = MaterialTheme.typography.bodySmall)
+            for (r in app.fitsmate.core.stack.Resolution.entries) FilterChip(selected = state.stackResolution == r, onClick = { state.chooseResolution(r) }, label = { Text(r.label, style = MaterialTheme.typography.bodySmall) })
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Checkbox(state.openInAstroWizard, { state.chooseOpenInAstroWizard(it) })

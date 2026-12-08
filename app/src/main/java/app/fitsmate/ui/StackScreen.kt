@@ -115,6 +115,19 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                     },
                     style = MaterialTheme.typography.bodySmall,
                 )
+                Text("Resolution", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (r in app.fitsmate.core.stack.Resolution.entries) {
+                        FilterChip(selected = state.stackResolution == r, onClick = { vm.setStackResolution(r) }, enabled = !st.running, label = { Text(r.label) })
+                    }
+                }
+                val res = state.stackResolution
+                Text(when (res) {
+                    app.fitsmate.core.stack.Resolution.AUTO -> "Full resolution where there is room, else half size."
+                    app.fitsmate.core.stack.Resolution.HALF -> "One pixel per 2×2 colour cell: half the width and height. Fastest, but softer."
+                    app.fitsmate.core.stack.Resolution.FULL -> "Every sensor pixel, interpolated as Siril and DeepSkyStacker do. Sharper stars; slower."
+                    app.fitsmate.core.stack.Resolution.DRIZZLE -> "Bayer drizzle at twice the sensor's size: the sharpest, for 50+ subs that moved a little between them. Noisier with few subs."
+                }, style = MaterialTheme.typography.bodySmall)
                 if (st.running) {
                     val p = st.progress
                     Text((if (st.nights > 1) "${st.nights} nights, ${st.frames} frames. " else "") + (p?.toString() ?: "Starting…"))

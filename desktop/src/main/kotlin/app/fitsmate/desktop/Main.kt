@@ -435,6 +435,22 @@ fun CopyDialog(state: AppState, job: CopyJob) {
     )
 }
 
+/** Half size, full resolution or drizzle, with what each means. */
+@Composable
+fun ResolutionChooser(state: AppState, enabled: Boolean = true) {
+    Text("Resolution", style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (r in app.fitsmate.core.stack.Resolution.entries) FilterChip(selected = state.stackResolution == r, onClick = { state.chooseResolution(r) }, enabled = enabled, label = { Text(r.label) })
+    }
+    val r = state.stackResolution
+    Text(when (r) {
+                        app.fitsmate.core.stack.Resolution.AUTO -> "Full resolution where there is room, else half size."
+                        app.fitsmate.core.stack.Resolution.HALF -> "One pixel per 2×2 colour cell: half the width and height. Fastest, but softer."
+                        app.fitsmate.core.stack.Resolution.FULL -> "Every sensor pixel, interpolated as Siril and DeepSkyStacker do. Sharper stars; slower."
+                        app.fitsmate.core.stack.Resolution.DRIZZLE -> "Bayer drizzle at twice the sensor's size: the sharpest, for 50+ subs that moved a little between them. Noisier with few subs."
+                    }, style = MaterialTheme.typography.bodySmall)
+}
+
 @Composable
 fun DetailScreen(state: AppState, session: Session) {
     val dark by produceState<String?>(null, session.path) { value = runCatching { state.matchDark(session) }.getOrNull()?.dark?.name }
@@ -631,6 +647,7 @@ fun StackScreen(state: AppState, session: Session) {
                     for (m in RejectMethod.entries) FilterChip(selected = state.stackMethod == m, onClick = { state.stackMethod = m }, enabled = !st.running,
                         label = { Text(when (m) { RejectMethod.AUTO -> "Auto"; RejectMethod.WINSORIZED -> "Winsorized"; RejectMethod.GESDT -> "Gen. ESD" }) })
                 }
+                ResolutionChooser(state, enabled = !st.running)
                 val sameTarget = state.otherNights(session)
                 val otherSets = state.lightSets(session) - sameTarget.toSet()
                 @Composable

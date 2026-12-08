@@ -73,7 +73,7 @@ Build deeper images over time, rather than treating every observing night as a s
 FitsMate includes an integrated stacking engine with:
 
 - Star alignment and field rotation handling.
-- Dark subtraction, flat-field correction (flats and bias found beside each night) and debayering.
+- Dark subtraction, flat-field correction (flats and bias found beside each night), and full-resolution debayering or Bayer drizzle ×2.
 - Sigma clipping and outlier rejection.
 - Automatic quality assessment.
 - Multi-night and multi-telescope stacking.
