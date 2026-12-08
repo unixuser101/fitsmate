@@ -74,7 +74,7 @@ object PerfLog {
         }
         val calibrate = cols["calibrate_s"]
         val readRate = if (calibrate != null && calibrate > 0) e.inputMb / calibrate else null
-        fun f(v: Double?, digits: Int = 1) = v?.let { "%.${digits}f".format(java.util.Locale.ROOT, it) } ?: ""
+        fun f(v: Double?, digits: Int = 1) = v?.takeIf { it.isFinite() }?.let { "%.${digits}f".format(java.util.Locale.ROOT, it) } ?: ""
         return (listOf(e.time, e.build.toString(), csv(e.os), e.kind, csv(e.target), e.subsIn.toString(), e.stacked.toString(), csv(e.outcome),
             e.cores.toString(), e.threads.toString(), f(e.heapMaxGb), f(e.heapPeakGb), e.subsToDisk.toString(), f(e.inputMb, 0), f(readRate), csv(e.source), f(e.totalSeconds)) +
             STAGES.map { f(cols[it.second]) } + listOf(f(other), f(e.cpuPercent), e.width.toString(), e.height.toString(), f(e.checkSeconds), e.checkedSubs.toString())).joinToString(",")

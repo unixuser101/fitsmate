@@ -832,6 +832,16 @@ class AppState {
         return prefix.trimEnd('/', '\\').ifEmpty { paths.first() }
     }
 
+    /**
+     * CPU time FitsMate has used, in nanoseconds, or -1 when this Java can't tell. It needs the
+     * jdk.management module, which older installs don't bundle, so a missing class is not an error.
+     */
+    private fun processCpuNanos(): Long = try {
+        (java.lang.management.ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean)?.processCpuTime ?: -1L
+    } catch (e: Throwable) {
+        -1L
+    }
+
     /** The live view as a JPG, for the phone's Star Archive page; [liveVersion] changes with each new one. */
     @Volatile var liveJpeg: ByteArray? = null
         private set
@@ -932,8 +942,7 @@ class AppState {
             val marks = ArrayList<Pair<String, Long>>()
             val heapPeak = java.util.concurrent.atomic.AtomicLong()
             fun sampleHeap() { val rt = Runtime.getRuntime(); heapPeak.accumulateAndGet(rt.totalMemory() - rt.freeMemory()) { a, b -> maxOf(a, b) } }
-            val osBean = java.lang.management.ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean
-            val cpuStart = osBean?.processCpuTime ?: -1L
+            val cpuStart = processCpuNanos()
             var subsIn = 0
             var inputBytes = 0L
             val sourcePaths = ArrayList<String>()
@@ -999,14 +1008,16 @@ class AppState {
             val text = stackLogText()
             withContext(Dispatchers.IO) { runCatching { lastStackLogFile.writeText(text) } }
             val st = stack
-            val entry = run {
+            // The performance log must never break a stack: anything wrong here only skips its line.
+            val entry = runCatching {
                 val end = st.finishedAt
                 val stages = LinkedHashMap<String, Double>()
                 val m = synchronized(marks) { marks.toList() }
                 m.forEachIndexed { i, (name, at) -> stages[name] = (stages[name] ?: 0.0) + ((m.getOrNull(i + 1)?.second ?: end) - at) / 1000.0 }
                 val wall = (end - st.startedAt).coerceAtLeast(1)
                 val cores = Runtime.getRuntime().availableProcessors()
-                val cpu = if (cpuStart >= 0 && osBean != null) (osBean.processCpuTime - cpuStart) / 1e6 / wall / cores * 100 else Double.NaN
+                val cpuEnd = processCpuNanos()
+                val cpu = if (cpuStart >= 0 && cpuEnd >= 0) (cpuEnd - cpuStart) / 1e6 / wall / cores * 100 else Double.NaN
                 val r = st.result
                 app.fitsmate.core.PerfLog.Entry(
                     time = java.time.LocalDateTime.now().withNano(0).toString().replace('T', ' '),
@@ -1019,9 +1030,9 @@ class AppState {
                     cpuPercent = cpu, width = r?.width ?: 0, height = r?.height ?: 0,
                     checkSeconds = checks.takeIf { it.isNotEmpty() }?.sumOf { it.seconds }, checkedSubs = checks.sumOf { it.analysed },
                 )
-            }
+            }.getOrNull()
             val perfDir = perfLogDir
-            withContext(Dispatchers.IO) { runCatching { app.fitsmate.core.PerfLog.append(perfDir, entry) }.onSuccess { logLine("Performance log: ${it.path}") } }
+            if (entry != null) withContext(Dispatchers.IO) { runCatching { app.fitsmate.core.PerfLog.append(perfDir, entry) } }.onSuccess { logLine("Performance log: ${it.path}") }
             return stack.result != null && stack.error == null
         }
     }
