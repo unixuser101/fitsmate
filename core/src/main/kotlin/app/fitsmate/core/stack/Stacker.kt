@@ -121,6 +121,9 @@ class Stacker(private val workDir: File) {
         val scopes: Int = 1,
         /** Comet mode's extra images and what it found; [channels] is then stars plus comet. */
         val comet: CometOutput? = null,
+        /** Subs worked on at once, and how many had to go to the work folder for lack of memory. */
+        val threads: Int = 1,
+        val subsToDisk: Int = 0,
     ) {
         /** The same stack with other pixels: the comet-only or stars-only image of a comet stack. */
         fun variant(planes: List<FloatArray>): Result = copy(channels = planes, comet = null)
@@ -506,7 +509,8 @@ class Stacker(private val workDir: File) {
             return Result(ow, oh, cropped, ref.header, method, if (cometOut != null) "$reason ${cometOut.message}" else reason, trials, n, skipped,
                 if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0, totalExposure, ref.name,
                 frameWidth = (ref.w * canvasScale).toInt(), frameHeight = (ref.h * canvasScale).toInt(), panels = linkedGroups,
-                originX = ox + x0, originY = oy + y0, coverage = cov, scale = canvasScale, scopes = scopes, comet = cometOut)
+                originX = ox + x0, originY = oy + y0, coverage = cov, scale = canvasScale, scopes = scopes, comet = cometOut,
+                threads = threads, subsToDisk = store.toDisk)
         } finally {
             placed.forEach { it.spill.release() }
             workDir.listFiles()?.forEach { it.delete() }

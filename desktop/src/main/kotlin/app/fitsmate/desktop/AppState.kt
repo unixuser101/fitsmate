@@ -800,6 +800,21 @@ class AppState {
         else runBlocking { lock.withLock { client!!.also { it.ensureAlive() }.read(e.path) { block(it) } } }
     }
 
+    /**
+     * Where the performance log lives: beside the archive (D:\Astronomy\FitsMate logs when the
+     * archive is D:\Astronomy\Star Archive), or in FitsMate's own folder when there is no archive.
+     */
+    val perfLogDir: File get() = libraryRoot?.absoluteFile?.parentFile?.let { File(it, "FitsMate logs") } ?: home
+    val perfLogFile: File get() = File(perfLogDir, app.fitsmate.core.PerfLog.FILE_NAME)
+
+    /** The folder all [paths] share, e.g. the night's lights folder, or the first path's folder. */
+    private fun sharedFolder(paths: List<String>): String {
+        if (paths.isEmpty()) return ""
+        var prefix = paths.first().substringBeforeLast('/').substringBeforeLast('\\')
+        for (p in paths) while (prefix.isNotEmpty() && !p.startsWith(prefix)) prefix = prefix.dropLast(1)
+        return prefix.trimEnd('/', '\\').ifEmpty { paths.first() }
+    }
+
     /** The live view as a JPG, for the phone's Star Archive page; [liveVersion] changes with each new one. */
     @Volatile var liveJpeg: ByteArray? = null
         private set
@@ -893,6 +908,15 @@ class AppState {
             for (f in files) logLine("Image ${f.path} (%.1f MB)".format(f.length() / 1e6))
             for (s in list) logLine("Set ${s.path}: ${stackFrames(s).size} of ${s.lightFrames.size} subs used (${s.lightFrames.size - stackFrames(s).size} left out).")
             for (f in folders) logLine("Folder ${f.id}: ${f.frames.size} subs from ${f.sessions} session(s).")
+            // For the performance log: when each stage started, the most memory in use, and CPU time.
+            val marks = ArrayList<Pair<String, Long>>()
+            val heapPeak = java.util.concurrent.atomic.AtomicLong()
+            fun sampleHeap() { val rt = Runtime.getRuntime(); heapPeak.accumulateAndGet(rt.totalMemory() - rt.freeMemory()) { a, b -> maxOf(a, b) } }
+            val osBean = java.lang.management.ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean
+            val cpuStart = osBean?.processCpuTime ?: -1L
+            var subsIn = 0
+            var inputBytes = 0L
+            val sourcePaths = ArrayList<String>()
             try {
                 val inputs = ArrayList<Stacker.Input>()
                 val sources = ArrayList<app.fitsmate.core.StackSources.Source>()
@@ -918,15 +942,20 @@ class AppState {
                 stack = stack.copy(sources = sources.distinctBy { it.path })
                 stack = stack.copy(darks = darkNames.distinct().joinToString(", ").ifEmpty { null })
                 if (files.isEmpty()) logLine("Darks: " + (stack.darks ?: "none matched"))
+                subsIn = inputs.size
+                sources.filter { it.role != app.fitsmate.core.StackSources.DARK }.let { s -> inputBytes = s.sumOf { it.size }; sourcePaths += s.map { it.path } }
                 val result = withContext(Dispatchers.Default) {
                     Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty(), comet = comet && files.isEmpty()),
-                        onProgress = { p -> scope.launch {
+                        onProgress = { p ->
+                            synchronized(marks) { if (marks.lastOrNull()?.first != p.stage) marks += p.stage to System.currentTimeMillis() }
+                            sampleHeap()
+                            scope.launch {
                             if (p.stage != stack.progress?.stage) { stack = stack.copy(stageStartedAt = System.currentTimeMillis()); logLine("== ${p.stage}") }
                             stack = stack.copy(progress = p)
                         } },
                         isCancelled = { cancelFlag },
                         log = { line -> scope.launch { logLine(line) } },
-                        onPreview = { lp -> showLive(lp) })
+                        onPreview = { lp -> sampleHeap(); showLive(lp) })
                 }
                 val argb = withContext(Dispatchers.Default) { result.preview() }
                 val auto = withContext(Dispatchers.Default) { result.autoCrop() }
@@ -949,6 +978,29 @@ class AppState {
             stack = stack.copy(finishedAt = System.currentTimeMillis())
             val text = stackLogText()
             withContext(Dispatchers.IO) { runCatching { lastStackLogFile.writeText(text) } }
+            val st = stack
+            val entry = run {
+                val end = st.finishedAt
+                val stages = LinkedHashMap<String, Double>()
+                val m = synchronized(marks) { marks.toList() }
+                m.forEachIndexed { i, (name, at) -> stages[name] = (stages[name] ?: 0.0) + ((m.getOrNull(i + 1)?.second ?: end) - at) / 1000.0 }
+                val wall = (end - st.startedAt).coerceAtLeast(1)
+                val cores = Runtime.getRuntime().availableProcessors()
+                val cpu = if (cpuStart >= 0 && osBean != null) (osBean.processCpuTime - cpuStart) / 1e6 / wall / cores * 100 else Double.NaN
+                val r = st.result
+                app.fitsmate.core.PerfLog.Entry(
+                    time = java.time.LocalDateTime.now().withNano(0).toString().replace('T', ' '),
+                    build = BuildInfo.BUILD, os = System.getProperty("os.name") ?: "",
+                    kind = if (files.isNotEmpty()) "combine" else if (comet) "comet" else "stack",
+                    target = title, subsIn = subsIn, stacked = r?.stacked ?: 0,
+                    outcome = st.error ?: "ok", cores = cores, threads = r?.threads ?: Stacker.workerThreads(),
+                    heapMaxGb = Runtime.getRuntime().maxMemory() / 1e9, heapPeakGb = heapPeak.get() / 1e9, subsToDisk = r?.subsToDisk ?: 0,
+                    inputMb = inputBytes / 1e6, source = sharedFolder(sourcePaths), totalSeconds = wall / 1000.0, stageSeconds = stages,
+                    cpuPercent = cpu, width = r?.width ?: 0, height = r?.height ?: 0,
+                )
+            }
+            val perfDir = perfLogDir
+            withContext(Dispatchers.IO) { runCatching { app.fitsmate.core.PerfLog.append(perfDir, entry) }.onSuccess { logLine("Performance log: ${it.path}") } }
             return stack.result != null && stack.error == null
         }
     }

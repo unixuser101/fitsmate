@@ -949,6 +949,7 @@ fun StackLogWindow(state: AppState) {
                             java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(state.stackLogText()), null)
                             copied = true
                         }) { Text(if (copied) "Copied" else "Copy log") }
+                        TextButton(onClick = { state.openFolder(state.perfLogDir.also { it.mkdirs() }) }) { Text("Performance log") }
                         if (st.running) OutlinedButton(onClick = { state.cancel() }) { Text("Cancel stacking") }
                         Spacer(Modifier.weight(1f))
                         Text("Also saved next to the stack when you save it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
