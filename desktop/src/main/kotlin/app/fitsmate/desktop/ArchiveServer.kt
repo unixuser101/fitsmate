@@ -82,6 +82,13 @@ class ArchiveServer(private val app: AppState) {
         ex.responseHeaders.add("Cache-Control", "no-store")
         if (path == "/api/hello") return send(ex, 200, json("app" to "FitsMate", "build" to BuildInfo.BUILD, "archive" to (app.serverArchive != null)))
         if (path == "/login" && method == "POST") return login(ex)
+        // A link with the pass code in it (shown on the PC) logs in and is easy to bookmark.
+        if (path == "/" && query["key"] != null) {
+            val key = query["key"].orEmpty().trim()
+            if (!MessageDigest.isEqual(key.toByteArray(), app.serverKey.toByteArray())) return redirect(ex, "/?wrong=1")
+            setKeyCookie(ex, key)
+            return redirect(ex, "/")
+        }
         if (!authorised(ex)) {
             return if (path.startsWith("/api/")) send(ex, 401, json("error" to "Wrong or missing pass code. It is shown in FitsMate on the PC, under Star Archive server."))
             else sendHtml(ex, 200, loginPage(query["wrong"] != null))
@@ -98,6 +105,11 @@ class ArchiveServer(private val app: AppState) {
             path == "/api/file" -> archiveFile(ex, query["path"].orEmpty(), query["download"] != null)
             path == "/api/upload" -> upload(ex, method, query["path"].orEmpty())
             path == "/api/ingest" && method == "POST" -> send(ex, if (startFiling()) 202 else 409, status())
+            path == "/api/update" && method == "GET" -> send(ex, 200, updateInfo(check = query["check"] != null))
+            path == "/api/update" && method == "POST" -> {
+                val why = onMain { app.updateForServer() }
+                send(ex, if (why == null) 202 else 409, if (why == null) updateInfo(check = false) else json("error" to why))
+            }
             path == "/logout" -> { ex.responseHeaders.add("Set-Cookie", "$COOKIE=; Path=/; Max-Age=0"); redirect(ex, "/") }
             else -> send(ex, 404, json("error" to "Not found"))
         }
@@ -115,8 +127,26 @@ class ArchiveServer(private val app: AppState) {
         val form = parseQuery(ex.requestBody.readNBytes(4096).toString(Charsets.UTF_8))
         val key = form["key"].orEmpty().trim()
         if (!MessageDigest.isEqual(key.toByteArray(), app.serverKey.toByteArray())) return redirect(ex, "/?wrong=1")
-        ex.responseHeaders.add("Set-Cookie", "$COOKIE=${java.net.URLEncoder.encode(key, "UTF-8")}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict")
+        setKeyCookie(ex, key)
         redirect(ex, "/")
+    }
+
+    /**
+     * Remembers the pass code in the browser for a year. Lax, not Strict: a Strict cookie is not sent
+     * when the page is opened from a link in another app (a chat, Tailscale, the home screen on
+     * some phones), so the browser asked for the pass code again although it had it.
+     */
+    private fun setKeyCookie(ex: HttpExchange, key: String) {
+        ex.responseHeaders.add("Set-Cookie", "$COOKIE=${java.net.URLEncoder.encode(key, "UTF-8")}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")
+    }
+
+    /** This build, the newest one released, and the download while updating. */
+    private fun updateInfo(check: Boolean): JSONObject {
+        if (check) app.checkForUpdateNow()
+        return onMain {
+            JSONObject().put("build", BuildInfo.BUILD).put("latest", app.update ?: BuildInfo.BUILD)
+                .put("canUpdate", app.canSelfUpdate).put("updating", app.updating?.toDouble() ?: JSONObject.NULL)
+        }
     }
 
     // ---- Library and stacking ----
@@ -390,8 +420,18 @@ class ArchiveServer(private val app: AppState) {
 <title>FitsMate Star Archive</title><style>body{font-family:system-ui,sans-serif;background:#111418;color:#e6e6e6;display:flex;min-height:90vh;align-items:center;justify-content:center}
 form{background:#1c2128;padding:28px;border-radius:12px;max-width:340px}input{font-size:18px;padding:10px;width:100%;box-sizing:border-box;margin:12px 0;border-radius:8px;border:1px solid #444;background:#0d1014;color:#fff}
 button{font-size:16px;padding:10px 18px;border:0;border-radius:8px;background:#8ab4f8;color:#000}.e{color:#f28b82}</style></head><body>
-<form method="post" action="/login"><h2>FitsMate Star Archive</h2><p>Type the pass code shown in FitsMate on your PC, under Star Archive server.</p>
-${if (wrong) "<p class=\"e\">That pass code is not right.</p>" else ""}<input name="key" autocomplete="current-password" autofocus><button>Open</button></form></body></html>"""
+<form method="post" action="/login" id="f"><h2>FitsMate Star Archive</h2><p>Type the pass code shown in FitsMate on your PC, under Star Archive server. This browser remembers it.</p>
+${if (wrong) "<p class=\"e\">That pass code is not right.</p>" else ""}<input type="text" name="user" value="FitsMate" autocomplete="username" hidden>
+<input type="password" name="key" id="k" autocomplete="current-password" autofocus><button>Open</button></form>
+<script>
+// Kept here as well as in the cookie, so a browser that dropped the cookie logs straight back in.
+var f = document.getElementById('f'), k = document.getElementById('k');
+f.addEventListener('submit', function () { try { localStorage.fitsmateKey = k.value.trim(); } catch (e) {} });
+try {
+  if (${wrong}) localStorage.removeItem('fitsmateKey');
+  else if (localStorage.fitsmateKey) { k.value = localStorage.fitsmateKey; f.submit(); }
+} catch (e) {}
+</script></body></html>"""
 
     companion object {
         const val DEFAULT_PORT = 8642
