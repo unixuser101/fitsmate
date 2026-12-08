@@ -658,7 +658,12 @@ class AppState {
 
     /** Measures the set's unmeasured subs on every core, then flags at the current strictness. */
     /** How long checking a set's subs took, for the next stack's log and the performance log. */
-    data class CheckTiming(val seconds: Double, val analysed: Int, val fromEarlier: Int, val workers: Int)
+    data class CheckTiming(val seconds: Double, val analysed: Int, val fromEarlier: Int, val workers: Int,
+        val readMsPerSub: Double = 0.0, val measureMsPerSub: Double = 0.0, val readMb: Double = 0.0) {
+        /** e.g. "reading 310 ms per sub (13 MB/s), measuring 60 ms per sub" */
+        val split: String get() = if (analysed == 0) "" else
+            ", reading %.0f ms per sub (%.0f MB/s), measuring %.0f ms per sub".format(readMsPerSub, if (seconds > 0) readMb / seconds else 0.0, measureMsPerSub)
+    }
     private val checkTimings = java.util.concurrent.ConcurrentHashMap<String, CheckTiming>()
 
     /** Checks [session]'s subs; with [toLog], each sub's numbers and every sub left out (and why) go to the details log. */
@@ -690,6 +695,9 @@ class AppState {
         val found = java.util.concurrent.ConcurrentHashMap<String, FrameMetrics>()
         val doneCount = java.util.concurrent.atomic.AtomicInteger(done)
         val failedCount = java.util.concurrent.atomic.AtomicInteger()
+        val readNanos = java.util.concurrent.atomic.AtomicLong()
+        val measureNanos = java.util.concurrent.atomic.AtomicLong()
+        val readBytes = java.util.concurrent.atomic.AtomicLong()
         val problem = java.util.concurrent.atomic.AtomicReference<String?>(null)
         fun flush() {
             for (k in found.keys.toList()) found.remove(k)?.let { metrics[k] = it }
@@ -704,7 +712,13 @@ class AppState {
                         for (f in queue) {
                             try {
                                 val file = local(f)
-                                val m = FrameAnalyzer().analyze(file.inputStream().buffered(1 shl 16).use { Fits.readLuminance(it) })
+                                // Reading the file and measuring it are timed apart: a slow disk, or a virus
+                                // scanner checking each file on first open, shows up as read time.
+                                val t0 = System.nanoTime()
+                                val bytes = file.readBytes()
+                                val t1 = System.nanoTime()
+                                val m = FrameAnalyzer().analyze(Fits.readLuminance(bytes.inputStream()))
+                                readNanos.addAndGet(t1 - t0); measureNanos.addAndGet(System.nanoTime() - t1); readBytes.addAndGet(bytes.size.toLong())
                                 found[f.path] = m
                                 if (toLog) lines += "Sub ${number[f.path]} of ${frames.size} ${f.name}: ${m.stars} stars, FWHM %.2f, roundness %.2f, sky %.0f, noise %.1f".format(m.fwhm, m.roundness, m.background, m.noise)
                             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -724,7 +738,10 @@ class AppState {
         withContext(Dispatchers.Main) { flush() }
         failed = failedCount.get()
         firstProblem = problem.get()
-        checkTimings[session.path] = CheckTiming((System.currentTimeMillis() - started) / 1000.0, todo.size, frames.size - todo.size, workers)
+        checkTimings[session.path] = CheckTiming((System.currentTimeMillis() - started) / 1000.0, todo.size, frames.size - todo.size, workers,
+            readMsPerSub = if (todo.isNotEmpty()) readNanos.get() / 1e6 / todo.size else 0.0,
+            measureMsPerSub = if (todo.isNotEmpty()) measureNanos.get() / 1e6 / todo.size else 0.0,
+            readMb = readBytes.get() / 1e6)
         val r = reflag(session)
         if (toLog) {
             r?.let { logLine("Typical sub: FWHM %.2f, %.0f stars, roundness %.2f. Strictness: ${strictness.label}.".format(it.medianFwhm, it.medianStars, it.medianRoundness)) }
@@ -737,6 +754,7 @@ class AppState {
                 logLine("Sub ${number[f.path]} ${f.name}: left out, $why")
             }
             logLine("Kept ${frames.size - out} of ${frames.size} subs; $out left out." + if (failedCount.get() > 0) " ${failedCount.get()} could not be read." else "")
+            if (todo.isNotEmpty()) logLine("Reading the files took %.0f ms per sub, measuring them %.0f ms per sub (per thread).".format(readNanos.get() / 1e6 / todo.size, measureNanos.get() / 1e6 / todo.size))
         }
         withContext(Dispatchers.IO) { saveAnalysis(frames.map { it.path }) }
         val check = SetCheck(sequence(session).size, frames.size, frames.count { it.path in badFrames }, failed, firstProblem, r)
@@ -981,7 +999,7 @@ class AppState {
             // Checking the subs (which chose the ones above) happens before this log's clock starts.
             val checks = list.mapNotNull { checkTimings.remove(it.path) }
             if (checks.isNotEmpty()) stack = stack.copy(checkSeconds = checks.sumOf { it.seconds })
-            for (c in checks) logLine("Checking subs took %.1f s: %d measured on %d threads, %d from earlier analysis.".format(c.seconds, c.analysed, c.workers, c.fromEarlier))
+            for (c in checks) logLine("Checking subs took %.1f s: %d measured on %d threads, %d from earlier analysis".format(c.seconds, c.analysed, c.workers, c.fromEarlier) + c.split + ".")
             for (f in folders) logLine("Folder ${f.id}: ${f.frames.size} subs from ${f.sessions} session(s).")
             // For the performance log: when each stage started, the most memory in use, and CPU time.
             val marks = ArrayList<Pair<String, Long>>()
