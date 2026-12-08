@@ -256,6 +256,7 @@ fun main(args: Array<String>) {
                 while (state.badSubs?.checking == true) delay(300)
                 val badCount = state.badSubs?.count ?: -1
                 val badNames = state.badSubs?.bad?.flatMap { it.second }?.map { it.name }.orEmpty()
+                val badPaths = state.badSubs?.bad?.flatMap { it.second }?.map { it.path }.orEmpty().toSet()
                 println("BAD SUBS " + badCount + " " + badNames)
                 shot("library-19-bad-subs")
                 var badDeleted = true
@@ -265,7 +266,9 @@ fun main(args: Array<String>) {
                     val subsAfter = state.libraryTree.first { it.name == "M 45" }.subs
                     val nowTrashed = File(clean, "_trash").walkTopDown().filter { it.isFile }.map { it.name }.toSet()
                     println("BAD SUBS done: " + state.badSubs?.done + " subs " + subsBefore + " -> " + subsAfter)
-                    badDeleted = subsAfter == subsBefore - badCount && badNames.all { it in nowTrashed }
+                    // The same sub can be filed twice (counted once), so check the bad copies are gone rather than the count.
+                    val stillListed = state.libraryTree.flatMap { t -> t.scopes.flatMap { sc -> sc.nights.flatMap { n -> n.sets.flatMap { it.lightFrames.map { e -> e.path } } } } }.toSet()
+                    badDeleted = subsAfter <= subsBefore && badNames.all { it in nowTrashed } && badPaths.none { it in stillListed }
                 }
                 state.closeBadSubs()
                 val problems = listOfNotNull(
