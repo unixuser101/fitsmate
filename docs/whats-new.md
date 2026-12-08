@@ -7,6 +7,9 @@ This page groups the changes by feature, newest first, up to Build 79.
 
 ## Combine saved stacks and see their nights (Windows)
 
+- **Open in AstroWizard** for stacks whose subs are gone: each row under Earlier stacks has an
+  **AstroWizard** button, and an object with only earlier stacks (like M1) opens its newest one from the
+  object row.
 - **Stacked (n)** has a tick box on each stack and a **Combine N stacks** button that merges the ticked
   stacks into a new one in the Stacked folder. It warns when the ticked stacks share subs.
 - Each stack shows the nights (telescope and date, with the number of subs) it was made from, in

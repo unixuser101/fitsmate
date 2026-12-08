@@ -161,6 +161,7 @@ fun LibraryScreen(state: AppState) {
                                     Text("%.0f MB · %s".format(st.file.length() / 1e6,
                                         java.time.Instant.ofEpochMilli(st.file.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()),
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    TextButton(onClick = { state.sendToAstroWizard(st.file) }) { Text("AstroWizard") }
                                 }
                             }
                         }
@@ -604,7 +605,8 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                 ).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                 if (t.finals.isNotEmpty()) Text("Final: ${t.finals.size} version(s)" + (if (t.signed.isNotEmpty()) ", ${t.signed.size} signed" else "") +
                     " · newest ${t.finals.first().name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                if (latest == null) Text("No stack yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (latest == null && t.stacks.isNotEmpty()) Text("Newest earlier stack: ${t.stacks.maxBy { it.file.lastModified() }.file.name}", style = MaterialTheme.typography.bodySmall)
+                else if (latest == null) Text("No stack yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else {
                     Text("Stack: ${latest.file.name} · ${latest.savedAt.toLocalDate()}" + (if (outputs.size > 1) " (+${outputs.size - 1} older)" else ""),
                         style = MaterialTheme.typography.bodySmall)
@@ -612,7 +614,9 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                if (latest != null) Button(onClick = { state.sendToAstroWizard(latest.file) }) { Text("Open in AstroWizard") }
+                // Objects with no FitsMate stack (e.g. subs lost, only old stacks kept) open their newest earlier stack.
+                val toOpen = latest?.file ?: remember(t, t.stacks) { state.stacksOf(t).firstOrNull() }
+                if (toOpen != null) Button(onClick = { state.sendToAstroWizard(toOpen) }) { Text("Open in AstroWizard") }
                 Row {
                     val nStacks = remember(t, state.libraryOutputs[t.name]) { state.stacksOf(t).size }
                     TextButton(onClick = { state.showingStacks = t }) { Text("Stacked ($nStacks)") }
