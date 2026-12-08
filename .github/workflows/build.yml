@@ -103,6 +103,10 @@ jobs:
         run: |
           set -o pipefail
           xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demoServer --stacktrace | tee -a demo.log
+      - name: Star Archive backup (full, differential, restore)
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demoBackup --stacktrace | tee -a demo.log
       - name: Collect screenshots
         run: |
           mkdir shots

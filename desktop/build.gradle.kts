@@ -103,3 +103,10 @@ tasks.register<JavaExec>("demoServer") {
     mainClass.set("app.fitsmate.desktop.DemoServerKt")
     args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path)
 }
+
+// Star Archive backup: full, differential, restore, and the backup panel.
+tasks.register<JavaExec>("demoBackup") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("app.fitsmate.desktop.DemoBackupKt")
+    args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path)
+}

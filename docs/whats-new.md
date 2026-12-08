@@ -5,6 +5,16 @@ This page groups the changes by feature, newest first, up to Build 79.
 
 [Back to the README](../README.md)
 
+## Star Archive backup (Windows)
+
+- **Star Archive backup** on the first screen copies the archive to an external drive, a network share
+  or Google Drive (through Google Drive for desktop's My Drive folder).
+- The first backup is a full copy; after that **differential** backups copy only what is new or changed
+  since the full backup. **Back up changes every day at 02:00** runs it daily, and **Also when FitsMate is
+  closed** adds a Windows Task Scheduler task for it.
+- Old sets are pruned (keep 2 full and 7 differentials by default), an interrupted full backup carries
+  on, and **Restore…** rebuilds the archive from any set into an empty folder.
+
 ## Combine saved stacks and see their nights (Windows)
 
 - **Open in AstroWizard** for stacks whose subs are gone: each row under Earlier stacks has an
