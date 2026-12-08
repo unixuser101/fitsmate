@@ -74,6 +74,7 @@ fun LibraryScreen(state: AppState) {
     }
     Page("Library", state, actions = {
         if (state.server.running) Text("Server on, port ${state.serverPort}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
+        TextButton(onClick = { state.showTools = true; state.disconnect() }) { Text("Other tools…") }
         TextButton(onClick = { state.openLibrary() }) { Text("Refresh") }
     }) { mod ->
         Column(mod.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

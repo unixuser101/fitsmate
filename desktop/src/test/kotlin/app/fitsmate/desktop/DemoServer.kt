@@ -103,6 +103,12 @@ private suspend fun serverChecks(state: AppState, archive: File, subs: List<File
         check(wrong.statusCode() == 303 && wrong.headers().firstValue("Location").orElse("").contains("wrong"), "a wrong pass code is refused")
         val right = call("POST", "/login", HttpRequest.BodyPublishers.ofString("key=$key"), withKey = false, type = "application/x-www-form-urlencoded")
         check(right.headers().firstValue("Set-Cookie").orElse("").startsWith(ArchiveServer.COOKIE + "="), "the right pass code sets the cookie")
+    check(right.headers().firstValue("Set-Cookie").orElse("").contains("SameSite=Lax"), "the cookie is still sent when the page is opened from another app")
+    val link = call("GET", "/?key=$key", withKey = false)
+    check(link.statusCode() == 303 && link.headers().firstValue("Set-Cookie").orElse("").startsWith(ArchiveServer.COOKIE + "="), "a link with the pass code logs in")
+    check(call("GET", "/", withKey = false).let { "localStorage" in String(it.body()) && "current-password" in String(it.body()) }, "the login page remembers the pass code")
+    val upd = call("GET", "/api/update").json()
+    check(upd.getInt("build") == BuildInfo.BUILD && upd.has("latest"), "the phone can see the PC's build")
         check(call("GET", "/").let { "FitsMate Star Archive" in String(it.body()) && "api/library" in String(it.body()) }, "the web page loads")
 
         val lib1 = call("GET", "/api/library").json()

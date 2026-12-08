@@ -56,6 +56,7 @@
   <div class="path" id="path"></div>
 </header>
 <main>
+  <div id="update"></div>
   <div id="status"></div>
   <details class="upload">
     <summary>Upload subs from this device</summary>
@@ -260,6 +261,37 @@ $('upGo').onclick = async () => {
 // In the FitsMate phone app, subs are sent from the telescope screens instead.
 if (/FitsMateApp/.test(navigator.userAgent)) document.querySelector('details.upload').outerHTML =
   '<p class="dim" style="font-size:13px">To add subs: go back, connect your telescope (or open a phone or USB folder), select nights and choose Star Archive on PC.</p>';
+// FitsMate on the PC can update itself from here: it downloads the new build, restarts, and this page reconnects.
+async function checkUpdate(fresh) {
+  let u;
+  try { u = await api('/api/update' + (fresh ? '?check=1' : '')); } catch (e) { return; }
+  const box = $('update');
+  if (u.updating != null) { box.innerHTML = '<div class="banner busy">Updating FitsMate on the PC to build ' + u.latest + '… ' + Math.round(u.updating * 100) + '%</div>'; setTimeout(() => checkUpdate(false), 1500); return; }
+  if (u.latest > u.build) {
+    box.innerHTML = '<div class="banner busy"><b>FitsMate build ' + u.latest + ' is out</b> (the PC has ' + u.build + ').' +
+      (u.canUpdate ? '<div style="margin-top:8px"><button class="primary" id="updateGo">Update the PC now</button></div><div class="dim" style="font-size:12px;margin-top:6px">FitsMate on the PC closes, installs it and starts again, with the server on. Takes about a minute.</div>'
+                   : '<div class="dim">Update it on the PC.</div>') + '</div>';
+    const b = $('updateGo');
+    if (b) b.onclick = async () => {
+      b.disabled = true;
+      const r = await api('/api/update', { method: 'POST' }).catch(e => ({ error: e.message, _status: 0 }));
+      if (r._status !== 202) { box.innerHTML = '<div class="banner err">' + esc(r.error || 'Could not start the update.') + '</div>'; return; }
+      waitForRestart(u.build, u.latest);
+    };
+  } else box.innerHTML = '';
+}
+async function waitForRestart(from, to) {
+  const box = $('update');
+  for (let i = 0; i < 150; i++) {
+    let h = null;
+    try { const r = await fetch('/api/hello', { cache: 'no-store' }); if (r.ok) h = await r.json(); } catch (e) {}
+    if (h && h.build > from) { box.innerHTML = '<div class="banner ok">FitsMate on the PC is now build ' + h.build + '.</div>'; setTimeout(() => location.reload(), 1500); return; }
+    box.innerHTML = '<div class="banner busy">' + (h ? 'Downloading build ' + to + ' on the PC…' : 'FitsMate on the PC is restarting with build ' + to + '…') + '</div>';
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  box.innerHTML = '<div class="banner err">FitsMate on the PC has not come back yet. Check the PC.</div>';
+}
+checkUpdate(true);
 loadLibrary();
 pollStatus();
 </script>

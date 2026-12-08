@@ -27,6 +27,11 @@ This page groups the changes by feature, newest first, up to Build 79.
   **Star Archive on PC**. The PC files them as `Object\Scope\Date\lights` with their darks, as
   Ingest new subs does. Files already sent are skipped, so an interrupted upload can be started again.
 - Works on home WiFi, and from anywhere over Tailscale (use the PC's Tailscale address).
+- **Update the PC from the phone or a browser**: when a new build is out, the archive page offers
+  **Update the PC now**; FitsMate on the PC installs it, restarts with the server on, and the page reconnects.
+- **The browser remembers the pass code**, and the PC shows a link with the pass code in it to bookmark.
+- **A simpler first screen on Windows**: just Open Library and the Star Archive server. Telescopes,
+  folders, FITS files and Combine are under **Other tools…** in the Library.
 
 ## Star Archive and the Library (Windows)
 
