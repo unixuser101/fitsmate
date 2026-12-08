@@ -86,6 +86,7 @@ fun LibraryScreen(state: AppState) {
                         else -> "Stack ${picked.size} objects"
                     })
                 }
+                OutlinedButton(onClick = { state.stackLibrarySelection(comet = true) }, enabled = picked.any { (_, sets) -> sets.sumOf { it.lightFrames.size } >= 3 } && !state.batchRunning) { Text("☄ Stack comet") }
                 if (state.librarySelected.isNotEmpty()) TextButton(onClick = { state.librarySelected = emptySet() }) { Text("Clear") }
                 Spacer(Modifier.weight(1f))
                 OutlinedButton(onClick = {

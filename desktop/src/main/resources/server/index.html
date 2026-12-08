@@ -72,6 +72,7 @@
 <footer class="bar">
   <span class="sel" id="sel">Tick nights to stack.</span>
   <button id="clear">Clear</button>
+  <button id="stackComet" disabled title="Finds the comet, stacks on the stars and on the comet, and puts the sharp comet on the sharp stars">☄ Stack comet</button>
   <button class="primary" id="stack" disabled>Stack</button>
 </footer>
 <div class="viewer" id="viewer"><img id="viewImg" alt=""><div class="cap" id="viewCap"></div><button id="viewClose">Close</button></div>
@@ -160,6 +161,7 @@ function updateBar() {
     ? [nights ? nights + ' night(s), ' + subs + ' subs' : '', stacks ? stacks + ' earlier stack(s)' : ''].filter(Boolean).join(' + ')
     : 'Tick nights to stack.';
   $('stack').disabled = stacking || (subs < 2 && stacks < 2);
+  $('stackComet').disabled = stacking || subs < 3;
 }
 
 $('list').addEventListener('click', e => {
@@ -180,13 +182,15 @@ $('refresh').onclick = async () => { $('list').innerHTML = '<p class="dim">Readi
 $('nightBtn').onclick = () => { document.body.classList.toggle('night'); localStorage.night = document.body.classList.contains('night') ? '1' : ''; };
 if (localStorage.night) document.body.classList.add('night');
 
-$('stack').onclick = async () => {
+async function startStack(comet) {
   try {
-    const r = await api('/api/stack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [...selected] }) });
+    const r = await api('/api/stack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [...selected], comet }) });
     if (r._status === 409) alertBanner(r.error || 'A stack is already running.');
     else { selected.clear(); stacking = true; render(); pollStatus(); }
   } catch (e) { alertBanner(e.message); }
-};
+}
+$('stack').onclick = () => startStack(false);
+$('stackComet').onclick = () => startStack(true);
 
 let note = '';
 function alertBanner(msg) { note = msg; pollStatus(); }
