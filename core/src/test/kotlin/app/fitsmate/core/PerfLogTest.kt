@@ -12,7 +12,7 @@ class PerfLogTest {
         totalSeconds = 60.0,
         stageSeconds = mapOf("Calibrating" to 20.0, "Matching stars" to 1.0, "Joining groups" to 0.5, "Aligning and matching brightness" to 10.0,
             "Comparing methods" to 1.0, "Combining 600 subs (red, green, blue)" to 15.0, "Following the comet" to 3.0, "Comet stack without stars (red, green, blue)" to 4.0, "Done" to 0.1),
-        cpuPercent = 55.5, width = 566, height = 980,
+        cpuPercent = 55.5, width = 566, height = 980, checkSeconds = 42.0, checkedSubs = 515,
     )
 
     @Test fun oneLinePerRunUnderOneHeader() {
@@ -32,6 +32,8 @@ class PerfLogTest {
         assertEquals("7.0", v("comet_s"))
         assertEquals("0.1", v("other_s"))
         assertEquals("120.0", v("read_mb_per_s"))
+        assertEquals("42.0", v("check_s"))
+        assertEquals("515", v("checked_subs"))
         assertTrue(lines[2].contains("\"M 31, core\""))
     }
 }
