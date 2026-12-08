@@ -57,6 +57,9 @@ fun isInStacksFolder(path: String): Boolean {
 /** True when a folder above the file in [path] is a Final folder ([FINAL_FOLDER_NAMES]). */
 fun isInFinalFolder(path: String): Boolean = folderNames(path).any { it in FINAL_FOLDER_NAMES }
 
+/** Inside the archive's `_trash` folder, where FitsMate puts deleted files when there is no Recycle Bin. */
+fun isInTrash(path: String): Boolean = folderNames(path).any { it == "_trash" }
+
 /** An AstroWizard edit step (`*_AW3_*`): an edit, not a stack. */
 fun isEditStep(path: String): Boolean = EDIT_STEP.containsMatchIn(path.substringAfterLast('/'))
 
@@ -67,7 +70,7 @@ fun isEditStep(path: String): Boolean = EDIT_STEP.containsMatchIn(path.substring
  * sub the DWARF marked as failed (`failed_*`).
  */
 fun isNotRawSub(path: String): Boolean {
-    if (isInStacksFolder(path) || isInFinalFolder(path)) return true
+    if (isInStacksFolder(path) || isInFinalFolder(path) || isInTrash(path)) return true
     return nameSaysNotRawSub(path)
 }
 

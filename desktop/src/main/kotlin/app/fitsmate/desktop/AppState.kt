@@ -1268,6 +1268,97 @@ class AppState {
         (t.stacks.map { it.file } + libraryOutputs[t.name].orEmpty().map { it.file }).filter { it.isFile }
             .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }.sortedByDescending { it.lastModified() }
 
+    // ---- Deleting: old stacks and bad subs, to the Recycle Bin ----
+
+    /**
+     * Moves [files] to the Recycle Bin. Where there is none, they go to `_trash\<time>\…` in the
+     * archive instead (a folder the Library skips), so nothing is lost by mistake. Returns how
+     * many went to the Recycle Bin, how many to `_trash`, and the first problem.
+     */
+    private fun trash(files: List<File>): Triple<Int, Int, String?> {
+        val root = (libraryRoot ?: archiveSource)?.absoluteFile
+        val desktop = runCatching { java.awt.Desktop.getDesktop().takeIf { it.isSupported(java.awt.Desktop.Action.MOVE_TO_TRASH) } }.getOrNull()
+        val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+        var bin = 0; var folder = 0; var problem: String? = null
+        for (f in files.filter { it.exists() }) {
+            if (desktop != null && runCatching { desktop.moveToTrash(f) }.getOrDefault(false)) { bin++; continue }
+            val rel = root?.let { r -> runCatching { f.absoluteFile.relativeTo(r).path }.getOrNull()?.takeIf { !it.startsWith("..") } } ?: f.name
+            val to = File(File(root ?: f.parentFile, "_trash" + File.separator + stamp), rel)
+            try { to.parentFile.mkdirs(); java.nio.file.Files.move(f.toPath(), to.toPath()); folder++ }
+            catch (e: Exception) { if (problem == null) problem = "${f.name}: ${e.message ?: e}" }
+        }
+        return Triple(bin, folder, problem)
+    }
+
+    private fun trashedText(bin: Int, folder: Int, what: String) = when {
+        folder == 0 -> "Moved $bin $what to the Recycle Bin."
+        bin == 0 -> "Moved $folder $what to the _trash folder in the archive."
+        else -> "Moved $bin $what to the Recycle Bin and $folder to the _trash folder in the archive."
+    }
+
+    /** A stack and the files FitsMate saved with it (JPG, log, sources). */
+    fun stackFamily(f: File): List<File> {
+        val base = f.name.substringBeforeLast('.')
+        return listOf(f, File(f.parentFile, "$base.jpg"), File(f.parentFile, "${base}_log.txt"), app.fitsmate.core.StackSources.fileFor(f)).filter { it.exists() }
+    }
+
+    /** Moves a stack (and its JPG, log and sources) to the Recycle Bin, then refreshes the Library. */
+    fun deleteStack(f: File) = task {
+        val (bin, folder, problem) = io { trash(stackFamily(f)) }
+        notice = trashedText(bin, folder, "files of ${f.name}") + (problem?.let { " Not moved: $it" } ?: "")
+        thumbnails.clear()
+        val shown = showingStacks?.name
+        openLibrary().join()
+        showingStacks = shown?.let { n -> libraryTree.firstOrNull { it.name == n } }
+    }
+
+    data class BadSubsJob(
+        val target: String,
+        val sets: List<Session>,
+        val checking: Boolean = true,
+        /** Each set with its subs marked bad (by the check, or by hand). */
+        val bad: List<Pair<Session, List<RemoteEntry>>> = emptyList(),
+        val deleting: Boolean = false,
+        val done: String? = null,
+    ) {
+        val count: Int get() = bad.sumOf { it.second.size }
+    }
+
+    var badSubs by mutableStateOf<BadSubsJob?>(null)
+
+    /** Checks every night of [t] for bad subs (saved results are reused) and lists the ones marked bad. Deletes nothing. */
+    fun checkBadSubs(t: app.fitsmate.core.LibraryTree.Target) {
+        val sets = t.scopes.flatMap { s -> s.nights.flatMap { it.sets } }
+        if (sets.isEmpty()) return
+        badSubs = BadSubsJob(t.name, sets)
+        scope.launch {
+            try {
+                sets.forEachIndexed { k, s -> analysingSet = (k + 1) to sets.size; if (s.lightFrames.size >= 2) measure(s) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { error = e.message ?: e.toString() }
+            finally { analysing = null; analysingSet = null }
+            badSubs = badSubs?.copy(checking = false, bad = sets.map { s -> s to s.lightFrames.filter { it.path in badFrames }.sortedBy { it.name } }.filter { it.second.isNotEmpty() })
+        }
+    }
+
+    fun closeBadSubs() { if (badSubs?.deleting != true) badSubs = null }
+
+    /** Moves the listed bad subs to the Recycle Bin (or `_trash`), then refreshes the Library. */
+    fun deleteBadSubs() {
+        val job = badSubs ?: return
+        if (job.checking || job.deleting || job.count == 0) return
+        val c = client as? FileScopeClient ?: return
+        badSubs = job.copy(deleting = true)
+        scope.launch {
+            val entries = job.bad.flatMap { it.second }
+            val (bin, folder, problem) = io { trash(entries.map { c.fileOf(it.path) }) }
+            val gone = entries.filter { !c.fileOf(it.path).exists() }.map { it.path }.toSet()
+            setBad(badFrames - gone)
+            runCatching { rescan() }
+            openLibrary().join()
+            badSubs = badSubs?.copy(deleting = false, done = trashedText(bin, folder, "bad subs") + (problem?.let { " Not moved: $it" } ?: ""))
+        }
+    }
+
     // ---- Archive check: subs in the wrong object or telescope folder ----
 
     data class ArchiveCheckJob(

@@ -143,6 +143,14 @@ an object's row lists all its stacks with the date each was made and what it was
 **Show files** lists every source file by folder. Stacks made before Build 96 or by other apps say
 "not recorded".
 
+### Deleting old stacks and bad subs
+
+In **Stacked (n)**, the 🗑 beside a stack moves it, with its JPG, log and sources file, to the
+Recycle Bin after you confirm. **Bad subs…** on an object's row checks all its nights (saved results
+are reused), lists the subs marked bad by night, and after you confirm moves them to the Recycle Bin.
+Where there is no Recycle Bin, deleted files go to a `_trash` folder in the archive instead, which the
+Library ignores. Only the archive's copy is removed: originals elsewhere (your old Star Data) stay.
+
 ### Check archive
 
 **Check archive…** reads the header of every sub in `Object\Scope\Date\lights` (and darks, flats,
