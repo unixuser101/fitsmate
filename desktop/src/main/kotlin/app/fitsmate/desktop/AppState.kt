@@ -93,6 +93,9 @@ data class StackJob(
     val sources: List<app.fitsmate.core.StackSources.Source> = emptyList(),
     /** For a comet stack, which of its images the preview shows. */
     val cometView: AppState.CometView = AppState.CometView.COMBINED,
+    /** The live view while stacking: the sub being prepared, then the stack as it grows. */
+    val live: ImageBitmap? = null,
+    val liveCaption: String? = null,
 )
 
 /** Everything the window shows, and the work behind it. Runs work off the UI thread. */
@@ -790,10 +793,32 @@ class AppState {
 
     fun removeStackFolder(id: String) { stackFolders = stackFolders.filter { it.id != id } }
 
-    private fun input(e: RemoteEntry, dark: Stacker.Input?): Stacker.Input = Stacker.Input(e.name, dark) { block ->
+    private fun input(e: RemoteEntry, dark: Stacker.Input?): Stacker.Input = Stacker.Input(e.name, dark,
+        local = client is FileScopeClient || cacheFile(e).let { it.isFile && it.length() == e.size }) { block ->
         val f = (client as? FileScopeClient)?.fileOf(e.path) ?: cacheFile(e).takeIf { it.isFile && it.length() == e.size }
         if (f != null) f.inputStream().buffered(1 shl 16).use(block)
         else runBlocking { lock.withLock { client!!.also { it.ensureAlive() }.read(e.path) { block(it) } } }
+    }
+
+    /** The live view as a JPG, for the phone's Star Archive page; [liveVersion] changes with each new one. */
+    @Volatile var liveJpeg: ByteArray? = null
+        private set
+    @Volatile var liveVersion: Long = 0
+        private set
+    @Volatile var liveCaptionNow: String? = null
+        private set
+
+    /** Called from the stacking threads about once a second. */
+    private fun showLive(lp: Stacker.LivePreview) {
+        val bitmap = argbToImage(lp.argb, lp.width, lp.height)
+        runCatching {
+            val img = java.awt.image.BufferedImage(lp.width, lp.height, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            img.setRGB(0, 0, lp.width, lp.height, lp.argb, 0, lp.width)
+            val out = java.io.ByteArrayOutputStream()
+            javax.imageio.ImageIO.write(img, "jpg", out)
+            liveJpeg = out.toByteArray(); liveCaptionNow = lp.caption; liveVersion = System.currentTimeMillis()
+        }
+        scope.launch { if (stack.running) stack = stack.copy(live = bitmap, liveCaption = lp.caption) }
     }
 
     /** What the last stack did, line by line, for the stacking window and the saved log. */
@@ -861,6 +886,7 @@ class AppState {
         run {
             val now = System.currentTimeMillis()
             stack = StackJob(running = true, nights = list.size + folders.sumOf { it.sessions }, startedAt = now, stageStartedAt = now)
+            liveJpeg = null; liveCaptionNow = null
             stackLog.clear()
             if (showWindow) showStackLog = true
             logLine("FitsMate build ${BuildInfo.BUILD}, ${System.getProperty("os.name")}. ${if (files.isEmpty()) "Target" else "Combining stacked images:"} $title." + if (comet) " Comet mode." else "")
@@ -871,7 +897,7 @@ class AppState {
                 val inputs = ArrayList<Stacker.Input>()
                 val sources = ArrayList<app.fitsmate.core.StackSources.Source>()
                 fun where(e: RemoteEntry, c: ScopeClient? = client) = (c as? FileScopeClient)?.fileOf(e.path)?.absolutePath ?: (sourceName + e.path)
-                for (f in files) { inputs += Stacker.Input(f.name) { b -> f.inputStream().buffered(1 shl 16).use(b) }; sources += app.fitsmate.core.StackSources.Source(f.absolutePath, f.length(), app.fitsmate.core.StackSources.STACK, true) }
+                for (f in files) { inputs += Stacker.Input(f.name, local = true) { b -> f.inputStream().buffered(1 shl 16).use(b) }; sources += app.fitsmate.core.StackSources.Source(f.absolutePath, f.length(), app.fitsmate.core.StackSources.STACK, true) }
                 val darkNames = ArrayList<String>()
                 for (s in list) {
                     val d = runCatching { matchDark(s) }.getOrNull()
@@ -884,8 +910,8 @@ class AppState {
                 for (f in folders) {
                     val darkInputs = HashMap<String, Stacker.Input>()
                     for ((e, d) in f.frames) {
-                        val di = d?.let { dk -> darkNames += dk.name; darkInputs.getOrPut(dk.path) { sources += app.fitsmate.core.StackSources.Source(where(dk, f.client), dk.size, app.fitsmate.core.StackSources.DARK, true); Stacker.Input(dk.name) { b -> f.client.read(dk.path) { b(it) } } } }
-                        inputs += Stacker.Input(e.name, di) { b -> f.client.read(e.path) { b(it) } }
+                        val di = d?.let { dk -> darkNames += dk.name; darkInputs.getOrPut(dk.path) { sources += app.fitsmate.core.StackSources.Source(where(dk, f.client), dk.size, app.fitsmate.core.StackSources.DARK, true); Stacker.Input(dk.name, local = f.client is FileScopeClient) { b -> f.client.read(dk.path) { b(it) } } } }
+                        inputs += Stacker.Input(e.name, di, local = f.client is FileScopeClient) { b -> f.client.read(e.path) { b(it) } }
                         sources += app.fitsmate.core.StackSources.Source(where(e, f.client), e.size, app.fitsmate.core.StackSources.SUB, true)
                     }
                 }
@@ -899,13 +925,16 @@ class AppState {
                             stack = stack.copy(progress = p)
                         } },
                         isCancelled = { cancelFlag },
-                        log = { line -> scope.launch { logLine(line) } })
+                        log = { line -> scope.launch { logLine(line) } },
+                        onPreview = { lp -> showLive(lp) })
                 }
                 val argb = withContext(Dispatchers.Default) { result.preview() }
                 val auto = withContext(Dispatchers.Default) { result.autoCrop() }
                 logLine("Auto crop: " + (auto?.let { "${it.w}×${it.h} at ${it.x},${it.y}" } ?: "none"))
                 stack = stack.copy(sources = app.fitsmate.core.StackSources.markSkipped(stack.sources, result.skipped))
-                stack = stack.copy(running = false, result = result, previewArgb = argb, preview = argbToImage(argb, result.width, result.height), crop = auto, autoCrop = auto)
+                val finalImage = argbToImage(argb, result.width, result.height)
+                stack = stack.copy(running = false, result = result, previewArgb = argb, preview = finalImage, crop = auto, autoCrop = auto,
+                    live = finalImage, liveCaption = "Finished: ${result.stacked} subs stacked")
                 logLine("Finished.")
             } catch (e: InterruptedException) {
                 stack = stack.copy(running = false, error = "Stacking cancelled.")

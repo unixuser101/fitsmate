@@ -127,6 +127,23 @@ class StackerTest {
         Pose(r.nextDouble(-6.0, 6.0), r.nextDouble(-6.0, 6.0), Math.toRadians(i * 0.15), trail = i == 5)
     }
 
+    /** Several subs at once, in memory or on disk, must give exactly the one-at-a-time stack, and show it growing. */
+    @Test fun parallelAndInMemoryMatchSerialOnDisk() {
+        val frames = inputs(sky, singlePoses)
+        val serial = Stacker(Files.createTempDirectory("stack1").toFile()).stack(frames, Stacker.Options(method = RejectMethod.WINSORIZED, threads = 1, memoryBudget = 0))
+        val previews = java.util.Collections.synchronizedList(ArrayList<Stacker.LivePreview>())
+        val parallel = Stacker(Files.createTempDirectory("stack4").toFile()).stack(frames, Stacker.Options(method = RejectMethod.WINSORIZED, threads = 4),
+            onPreview = { previews += it })
+        assertEquals(serial.width, parallel.width); assertEquals(serial.height, parallel.height)
+        assertEquals(serial.reference, parallel.reference)
+        for (c in serial.channels.indices) assertTrue(serial.channels[c].contentEquals(parallel.channels[c]), "channel $c differs")
+        assertTrue(previews.isNotEmpty(), "no live preview")
+        val last = previews.last()
+        assertEquals(20, last.added)
+        assertEquals(last.width * last.height, last.argb.size)
+        assertTrue(last.argb.any { it and 0xFFFFFF != 0 }, "live preview is black")
+    }
+
     @Test fun stacksWithEachMethod() {
         val dir = Files.createTempDirectory("stack").toFile()
         val frames = inputs(sky, singlePoses)

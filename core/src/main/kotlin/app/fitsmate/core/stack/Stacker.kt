@@ -25,7 +25,13 @@ import kotlin.math.sqrt
 class Stacker(private val workDir: File) {
 
     /** A frame to stack, with the dark that suits it (frames from different nights can differ). */
-    class Input(val name: String, val dark: Input? = null, val read: ((InputStream) -> Unit) -> Unit)
+    class Input(
+        val name: String,
+        val dark: Input? = null,
+        /** True when [read] opens a file on this computer, so several can be read at once. */
+        val local: Boolean = false,
+        val read: ((InputStream) -> Unit) -> Unit,
+    )
 
     data class Options(
         val method: RejectMethod = RejectMethod.AUTO,
@@ -44,7 +50,35 @@ class Stacker(private val workDir: File) {
          * with the stars removed, and put the sharp comet back on the sharp stars.
          */
         val comet: Boolean = false,
+        /** Subs worked on at once; 0 picks from the cores and memory. */
+        val threads: Int = 0,
+        /** Bytes of subs kept in memory between passes (the rest go to [workDir]); null: 40 % of the heap. */
+        val memoryBudget: Long? = null,
     )
+
+    /**
+     * What the stack looks like so far, for a live view: the sub being prepared while subs are
+     * calibrated, then the running average as each aligned sub is added. [argb] is [width]×[height],
+     * scaled down for display.
+     */
+    class LivePreview(val width: Int, val height: Int, val argb: IntArray, val caption: String, val added: Int, val total: Int) {
+        companion object {
+            /** Longest side of a live preview, so drawing it never slows the stack. */
+            const val MAX_SIDE = 1200
+
+            fun of(planes: List<FloatArray>, w: Int, h: Int, caption: String, added: Int, total: Int): LivePreview {
+                val step = maxOf(1, (maxOf(w, h) + MAX_SIDE - 1) / MAX_SIDE)
+                val ow = w / step; val oh = h / step
+                val small = planes.map { p -> FloatArray(ow * oh) { i -> p[(i / ow) * step * w + (i % ow) * step] } }
+                val s = small.map { Fits.autoStretch(it) }
+                val argb = IntArray(ow * oh) { i ->
+                    val r = s[0][i]; val g = s.getOrElse(1) { s[0] }[i]; val b = s.getOrElse(2) { s[0] }[i]
+                    (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                }
+                return LivePreview(ow, oh, argb, caption, added, total)
+            }
+        }
+    }
 
     /** [done] of [total] steps of [stage]; [percent] when the steps are not frames (show 43%, not 3297 of 7668). */
     data class Progress(val stage: String, val done: Int, val total: Int, val percent: Boolean = false, val item: String? = null) {
@@ -145,10 +179,10 @@ class Stacker(private val workDir: File) {
         })
     }
 
-    private class Prepared(val index: Int, val name: String, val file: File, val w: Int, val h: Int, val stars: List<FrameAnalyzer.Star>, val header: FitsHeader, val noise: Double)
+    private class Prepared(val index: Int, val name: String, val spill: Spill, val w: Int, val h: Int, val stars: List<FrameAnalyzer.Star>, val header: FitsHeader, val noise: Double)
 
     /** An aligned frame's footprint on the canvas; its file holds only that box. */
-    private class Placed(val file: File, val x0: Int, val y0: Int, val w: Int, val h: Int)
+    private class Placed(val spill: Spill, val x0: Int, val y0: Int, val w: Int, val h: Int)
 
     private class Group(val ref: Prepared) {
         val members = ArrayList<Pair<Prepared, Transform>>()
@@ -161,6 +195,8 @@ class Stacker(private val workDir: File) {
         isCancelled: () -> Boolean = { false },
         /** A line for the stacking log: what was done to which file, and why any were left out. */
         log: (String) -> Unit = {},
+        /** The stack so far, about once a second, for a live view. Called from worker threads. */
+        onPreview: ((LivePreview) -> Unit)? = null,
     ): Result {
         require(frames.size >= 2) { "Need at least 2 frames to stack" }
         val rt = Runtime.getRuntime()
@@ -170,46 +206,76 @@ class Stacker(private val workDir: File) {
         val skipped = ArrayList<String>()
         fun checkCancel() { if (isCancelled()) { workDir.listFiles()?.forEach { it.delete() }; throw InterruptedException("Stacking cancelled") } }
 
+        val readLock = Any()
         val darks = HashMap<Input, Fits.Image?>()
         fun darkFor(f: Input): Fits.Image? {
             val d = f.dark ?: options.dark ?: return null
-            return darks.getOrPut(d) { runCatching { var img: Fits.Image? = null; d.read { img = Fits.readImage(it) }; img }.getOrNull() }
+            return darks.getOrPut(d) {
+                runCatching {
+                    var img: Fits.Image? = null
+                    if (d.local) d.read { img = Fits.readImage(it) } else synchronized(readLock) { d.read { img = Fits.readImage(it) } }
+                    img
+                }.getOrNull()
+            }
         }
 
-        // Pass 1: calibrate, debayer, find stars, spill to disk. Frames can differ in size when
-        // they come from different telescopes.
-        var channels = 0
-        val prepared = ArrayList<Prepared>()
-        val analyzer = FrameAnalyzer()
-        frames.forEachIndexed { idx, f ->
-            checkCancel()
-            onProgress(Progress("Calibrating", idx, frames.size, item = f.name))
+        // Pass 1: calibrate, debayer, find stars, keep in memory (or spill to disk). Several subs
+        // at once: each one is independent, and one at a time leaves most cores idle while the
+        // next file is read. Frames can differ in size when they come from different telescopes.
+        val threads = workerThreads(options)
+        val store = SpillStore(workDir, options.memoryBudget ?: SpillStore.defaultBudget())
+        log("Working on $threads subs at a time; up to %.1f GB of subs kept in memory.".format((options.memoryBudget ?: SpillStore.defaultBudget()) / 1e9))
+        val started = java.util.concurrent.atomic.AtomicInteger()
+        val lastShown = AtomicLong()
+        class Calibrated(val prepared: Prepared?, val planes: Int, val skip: String?, val line: String)
+        val calibrated = parallelMap(frames, threads, isCancelled) { idx, f ->
+            onProgress(Progress("Calibrating", started.getAndIncrement(), frames.size, item = f.name))
             try {
                 var img: Fits.Image? = null
-                f.read { img = Fits.readImage(it) }
+                // Files on this computer are read side by side; a telescope or network share one at a time.
+                if (f.local) f.read { img = Fits.readImage(it) } else synchronized(readLock) { f.read { img = Fits.readImage(it) } }
                 val im = img ?: throw IOException("unreadable")
-                val d = darkFor(f)
+                val d = synchronized(darks) { darkFor(f) }
                 val darkOk = d != null && d.width == im.width && d.height == im.height && d.planes.size == im.planes.size
-                if (d != null && !darkOk) log("${f.name}: dark ${f.dark?.name ?: options.dark?.name} is ${d.width}×${d.height}, sub is ${im.width}×${im.height}: not subtracted")
+                val notes = ArrayList<String>()
+                if (d != null && !darkOk) notes += "${f.name}: dark ${f.dark?.name ?: options.dark?.name} is ${d.width}×${d.height}, sub is ${im.width}×${im.height}: not subtracted"
                 if (d != null && darkOk) {
                     for (c in im.planes.indices) { val p = im.planes[c]; val q = d.planes[c]; for (i in p.indices) p[i] -= q[i] }
                 }
                 val (fw, fh, planes) = debayer(im)
-                if (prepared.isEmpty()) channels = planes.size
-                if (planes.size != channels) { skipped += "${f.name} (${if (planes.size == 1) "mono" else "colour"}, the rest are not)"; log("${f.name}: left out, ${if (planes.size == 1) "mono" else "colour"} and the rest are not"); return@forEachIndexed }
                 val lum = planes[if (planes.size == 3) 1 else 0]
-                val stars = analyzer.findStars(lum, fw, fh, im.saturation, max = 80)
-                if (stars.size < 4) { skipped += "${f.name} (too few stars)"; log("${f.name}: left out, only ${stars.size} stars found"); return@forEachIndexed }
-                val file = File(workDir, "raw_$idx.f32")
-                writePlanes(file, planes)
-                prepared += Prepared(idx, f.name, file, fw, fh, stars, im.header, diffNoise(lum, fw, fh))
-                log("${f.name}: ${im.width}×${im.height}${if (im.bayer != null) " ${im.bayer}" else ""}, " + (if (d != null && darkOk) "dark subtracted, " else "") + "${stars.size} stars, noise %.1f".format(prepared.last().noise))
+                val stars = FrameAnalyzer().findStars(lum, fw, fh, im.saturation, max = 80)
+                if (stars.size < 4) return@parallelMap Calibrated(null, planes.size, "${f.name} (too few stars)", "${f.name}: left out, only ${stars.size} stars found")
+                if (onPreview != null) {
+                    val now = System.currentTimeMillis()
+                    val last = lastShown.get()
+                    if (now - last >= PREVIEW_INTERVAL_MS && lastShown.compareAndSet(last, now)) {
+                        runCatching { onPreview(LivePreview.of(planes, fw, fh, "Sub ${idx + 1} of ${frames.size}: ${f.name}", 0, frames.size)) }
+                    }
+                }
+                val spill = Spill.create(store, "raw_$idx", planes)
+                val p = Prepared(idx, f.name, spill, fw, fh, stars, im.header, diffNoise(lum, fw, fh))
+                notes += "${f.name}: ${im.width}×${im.height}${if (im.bayer != null) " ${im.bayer}" else ""}, " + (if (d != null && darkOk) "dark subtracted, " else "") + "${stars.size} stars, noise %.1f".format(p.noise)
+                Calibrated(p, planes.size, null, notes.joinToString("\n"))
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: Exception) {
-                skipped += "${f.name} (${e.message ?: e.javaClass.simpleName})"
-                log("${f.name}: left out, could not read: ${e.message ?: e.javaClass.simpleName}")
+                Calibrated(null, 0, "${f.name} (${e.message ?: e.javaClass.simpleName})", "${f.name}: left out, could not read: ${e.message ?: e.javaClass.simpleName}")
             }
+        }
+        checkCancel()
+        val channels = calibrated.firstOrNull { it.prepared != null }?.planes ?: 0
+        val prepared = ArrayList<Prepared>()
+        for ((i, c) in calibrated.withIndex()) {
+            val p = c.prepared
+            if (p != null && c.planes != channels) {
+                p.spill.release()
+                skipped += "${frames[i].name} (${if (c.planes == 1) "mono" else "colour"}, the rest are not)"
+                log("${frames[i].name}: left out, ${if (c.planes == 1) "mono" else "colour"} and the rest are not")
+                continue
+            }
+            c.line.split("\n").forEach(log)
+            if (p != null) prepared += p else c.skip?.let { skipped += it }
         }
         log("Calibrated ${prepared.size} of ${frames.size} subs (${if (channels == 3) "colour" else "mono"}).")
         if (prepared.size < 2) throw IOException("Not enough usable frames to stack (${prepared.size}). " + skipped.joinToString("; "))
@@ -258,7 +324,7 @@ class Stacker(private val workDir: File) {
         for (g in groups) {
             val base = toGroup[g]
             if (base == null) {
-                for ((p, _) in g.members) { skipped += "${p.name} (could not align)"; p.file.delete() }
+                for ((p, _) in g.members) { skipped += "${p.name} (could not align)"; p.spill.release() }
                 continue
             }
             for ((p, t) in g.members) placedFrames += p to canvasToMain.then(base).then(t)
@@ -288,24 +354,22 @@ class Stacker(private val workDir: File) {
         val refStars = ref.stars.take(40).map { (it.x * canvasScale - ox) to (it.y * canvasScale - oy) }
         val aperture = 5.0 * canvasScale
 
-        // Pass 2: warp onto the canvas, normalise, weight.
-        val placed = ArrayList<Placed>()
-        val noiseOf = ArrayList<Double>()
-        val norm = ArrayList<Array<DoubleArray>>()
+        // Pass 2: warp onto the canvas, normalise, weight. The reference goes first, as every other
+        // sub is matched to its brightness; the rest are done several at a time.
+        class Aligned(val placed: Placed, val norm: Array<DoubleArray>)
         var refLoc: List<Pair<Double, Double>> = emptyList()
         var refFlux: List<DoubleArray> = emptyList()
-        var totalExposure = 0.0
-        val frameTimes = ArrayList<Double?>()
-        placedFrames.forEachIndexed { idx, (p, t) ->
-            checkCancel()
-            onProgress(Progress("Aligning and matching brightness", idx, placedFrames.size, item = p.name))
+        val live = if (onPreview != null) LiveStack(cw, chh, channels) else null
+        val alignedCount = java.util.concurrent.atomic.AtomicInteger()
+        fun align(idx: Int, p: Prepared, t: Transform): Aligned {
+            onProgress(Progress("Aligning and matching brightness", alignedCount.getAndIncrement(), placedFrames.size, item = p.name))
             val fp = fps[idx]
             val bx0 = (floor(fp[0]).toInt() - ox).coerceAtLeast(0); val by0 = (floor(fp[1]).toInt() - oy).coerceAtLeast(0)
             val bx1 = (kotlin.math.ceil(fp[2]).toInt() - ox).coerceAtMost(cw - 1); val by1 = (kotlin.math.ceil(fp[3]).toInt() - oy).coerceAtMost(chh - 1)
             val bw = bx1 - bx0 + 1; val bh = by1 - by0 + 1
-            val src = readPlanes(p.file, channels, p.w * p.h)
-            p.file.delete()
+            val src = p.spill.read()
             val warped = src.map { warp(it, p.w, p.h, t, bx0 + ox, by0 + oy, bw, bh) }
+            p.spill.release()
             val loc = warped.map { locScale(it) }
             val flux = warped.map { pl -> DoubleArray(refStars.size) { i -> starFlux(pl, bw, bh, refStars[i].first - bx0, refStars[i].second - by0, aperture) } }
             val k = DoubleArray(channels) { 1.0 }
@@ -323,14 +387,26 @@ class Stacker(private val workDir: File) {
                     else if (loc[c].second > 0) refLoc[c].second / loc[c].second else 1.0
                 }
             }
-            norm += Array(channels) { c -> doubleArrayOf(k[c], refLoc[c].first - loc[c].first * k[c]) }
-            val out = File(workDir, "al_${placed.size}.f32")
-            writePlanes(out, warped)
-            placed += Placed(out, bx0, by0, bw, bh)
-            noiseOf += p.noise
-            totalExposure += exposureOf(p.header)
-            frameTimes += Comet.timeOf(p.header, p.name)
+            val nm = Array(channels) { c -> doubleArrayOf(k[c], refLoc[c].first - loc[c].first * k[c]) }
+            if (live != null && onPreview != null) {
+                val wn = p.noise * k[if (channels == 3) 1 else 0]
+                live.add(warped, nm, bx0, by0, bw, bh, if (wn > 0) 1.0 / (wn * wn) else 1.0)
+                live.maybeShow(placedFrames.size, false, onPreview)
+            }
+            return Aligned(Placed(Spill.create(store, "al_$idx", warped), bx0, by0, bw, bh), nm)
         }
+        checkCancel()
+        val first = align(0, placedFrames[0].first, placedFrames[0].second)
+        val rest = parallelMap(placedFrames.drop(1), threads, isCancelled) { i, (p, t) -> align(i + 1, p, t) }
+        checkCancel()
+        if (live != null && onPreview != null) live.maybeShow(placedFrames.size, true, onPreview)
+        val aligned = listOf(first) + rest
+        val placed = aligned.map { it.placed }
+        val norm = aligned.map { it.norm }
+        val noiseOf = placedFrames.map { it.first.noise }
+        val totalExposure = placedFrames.sumOf { exposureOf(it.first.header) }
+        val frameTimes = placedFrames.map { (p, _) -> Comet.timeOf(p.header, p.name) }
+        if (store.toDisk > 0) log("${store.toDisk} sub(s) did not fit in memory and went to the work folder.")
 
         val frameWeights = DoubleArray(placed.size) { i ->
             val n = noiseOf[i] * norm[i][if (channels == 3) 1 else 0][0]
@@ -338,7 +414,6 @@ class Stacker(private val workDir: File) {
         }
 
         val n = placed.size
-        val files = placed.map { RandomAccessFile(it.file, "r") }
         try {
             val gesd = GesdTable()
             var method = options.method
@@ -353,7 +428,7 @@ class Stacker(private val workDir: File) {
                     reason = "$n frames is too few for Generalized ESD to be reliable, so Winsorized sigma clipping was used."
                 } else {
                     val c = if (channels == 3) 1 else 0
-                    for (m in listOf(RejectMethod.WINSORIZED, RejectMethod.GESDT)) trials += trial(files, placed, norm, frameWeights, cw, chh, c, m, gesd)
+                    for (m in listOf(RejectMethod.WINSORIZED, RejectMethod.GESDT)) trials += trial(placed, norm, frameWeights, cw, chh, c, m, gesd)
                     val ws = trials[0]; val gs = trials[1]
                     val gain = (ws.noise - gs.noise) / ws.noise
                     when {
@@ -381,8 +456,7 @@ class Stacker(private val workDir: File) {
             // Full combine, strip by strip. [set] is the aligned subs, or copies of them shifted
             // onto the comet; [countRejects] adds to the rejection count reported for the stack.
             fun combineAll(set: List<Placed>, stage: String, countRejects: Boolean, median: Boolean = false): Pair<List<FloatArray>, IntArray> {
-                val raf = if (set === placed) files else set.map { RandomAccessFile(it.file, "r") }
-                try {
+                run {
                     val plane = cw * chh
                     val result = List(channels) { FloatArray(plane) }
                     val coverage = IntArray(plane)
@@ -397,18 +471,16 @@ class Stacker(private val workDir: File) {
                         checkCancel()
                         onProgress(Progress(label, c * strips + s, channels * strips, percent = true))
                         val y0 = s * stripRows; val y1 = minOf(chh, y0 + stripRows)
-                        val buf = readStrip(raf, set, norm, c, cw, y0, y1)
+                        val buf = readStrip(set, norm, c, cw, y0, y1)
                         combineRows(buf, n, cw, y0, y1, frameWeights, method, gesd, result[c], rj, tt, if (c == 0) coverage else null, reject = !options.average, median = median)
                     }
                     return result to coverage
-                } finally {
-                    if (raf !== files) raf.forEach { it.close() }
                 }
             }
 
             val (stars, coverage) = combineAll(placed, "Combining $n subs", true)
             val comet = if (options.comet && !options.average) {
-                cometStack(CometJob(placed, norm, frameTimes, placedFrames.map { it.first.index }, channels, cw, chh, ::checkCancel, onProgress, log), stars) { set, stage, median -> combineAll(set, stage, false, median).first }
+                cometStack(CometJob(placed, norm, frameTimes, placedFrames.map { it.first.index }, channels, cw, chh, ::checkCancel, onProgress, log, store, threads), stars) { set, stage, median -> combineAll(set, stage, false, median).first }
             } else null
             val result = if (comet?.model != null) comet.starsOnly!!.mapIndexed { c, p -> FloatArray(p.size) { i -> p[i] + comet.model[c][i] } } else stars
 
@@ -436,7 +508,7 @@ class Stacker(private val workDir: File) {
                 frameWidth = (ref.w * canvasScale).toInt(), frameHeight = (ref.h * canvasScale).toInt(), panels = linkedGroups,
                 originX = ox + x0, originY = oy + y0, coverage = cov, scale = canvasScale, scopes = scopes, comet = cometOut)
         } finally {
-            files.forEach { it.close() }
+            placed.forEach { it.spill.release() }
             workDir.listFiles()?.forEach { it.delete() }
         }
     }
@@ -444,6 +516,7 @@ class Stacker(private val workDir: File) {
     private class CometJob(
         val placed: List<Placed>, val norm: List<Array<DoubleArray>>, val times: List<Double?>, val inputIndex: List<Int>, val channels: Int, val cw: Int, val ch: Int,
         val checkCancel: () -> Unit, val onProgress: (Progress) -> Unit, val log: (String) -> Unit,
+        val store: SpillStore, val threads: Int,
     )
 
     private class CometRun(
@@ -473,15 +546,11 @@ class Stacker(private val workDir: File) {
 
         fun lumOf(i: Int): FloatArray {
             val pl = placed[i]
-            RandomAccessFile(pl.file, "r").use { f ->
-                val bytes = ByteArray(pl.w * pl.h * 4)
-                f.seek(lumC.toLong() * pl.w * pl.h * 4); f.readFully(bytes)
-                val out = FloatArray(pl.w * pl.h)
-                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(out)
-                val k = job.norm[i][lumC][0]; val add = job.norm[i][lumC][1]
-                for (j in out.indices) out[j] = (out[j] * k + add).toFloat()
-                return out
-            }
+            val out = FloatArray(pl.w * pl.h)
+            pl.spill.range(lumC, 0, pl.w * pl.h).get(out)
+            val k = job.norm[i][lumC][0]; val add = job.norm[i][lumC][1]
+            for (j in out.indices) out[j] = (out[j] * k + add).toFloat()
+            return out
         }
         /** Median of the luminance of subs [idx], on the canvas. */
         fun medianOf(idx: List<Int>): FloatArray {
@@ -580,10 +649,10 @@ class Stacker(private val workDir: File) {
          * Copies of the aligned subs, minus [sub] (canvas images, normalised units) sampled
          * [subShift] away, then moved by [shift] so that output (x, y) shows sub (x + dx, y + dy).
          */
-        fun derive(tag: String, stage: String, sub: List<FloatArray>?, subShift: Boolean, shift: Boolean): List<Placed> = placed.mapIndexed { i, pl ->
+        fun derive(tag: String, stage: String, sub: List<FloatArray>?, subShift: Boolean, shift: Boolean): List<Placed> = parallelMap(placed, job.threads) { i, pl ->
             job.checkCancel()
             job.onProgress(Progress(stage, i, n))
-            val src = readPlanes(pl.file, job.channels, pl.w * pl.h)
+            val src = pl.spill.copy()
             if (sub != null) for (c in 0 until job.channels) {
                 val k = job.norm[i][c][0]; val p = src[c]; val model = sub[c]
                 for (y in 0 until pl.h) for (x in 0 until pl.w) {
@@ -592,21 +661,19 @@ class Stacker(private val workDir: File) {
                     if (v.isFinite() && v != 0f) p[y * pl.w + x] = (p[y * pl.w + x] - v / k).toFloat()
                 }
             }
-            val out = File(workDir, "${tag}_$i.f32")
+            val out = "${tag}_$i"
             if (!shift || (offX[i] == 0.0 && offY[i] == 0.0)) {
-                writePlanes(out, src)
-                Placed(out, pl.x0, pl.y0, pl.w, pl.h)
+                Placed(Spill.create(job.store, out, src), pl.x0, pl.y0, pl.w, pl.h)
             } else {
                 val sx = offX[i]; val sy = offY[i]
                 val nx0 = floor(pl.x0 - sx).toInt().coerceIn(0, cw - 1); val ny0 = floor(pl.y0 - sy).toInt().coerceIn(0, ch - 1)
                 val nx1 = kotlin.math.ceil(pl.x0 + pl.w - 1 - sx).toInt().coerceIn(0, cw - 1); val ny1 = kotlin.math.ceil(pl.y0 + pl.h - 1 - sy).toInt().coerceIn(0, ch - 1)
                 val bw = nx1 - nx0 + 1; val bh = ny1 - ny0 + 1
                 val moved2 = src.map { p -> FloatArray(bw * bh) { j -> Comet.sample(p, pl.w, pl.h, nx0 + j % bw + sx - pl.x0, ny0 + j / bw + sy - pl.y0) } }
-                writePlanes(out, moved2)
-                Placed(out, nx0, ny0, bw, bh)
+                Placed(Spill.create(job.store, out, moved2), nx0, ny0, bw, bh)
             }
         }
-        fun dropFiles(set: List<Placed>) = set.forEach { it.file.delete() }
+        fun dropFiles(set: List<Placed>) = set.forEach { it.spill.release() }
 
         val nx = posX[0]; val ny = posY[0]
         val maxR = 0.45 * minOf(cw, ch)
@@ -645,16 +712,16 @@ class Stacker(private val workDir: File) {
         return CometRun(true, msg, cometOnly, starsOnly, cometM, nx, ny, perHour, tracked, angle)
     }
 
-    private fun trial(files: List<RandomAccessFile>, placed: List<Placed>, norm: List<Array<DoubleArray>>, weights: DoubleArray, w: Int, h: Int, c: Int, method: RejectMethod, gesd: GesdTable): MethodTrial {
+    private fun trial(placed: List<Placed>, norm: List<Array<DoubleArray>>, weights: DoubleArray, w: Int, h: Int, c: Int, method: RejectMethod, gesd: GesdTable): MethodTrial {
         // Eight 16-row strips spread down the canvas, away from the edges.
-        val n = files.size
+        val n = placed.size
         val rows = minOf(16, h / 10).coerceAtLeast(1)
         val noises = ArrayList<Double>()
         val rejected = AtomicLong(); val total = AtomicLong()
         for (k in 1..8) {
             val y0 = (h * k / 9 - rows / 2).coerceIn(0, h - rows)
             val out = FloatArray(w * h)
-            val buf = readStrip(files, placed, norm, c, w, y0, y0 + rows)
+            val buf = readStrip(placed, norm, c, w, y0, y0 + rows)
             combineRows(buf, n, w, y0, y0 + rows, weights, method, gesd, out, rejected, total, null)
             val d = ArrayList<Double>()
             for (y in y0 until y0 + rows) for (x in 0 until w - 1) {
@@ -668,18 +735,16 @@ class Stacker(private val workDir: File) {
     }
 
     /** Rows [y0, y1) of channel [c] across the canvas from every frame, normalised; layout [row][x][frame]. */
-    private fun readStrip(files: List<RandomAccessFile>, placed: List<Placed>, norm: List<Array<DoubleArray>>, c: Int, cw: Int, y0: Int, y1: Int): FloatArray {
-        val n = files.size
+    private fun readStrip(placed: List<Placed>, norm: List<Array<DoubleArray>>, c: Int, cw: Int, y0: Int, y1: Int): FloatArray {
+        val n = placed.size
         val rows = y1 - y0
         val buf = FloatArray(rows * cw * n) { Float.NaN }
-        for ((i, f) in files.withIndex()) {
+        // Each sub fills its own slots, so they can be read side by side.
+        IntStream.range(0, n).parallel().forEach { i ->
             val pl = placed[i]
             val a = maxOf(y0, pl.y0); val b = minOf(y1, pl.y0 + pl.h)
-            if (a >= b) continue
-            val bytes = ByteArray((b - a) * pl.w * 4)
-            f.seek((c.toLong() * pl.w * pl.h + (a - pl.y0).toLong() * pl.w) * 4)
-            f.readFully(bytes)
-            val fb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+            if (a >= b) return@forEach
+            val fb = pl.spill.range(c, (a - pl.y0) * pl.w, (b - a) * pl.w)
             val k = norm[i][c][0]; val add = norm[i][c][1]
             for (y in a until b) {
                 val rowOff = (y - a) * pl.w
@@ -769,50 +834,54 @@ class Stacker(private val workDir: File) {
         /** Robust location (median) and scale (MAD) from a sample of the finite pixels. */
         fun locScale(p: FloatArray): Pair<Double, Double> {
             val step = maxOf(1, p.size / 200_000)
-            val s = ArrayList<Double>(p.size / step + 1)
+            val s = DoubleArray(p.size / step + 1)
+            var m = 0
             var i = 0
-            while (i < p.size) { val v = p[i]; if (v.isFinite()) s += v.toDouble(); i += step }
-            if (s.isEmpty()) return 0.0 to 1.0
-            s.sort()
-            val med = s[s.size / 2]
-            return med to 1.4826 * mad(s, med)
+            while (i < p.size) { val v = p[i]; if (v.isFinite()) s[m++] = v.toDouble(); i += step }
+            if (m == 0) return 0.0 to 1.0
+            java.util.Arrays.sort(s, 0, m)
+            val med = s[m / 2]
+            return med to 1.4826 * mad(s, m, med)
         }
 
         /** Sky noise from neighbouring-pixel differences, which ignores gradients and nebulosity. */
         fun diffNoise(p: FloatArray, w: Int, h: Int): Double {
-            val d = ArrayList<Double>()
             val step = maxOf(1, (w * h) / 100_000)
+            val d = DoubleArray((w * h) / step + 1)
+            var m = 0
             var i = 0
-            while (i < w * h - 1) { if ((i + 1) % w != 0) { val a = p[i]; val b = p[i + 1]; if (a.isFinite() && b.isFinite()) d += (a - b).toDouble() }; i += step }
-            return if (d.isEmpty()) 0.0 else 1.4826 * mad(d) / sqrt(2.0)
+            while (i < w * h - 1) { if ((i + 1) % w != 0) { val a = p[i]; val b = p[i + 1]; if (a.isFinite() && b.isFinite()) d[m++] = (a - b).toDouble() }; i += step }
+            if (m == 0) return 0.0
+            java.util.Arrays.sort(d, 0, m)
+            return 1.4826 * mad(d, m, d[m / 2]) / sqrt(2.0)
         }
 
         private fun mad(d: List<Double>, center: Double? = null): Double {
-            val s = d.sorted()
-            val m = center ?: s[s.size / 2]
-            val dev = s.map { abs(it - m) }.sorted()
-            return dev[dev.size / 2]
+            val s = d.toDoubleArray()
+            java.util.Arrays.sort(s)
+            return mad(s, s.size, center ?: s[s.size / 2])
+        }
+
+        /** Median absolute deviation of the first [m] values of [s] from [center]. */
+        private fun mad(s: DoubleArray, m: Int, center: Double): Double {
+            val dev = DoubleArray(m) { abs(s[it] - center) }
+            java.util.Arrays.sort(dev)
+            return dev[m / 2]
         }
 
         fun exposureOf(h: FitsHeader): Double = h.double("EXPTIME") ?: h.double("EXPOSURE") ?: 0.0
 
-        private fun writePlanes(file: File, planes: List<FloatArray>) {
-            file.outputStream().buffered(1 shl 16).use { out ->
-                val bb = ByteBuffer.allocate(planes[0].size * 4).order(ByteOrder.LITTLE_ENDIAN)
-                for (p in planes) { bb.clear(); bb.asFloatBuffer().put(p); out.write(bb.array()) }
-            }
+        /** How often a live preview is drawn, at most. */
+        const val PREVIEW_INTERVAL_MS = 1000L
+
+        /** Subs worked on at once: one per core, up to 8, fewer when memory is short (each needs ~80 MB). */
+        fun workerThreads(options: Options = Options()): Int {
+            if (options.threads > 0) return options.threads
+            val rt = Runtime.getRuntime()
+            val byMemory = (rt.maxMemory() / 4 / (80L shl 20)).toInt()
+            return minOf(rt.availableProcessors(), 8, byMemory).coerceAtLeast(1)
         }
 
-        private fun readPlanes(file: File, channels: Int, size: Int): List<FloatArray> {
-            val bytes = ByteArray(size * 4)
-            return file.inputStream().buffered(1 shl 16).use { input ->
-                List(channels) {
-                    var off = 0
-                    while (off < bytes.size) { val r = input.read(bytes, off, bytes.size - off); if (r < 0) throw IOException("short file"); off += r }
-                    FloatArray(size).also { ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(it) }
-                }
-            }
-        }
     }
 }
 
@@ -873,4 +942,48 @@ fun largestRect(w: Int, h: Int, ok: (Int) -> Boolean): CropRect? {
         }
     }
     return best
+}
+
+/**
+ * The running weighted average of the aligned subs, on a coarse grid of the canvas, for the live
+ * view: cheap to add to and to draw however big the stack gets.
+ */
+internal class LiveStack(private val cw: Int, private val ch: Int, private val channels: Int) {
+    private val step = maxOf(1, (maxOf(cw, ch) + Stacker.LivePreview.MAX_SIDE - 1) / Stacker.LivePreview.MAX_SIDE)
+    private val w = (cw + step - 1) / step
+    private val h = (ch + step - 1) / step
+    private val sum = List(channels) { FloatArray(w * h) }
+    private val weight = FloatArray(w * h)
+    private var added = 0
+    private var lastShown = 0L
+
+    /** Adds one aligned sub ([planes] cover the box at [x0], [y0]) with its brightness match [norm]. */
+    @Synchronized
+    fun add(planes: List<FloatArray>, norm: Array<DoubleArray>, x0: Int, y0: Int, bw: Int, bh: Int, wt: Double) {
+        val fw = wt.toFloat()
+        // Grid cells whose sample point falls inside the box.
+        val gx0 = (x0 + step - 1) / step; val gy0 = (y0 + step - 1) / step
+        val gx1 = minOf(w - 1, (x0 + bw - 1) / step); val gy1 = minOf(h - 1, (y0 + bh - 1) / step)
+        for (gy in gy0..gy1) for (gx in gx0..gx1) {
+            val src = (gy * step - y0) * bw + (gx * step - x0)
+            if (!planes[0][src].isFinite()) continue
+            val g = gy * w + gx
+            for (c in 0 until channels) sum[c][g] += ((planes[c][src] * norm[c][0] + norm[c][1]) * fw).toFloat()
+            weight[g] += fw
+        }
+        added++
+    }
+
+    /** Sends the average so far, if a second has passed (or [force]). */
+    fun maybeShow(total: Int, force: Boolean, show: (Stacker.LivePreview) -> Unit) {
+        val avg: List<FloatArray>; val n: Int
+        synchronized(this) {
+            val now = System.currentTimeMillis()
+            if (!force && now - lastShown < Stacker.PREVIEW_INTERVAL_MS) return
+            lastShown = now
+            n = added
+            avg = sum.map { s -> FloatArray(w * h) { i -> if (weight[i] > 0) s[i] / weight[i] else Float.NaN } }
+        }
+        runCatching { show(Stacker.LivePreview.of(avg, w, h, "Live stack: $n of $total subs added", n, total)) }
+    }
 }

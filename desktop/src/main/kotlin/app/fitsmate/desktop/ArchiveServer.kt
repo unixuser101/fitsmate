@@ -94,6 +94,7 @@ class ArchiveServer(private val app: AppState) {
             path == "/api/stack" && method == "POST" -> stack(ex)
             path == "/api/stack/cancel" && method == "POST" -> { onMain { app.cancelBatch() }; send(ex, 200, json("ok" to true)) }
             path == "/api/thumb" -> thumb(ex, query["object"].orEmpty())
+            path == "/api/live.jpg" -> live(ex)
             path == "/api/file" -> archiveFile(ex, query["path"].orEmpty(), query["download"] != null)
             path == "/api/upload" -> upload(ex, method, query["path"].orEmpty())
             path == "/api/ingest" && method == "POST" -> send(ex, if (startFiling()) 202 else 409, status())
@@ -133,6 +134,10 @@ class ArchiveServer(private val app: AppState) {
             put("uploading", uploading ?: JSONObject.NULL)
             put("analysing", app.analysing?.let { "${it.first} of ${it.second}" } ?: JSONObject.NULL)
             put("stackProgress", app.stack.progress?.let { p -> p.toString() } ?: JSONObject.NULL)
+            // The live view of the stack being made: fetch /api/live.jpg?v=<liveVersion> when it changes.
+            val liveNow = app.stack.running && app.liveJpeg != null
+            put("liveVersion", if (liveNow) app.liveVersion else JSONObject.NULL)
+            put("liveCaption", if (liveNow) app.liveCaptionNow ?: JSONObject.NULL else JSONObject.NULL)
             put("batch", JSONArray(app.batch.map { b ->
                 JSONObject().put("target", b.target).put("status", b.status).put("done", b.done).put("ok", b.ok)
                     .put("output", b.output ?: JSONObject.NULL)
@@ -197,6 +202,14 @@ class ArchiveServer(private val app: AppState) {
         val t = onMain { app.libraryTree.firstOrNull { it.name == name } } ?: return send(ex, 404, json("error" to "No such object"))
         val f = runBlocking { app.objectThumbnailFile(t) } ?: return send(ex, 404, json("error" to "No picture yet"))
         sendFile(ex, f, "image/jpeg", download = false)
+    }
+
+    /** The live view of the stack being made, as a JPG. */
+    private fun live(ex: HttpExchange) {
+        val bytes = app.liveJpeg ?: return send(ex, 404, json("error" to "Not stacking"))
+        ex.responseHeaders.set("Content-Type", "image/jpeg")
+        ex.sendResponseHeaders(200, if (ex.requestMethod.equals("HEAD", true)) -1 else bytes.size.toLong())
+        if (!ex.requestMethod.equals("HEAD", true)) ex.responseBody.use { it.write(bytes) }
     }
 
     /** A stack, picture or sub, only from inside the archive or the stacks folder. */

@@ -121,6 +121,10 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                     if (p != null && p.total > 0) LinearProgressIndicator(progress = { (p.done.toFloat() / p.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
                     st.darkName?.let { Text("Dark: $it", style = MaterialTheme.typography.bodySmall) }
+                    st.live?.let { bmp ->
+                        Image(bmp.asImageBitmap(), "Live stack", Modifier.fillMaxWidth().aspectRatio(bmp.width.toFloat() / bmp.height), contentScale = ContentScale.Fit)
+                        st.liveCaption?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
                     Text("Keep FitsMate open; the screen stays on while stacking.", style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { vm.cancelStack() }) { Text("Cancel") }
                 } else {

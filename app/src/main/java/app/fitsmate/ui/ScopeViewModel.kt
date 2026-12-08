@@ -78,6 +78,9 @@ data class StackState(
     val preview: android.graphics.Bitmap? = null,
     val error: String? = null,
     val savedTo: String? = null,
+    /** The live view while stacking: the sub being prepared, then the stack as it grows. */
+    val live: android.graphics.Bitmap? = null,
+    val liveCaption: String? = null,
 )
 
 data class CopyState(
@@ -393,12 +396,16 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                         app.fitsmate.core.stack.Stacker.Options(method, comet = comet),
                         onProgress = { p -> _state.update { it.copy(stack = it.stack.copy(progress = p)) } },
                         isCancelled = { stackCancelled },
+                        onPreview = { lp ->
+                            val live = android.graphics.Bitmap.createBitmap(lp.argb, lp.width, lp.height, android.graphics.Bitmap.Config.ARGB_8888)
+                            _state.update { if (it.stack.running) it.copy(stack = it.stack.copy(live = live, liveCaption = lp.caption)) else it }
+                        },
                     )
                 }
                 val bmp = withContext(Dispatchers.Default) {
                     android.graphics.Bitmap.createBitmap(result.preview(), result.width, result.height, android.graphics.Bitmap.Config.ARGB_8888)
                 }
-                _state.update { it.copy(stack = it.stack.copy(running = false, result = result, preview = bmp)) }
+                _state.update { it.copy(stack = it.stack.copy(running = false, result = result, preview = bmp, live = null, liveCaption = null)) }
             } catch (e: InterruptedException) {
                 _state.update { it.copy(stack = it.stack.copy(running = false, progress = null, error = "Stacking cancelled.")) }
             } catch (e: CancellationException) {

@@ -242,7 +242,13 @@ object Fits {
             val p = FloatArray(w * h)
             for (y in 0 until h) {
                 data.readFully(row)
-                for (x in 0 until w) p[y * w + x] = (bzero + bscale * decode(row, x * bytesPer, header.bitpix)).toFloat()
+                val o = y * w
+                if (header.bitpix == 16) {
+                    // The usual case (16-bit subs from DWARF and Seestar), decoded inline: several times faster.
+                    for (x in 0 until w) p[o + x] = (bzero + bscale * ((row[2 * x].toInt() shl 8) or (row[2 * x + 1].toInt() and 0xFF)).toShort()).toFloat()
+                } else {
+                    for (x in 0 until w) p[o + x] = (bzero + bscale * decode(row, x * bytesPer, header.bitpix)).toFloat()
+                }
             }
             p
         }

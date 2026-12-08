@@ -907,7 +907,7 @@ fun SetChecks(state: AppState, session: Session, stacking: Boolean) {
 @Composable
 fun StackLogWindow(state: AppState) {
     val st = state.stack
-    Window(onCloseRequest = { state.showStackLog = false }, title = "FitsMate: stacking", state = rememberWindowState(size = DpSize(760.dp, 560.dp))) {
+    Window(onCloseRequest = { state.showStackLog = false }, title = "FitsMate: stacking", state = rememberWindowState(size = DpSize(1180.dp, 640.dp))) {
         MaterialTheme(colorScheme = darkColorScheme()) {
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -933,12 +933,15 @@ fun StackLogWindow(state: AppState) {
                     ).joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val list = rememberLazyListState()
                     LaunchedEffect(state.stackLog.size) { if (state.stackLog.isNotEmpty()) list.scrollToItem(state.stackLog.lastIndex) }
-                    Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF111111)).padding(8.dp)) {
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (st.running || st.live != null) LiveView(st, Modifier.weight(1f).fillMaxHeight())
+                    Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF111111)).padding(8.dp)) {
                         androidx.compose.foundation.text.selection.SelectionContainer {
                             LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
                                 items(state.stackLog) { Text(it, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
                             }
                         }
+                    }
                     }
                     var copied by remember { mutableStateOf(false) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -978,6 +981,7 @@ fun BatchScreen(state: AppState) {
                     OutlinedButton(onClick = { state.cancelBatch() }) { Text("Cancel batch") }
                     TextButton(onClick = { state.showStackLog = true }) { Text("Show details") }
                 }
+                if (state.stack.running) LiveView(state.stack, Modifier.fillMaxWidth().height(360.dp))
             }
             HorizontalDivider()
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1063,9 +1067,24 @@ fun RowScope.StackPreview(state: AppState) {
     Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black), contentAlignment = Alignment.Center) {
         val img = st.preview
         val res = st.result
-        if (img != null && res != null && !st.running) CropView(img, res.width, res.height, st.crop) { state.setCrop(it) }
+        if (st.running) LiveView(st, Modifier.fillMaxSize())
+        else if (img != null && res != null) CropView(img, res.width, res.height, st.crop) { state.setCrop(it) }
         else img?.let { Image(it, "Stacked image", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             ?: Text("The stacked image appears here.", color = Color.Gray)
+    }
+}
+
+/** The stack as it is being made: each sub as it is prepared, then the stack growing as subs are added. */
+@Composable
+fun LiveView(st: StackJob, modifier: Modifier = Modifier) {
+    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+        val img = st.live
+        if (img != null) Image(img, "Live stack", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        else Text("The live view appears here as the first subs are read.", color = Color.Gray)
+        st.liveCaption?.let { c ->
+            Text(c, color = Color.White, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xAA000000)).padding(horizontal = 8.dp, vertical = 4.dp))
+        }
     }
 }
 
