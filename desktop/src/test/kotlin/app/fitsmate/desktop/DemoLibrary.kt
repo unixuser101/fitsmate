@@ -254,10 +254,12 @@ fun main(args: Array<String>) {
                 state.back(); delay(500); idle()
 
                 // M1 has no subs, only earlier stacks: Open in AstroWizard sends its newest one.
-                sent.delete(); state.chooseAstroWizardExe(fake.path)
+                val sent2 = File("$base-astrowizard2.txt").apply { delete() }
+                val fake2 = File("$base-astrowizard2.sh").apply { writeText("#!/bin/sh\necho \"$1\" > '${sent2.path}'\n"); setExecutable(true) }
+                state.chooseAstroWizardExe(fake2.path)
                 val m1Newest = state.libraryTree.firstOrNull { it.name == "M1" }?.let(state::stacksOf)?.firstOrNull()
                 if (m1Newest != null) { state.sendToAstroWizard(m1Newest).join(); delay(1500) }
-                val m1Sent = sent.takeIf { it.isFile }?.readText()?.trim()
+                val m1Sent = sent2.takeIf { it.isFile }?.readText()?.trim()
                 println("M1 ASTROWIZARD " + m1Newest?.name + " -> " + m1Sent)
                 state.chooseAstroWizardExe("")
                 val m1AwOk = m1Newest != null && m1Sent != null && File(m1Sent).name == m1Newest.name
