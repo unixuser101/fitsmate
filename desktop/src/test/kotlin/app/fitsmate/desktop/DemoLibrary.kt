@@ -253,6 +253,15 @@ fun main(args: Array<String>) {
                 val nightsOk = plusNights.size >= 2 && plusNights.all { it.date != null && it.scope != null } && toCombine.size == 2 && combinedOut != null && combinedNights.isNotEmpty()
                 state.back(); delay(500); idle()
 
+                // M1 has no subs, only earlier stacks: Open in AstroWizard sends its newest one.
+                sent.delete(); state.chooseAstroWizardExe(fake.path)
+                val m1Newest = state.libraryTree.firstOrNull { it.name == "M1" }?.let(state::stacksOf)?.firstOrNull()
+                if (m1Newest != null) { state.sendToAstroWizard(m1Newest).join(); delay(1500) }
+                val m1Sent = sent.takeIf { it.isFile }?.readText()?.trim()
+                println("M1 ASTROWIZARD " + m1Newest?.name + " -> " + m1Sent)
+                state.chooseAstroWizardExe("")
+                val m1AwOk = m1Newest != null && m1Sent != null && File(m1Sent).name == m1Newest.name
+
                 // Trashcan: delete an old stack (and its JPG, log, sources). No Recycle Bin here, so it goes to _trash.
                 val oldStack = File(clean, "M 45/Stacked").listFiles()!!.first { it.name.startsWith("FitsMate_M 45_26x_") && it.name.endsWith(".fits") && "plus" !in it.name }
                 val family = state.stackFamily(oldStack).map { it.name }
@@ -311,6 +320,7 @@ fun main(args: Array<String>) {
                     "Final crops not saved right".takeIf { !cropsOk },
                     "old stack not moved to the trash".takeIf { !stackDeleted },
                     "stack nights not shown or stacks not combined".takeIf { !nightsOk },
+                    "earlier stack without subs not opened in AstroWizard".takeIf { !m1AwOk },
                     "bad subs not checked or not deleted".takeIf { badCount < 0 || !badDeleted },
                     "picture choice not kept".takeIf { pickedName != "M45_v2_signed.jpg" },
                     "Final not listed".takeIf { m45final.finals.size != 1 || m45final.signed.size != 1 || !signed.isFile },

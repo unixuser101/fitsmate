@@ -148,6 +148,12 @@ number of subs, such as "S50 2025-11-18 (8), DwarfMini 2026-11-30 (13)". For a s
 earlier stacks, their nights are counted in too. The same nights show beside each stack under
 **Earlier stacks** in the Library.
 
+### Opening earlier stacks in AstroWizard
+
+Every stack in **Stacked (n)** and every row under **Earlier stacks** has an **AstroWizard** button.
+On an object with no subs, only stacks you copied in (like M1), **Open in AstroWizard** on the object
+row opens its newest stack.
+
 ### Combining saved stacks
 
 In **Stacked (n)**, tick two or more stacks and press **Combine N stacks**. FitsMate aligns them and
