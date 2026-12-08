@@ -369,7 +369,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
      * Aligns and stacks the good frames of the session (plus any other nights picked), each night
      * with its own matching dark. Mosaic panels are found from the stars and joined automatically.
      */
-    fun startStack(session: Session) {
+    fun startStack(session: Session, comet: Boolean = false) {
         val sessions = stackSessions(session)
         val method = _state.value.stackMethod
         stackCancelled = false
@@ -390,7 +390,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                     val work = File(getApplication<Application>().cacheDir, "stackwork")
                     app.fitsmate.core.stack.Stacker(work).stack(
                         inputs,
-                        app.fitsmate.core.stack.Stacker.Options(method),
+                        app.fitsmate.core.stack.Stacker.Options(method, comet = comet),
                         onProgress = { p -> _state.update { it.copy(stack = it.stack.copy(progress = p)) } },
                         isCancelled = { stackCancelled },
                     )
@@ -417,7 +417,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     private fun stackBaseName(session: Session): String {
         val r = _state.value.stack.result
         val safe = session.title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
-        val kind = if (r?.isMosaic == true) "_mosaic" else ""
+        val kind = (if (r?.isMosaic == true) "_mosaic" else "") + (if (r?.comet?.found == true) "_comet" else "")
         return "FitsMate_${safe}${kind}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: "stack"}"
     }
 
@@ -430,6 +430,16 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) {
             write("$base.fits", "application/octet-stream") { r.writeFits(it) }
             write("$base.jpg", "image/jpeg") { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+            // A comet stack also keeps the comet alone (stars removed) and the stars alone (comet removed).
+            r.comet?.takeIf { it.found }?.let { k ->
+                for ((suffix, planes) in listOf("_cometonly" to k.cometOnly!!, "_starsonly" to k.starsOnly!!)) {
+                    val v = r.variant(planes)
+                    write("$base$suffix.fits", "application/octet-stream") { v.writeFits(it) }
+                    val b = android.graphics.Bitmap.createBitmap(v.preview(), v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888)
+                    write("$base$suffix.jpg", "image/jpeg") { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+                    b.recycle()
+                }
+            }
         }
     }
 

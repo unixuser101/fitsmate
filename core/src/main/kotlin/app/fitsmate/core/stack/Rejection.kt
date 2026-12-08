@@ -27,7 +27,7 @@ class Combiner(maxFrames: Int, private val gesd: GesdTable) {
         private set
 
     /** Combines [n] values; NaN inputs are skipped. Returns NaN if nothing is left. */
-    fun combine(values: FloatArray, weights: DoubleArray, n: Int, method: RejectMethod, reject: Boolean = true): Float {
+    fun combine(values: FloatArray, weights: DoubleArray, n: Int, method: RejectMethod, reject: Boolean = true, median: Boolean = false): Float {
         var m = 0
         for (i in 0 until n) {
             val x = values[i]
@@ -40,6 +40,7 @@ class Combiner(maxFrames: Int, private val gesd: GesdTable) {
         }
         lastCount = m
         if (m == 0) { lastRejected = 0; return Float.NaN }
+        if (median) { lastRejected = 0; return median(0, m).toFloat() }
         val (lo, hi) = when {
             m < 3 || !reject -> 0 to m
             // Where few frames overlap (mosaic edges), GESD is unreliable, so use Winsorized there.

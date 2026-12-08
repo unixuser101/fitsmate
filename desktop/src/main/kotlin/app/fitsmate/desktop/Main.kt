@@ -658,7 +658,11 @@ fun StackScreen(state: AppState, session: Session) {
                 } else {
                     st.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (state.stackLog.isNotEmpty()) TextButton(onClick = { state.showStackLog = true }) { Text("Show stacking log") }
-                    Button(onClick = { state.startStack(session) }, enabled = total >= 2 && state.analysing == null) { Text(if (st.result == null) "Start stacking" else "Stack again") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { state.startStack(session) }, enabled = total >= 2 && state.analysing == null) { Text(if (st.result == null) "Start stacking" else "Stack again") }
+                        OutlinedButton(onClick = { state.startStack(session, comet = true) }, enabled = total >= 3 && state.analysing == null) { Text("☄ Stack comet") }
+                    }
+                    Text("Stack comet: for a comet that moves against the stars. Finds the comet and follows it through the subs by their capture times, stacks once on the stars and once on the comet with the star trails removed, then puts the sharp comet back on the sharp stars.", style = MaterialTheme.typography.bodySmall)
                 }
                 StackResultPanel(state, state.stackFileName(session))
             }
@@ -1015,6 +1019,15 @@ fun StackResultPanel(state: AppState, saveName: String, combined: Boolean = fals
         if (combined) Text("Combined ${r.stacked} stacked images, ${r.width}×${r.height}.") else Text("Stacked ${r.stacked} frames" + (if (st.nights > 1) " from ${st.nights} sessions" else "") + ", %.0f s total exposure, ${r.width}×${r.height}.".format(r.totalExposure))
         if (r.scopes > 1) Text("Combined ${r.scopes} telescopes or setups, at the finest pixel scale.", fontWeight = FontWeight.SemiBold)
         if (r.isMosaic) Text("Mosaic: ${r.panels} panel group(s), %.1f× the area of one frame.".format(r.width.toDouble() * r.height / (r.frameWidth * r.frameHeight)), fontWeight = FontWeight.SemiBold)
+        r.comet?.let { k ->
+            Text(if (k.found) "☄ Comet stack" else "☄ Comet not found", fontWeight = FontWeight.SemiBold, color = if (k.found) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            if (k.found) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (v in AppState.CometView.entries) FilterChip(selected = st.cometView == v, onClick = { state.showCometView(v) }, label = { Text(v.label) })
+                }
+                Text("Saving also writes the comet only (stars removed) and the stars only (comet removed), each as FITS and JPG.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
         if (!combined) Text("Method: ${r.method.label}", fontWeight = FontWeight.SemiBold)
         Text(r.reason)
         for (t in r.trials) Text("• ${t.method.label}: noise %.2f, rejected %.2f%%".format(t.noise, t.rejectedPercent), style = MaterialTheme.typography.bodySmall)
