@@ -96,7 +96,20 @@ data class StackJob(
     /** The live view while stacking: the sub being prepared, then the stack as it grows. */
     val live: ImageBitmap? = null,
     val liveCaption: String? = null,
-)
+    /** Time spent checking subs just before this stack (not counted in [startedAt]..[finishedAt]). */
+    val checkSeconds: Double? = null,
+) {
+    /** "Stacked in 21 s" style time, once finished; with the sub check before it when there was one. */
+    val took: String? get() = finishedAt.takeIf { it > 0 && startedAt > 0 }?.let { end ->
+        "in " + duration((end - startedAt) / 1000.0) + (checkSeconds?.let { " (plus ${duration(it)} checking subs first)" } ?: "")
+    }
+}
+
+/** 21 s, or 2 min 5 s. */
+fun duration(seconds: Double): String {
+    val s = kotlin.math.round(seconds).toLong()
+    return if (s < 90) "$s s" else "${s / 60} min ${s % 60} s"
+}
 
 /** Everything the window shows, and the work behind it. Runs work off the UI thread. */
 class AppState {
@@ -936,6 +949,7 @@ class AppState {
             for (s in list) logLine("Set ${s.path}: ${stackFrames(s).size} of ${s.lightFrames.size} subs used (${s.lightFrames.size - stackFrames(s).size} left out).")
             // Checking the subs (which chose the ones above) happens before this log's clock starts.
             val checks = list.mapNotNull { checkTimings.remove(it.path) }
+            if (checks.isNotEmpty()) stack = stack.copy(checkSeconds = checks.sumOf { it.seconds })
             for (c in checks) logLine("Checking subs took %.1f s: %d measured on %d threads, %d from earlier analysis.".format(c.seconds, c.analysed, c.workers, c.fromEarlier))
             for (f in folders) logLine("Folder ${f.id}: ${f.frames.size} subs from ${f.sessions} session(s).")
             // For the performance log: when each stage started, the most memory in use, and CPU time.
@@ -991,8 +1005,10 @@ class AppState {
                 logLine("Auto crop: " + (auto?.let { "${it.w}×${it.h} at ${it.x},${it.y}" } ?: "none"))
                 stack = stack.copy(sources = app.fitsmate.core.StackSources.markSkipped(stack.sources, result.skipped))
                 val finalImage = argbToImage(argb, result.width, result.height)
-                stack = stack.copy(running = false, result = result, previewArgb = argb, preview = finalImage, crop = auto, autoCrop = auto,
-                    live = finalImage, liveCaption = "Finished: ${result.stacked} subs stacked")
+                val doneAt = System.currentTimeMillis()
+                stack = stack.copy(running = false, result = result, previewArgb = argb, preview = finalImage, crop = auto, autoCrop = auto, finishedAt = doneAt,
+                    live = finalImage, liveCaption = "Finished: ${result.stacked} subs stacked in " + duration((doneAt - stack.startedAt) / 1000.0))
+                logLine("Stacked ${result.stacked} subs " + (stack.took ?: "") + ".")
                 logLine("Finished.")
             } catch (e: InterruptedException) {
                 stack = stack.copy(running = false, error = "Stacking cancelled.")
@@ -1167,6 +1183,7 @@ class AppState {
                         var fits: File? = null
                         var subs = 0
                         var seconds = 0.0
+                        val itemStarted = System.currentTimeMillis()
                         if (item.sets.isNotEmpty()) {
                             update { it.copy(status = "Checking subs") }
                             item.sets.forEachIndexed { k, s -> analysingSet = (k + 1) to item.sets.size; measure(s) }
@@ -1207,7 +1224,7 @@ class AppState {
                             if (subs > 0) "$subs subs, %.0f min".format(seconds / 60) else null,
                             if (item.stacks.isNotEmpty()) "${item.stacks.size} earlier stack(s) combined in" else null,
                         ).joinToString(" + ")
-                        update { it.copy(status = "Done: $what", done = true, ok = true, output = fits?.path) }
+                        update { it.copy(status = "Done: $what, in " + duration((System.currentTimeMillis() - itemStarted) / 1000.0), done = true, ok = true, output = fits?.path) }
                         if (fits != null && batch.size == 1 && openInAstroWizard && astroWizardProgram != null) sendToAstroWizard(fits)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
