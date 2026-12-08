@@ -7,7 +7,8 @@ This page groups the changes by feature, newest first, up to Build 79.
 
 ## Comet stacking (Windows and Android)
 
-- **Stack comet** button next to Start stacking. It finds the comet by itself (no clicking on the
+- **☄ Stack comet** button on every stacking screen: next to Start stacking, next to Stack selected in the
+  Library, and on the Star Archive page from the phone or a browser. It finds the comet by itself (no clicking on the
   nucleus), follows it through the subs using their capture times, and stacks the way dedicated tools
   do: once on the stars and once on the comet with the stars taken out, then puts the sharp comet back
   on the sharp stars.
