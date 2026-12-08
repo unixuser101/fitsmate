@@ -878,6 +878,14 @@ class AppState {
         -1L
     }
 
+    /**
+     * After a stack, hands the memory its subs used back to Windows: a full collection lets the
+     * heap shrink at once, instead of FitsMate looking like it holds gigabytes while idle.
+     */
+    private fun releaseMemory() {
+        scope.launch(Dispatchers.IO) { delay(500); System.gc() }
+    }
+
     /** The live view as a JPG, for the phone's Star Archive page; [liveVersion] changes with each new one. */
     @Volatile var liveJpeg: ByteArray? = null
         private set
@@ -1046,6 +1054,7 @@ class AppState {
             stack = stack.copy(finishedAt = System.currentTimeMillis())
             val text = stackLogText()
             withContext(Dispatchers.IO) { runCatching { lastStackLogFile.writeText(text) } }
+            releaseMemory()
             val st = stack
             // The performance log must never break a stack: anything wrong here only skips its line.
             val entry = runCatching {

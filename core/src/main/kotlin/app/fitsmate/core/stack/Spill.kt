@@ -100,8 +100,11 @@ internal class SpillStore(val dir: File, budgetBytes: Long) {
     val toDisk: Int get() = spilled.get()
 
     companion object {
-        /** Up to 40 % of the heap for frames, leaving the rest for the combine strips and work. */
-        fun defaultBudget(): Long = (Runtime.getRuntime().maxMemory() * 0.4).toLong()
+        /**
+         * Up to 30 % of the heap for frames, and never more than 6 GB, leaving the rest for the
+         * combine strips and work. Past that, subs go to the work folder, which is only a little slower.
+         */
+        fun defaultBudget(): Long = minOf((Runtime.getRuntime().maxMemory() * 0.3).toLong(), 6L shl 30)
     }
 }
 
