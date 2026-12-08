@@ -159,7 +159,10 @@ as many as you like; name your signed ones with `_signed`. The object card shows
 versions there are and uses the newest as the object's picture: a new edit saved in Final shows
 within a few seconds. Click the picture to choose a different Final version (or go back to
 Automatic). **Final (n)** on the row opens a window with all the Final pictures; click one to see it
-large, or **Use as picture**.
+large, or **Use as picture**. Zoom with the mouse wheel or **− Fit +**, and drag to move around.
+**Crop…** lets you drag a box over the part to keep; **Save crop** saves it as a new picture in Final
+(`name_crop.jpg`, `name_crop2.jpg`, …) at full resolution, and the original stays as it is. JPG,
+PNG, TIFF and FITS work; a FITS crop stays FITS.
 
 In a clean archive, new stacks from the Library are saved in the object's **Stacked** folder. They
 are listed there with the earlier stacks, but ticking the object doesn't tick FitsMate's own stacks,
