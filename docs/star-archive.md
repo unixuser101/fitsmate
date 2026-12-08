@@ -230,3 +230,32 @@ The server speaks plain HTTP on one port (8642 unless you change it). On your ho
 your home; away from home, use Tailscale, which encrypts the connection. **Listen on** can limit the
 server to one network, such as the PC's Tailscale address. Any browser works too, at the same address.
 
+
+## Back up the archive
+
+**Star Archive backup** on the first screen copies the archive to another drive, a network share,
+or Google Drive.
+
+1. **Back up** is the archive the Library has open (for example `D:\Astronomy\Star Archive`).
+   **Change…** picks another.
+2. **To**: **Choose…** an external drive or folder. For Google Drive, install
+   [Google Drive for desktop](https://www.google.com/drive/download/); FitsMate then offers
+   **Google Drive (G:\My Drive)**, and Drive uploads the backup in the background. Check your Google
+   storage has room for the whole archive.
+3. Press **Back up now**. The first backup is a full copy, kept in
+   `FitsMate Backup\Star Archive\Full 2026-12-08 0200`. A full backup that is stopped or interrupted
+   carries on where it left off next time.
+4. After that, **Back up changes now** (or the daily run) makes a differential backup: only the files
+   new or changed since the full backup, in `Differential 2026-12-09 0200`. Each differential holds
+   everything changed since the full backup, so a restore needs only the full backup and the newest
+   differential. Files that the previous differential already holds are copied from the backup drive,
+   so the archive's own drive is read only for what is really new.
+5. Turn on **Back up changes every day at 02:00**. It runs while FitsMate is open. Tick **Also when
+   FitsMate is closed** to add a *FitsMate Backup* task to Windows Task Scheduler, which runs
+   `FitsMate.exe --backup`; if the PC is off at that time, it runs when the PC is next on.
+6. **Start a new full backup every N days** (blank: only when you press **New full backup**) and
+   **Keep 2 full backups and 7 differentials** decide when old sets are deleted.
+
+Each set lists every archive file in `_fitsmate_backup.tsv`. **Restore…** beside a set rebuilds the
+archive as it was then into an empty folder you choose; it never writes into the archive itself.
+**Backup log** opens the record of every run.

@@ -122,6 +122,9 @@ class AppState {
     private val prefs = java.util.Properties().apply { runCatching { prefsFile.inputStream().use { load(it) } } }
     private fun savePrefs() { runCatching { prefsFile.outputStream().use { prefs.store(it, "FitsMate") } } }
 
+    /** Star Archive backups and their daily schedule. */
+    val backup = BackupManager(home).also { it.startScheduler(scope) }
+
     var screen by mutableStateOf<Screen>(Screen.Connect)
     /** The first screen shows only the Library and the server until Other tools is pressed. */
     var showTools by mutableStateOf(false)

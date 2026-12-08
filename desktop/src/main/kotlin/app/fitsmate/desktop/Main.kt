@@ -101,7 +101,13 @@ import javax.swing.JFileChooser
 
 private val dateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm")
 
-fun main(args: Array<String>) = application {
+fun main(args: Array<String>) {
+    // Windows Task Scheduler's daily run: back up without opening the window.
+    if ("--backup" in args) kotlin.system.exitProcess(BackupManager.runHeadless())
+    gui(args)
+}
+
+private fun gui(args: Array<String>) = application {
     // Explorer's "Open with FitsMate" (and double-clicking a .fits file) passes the file paths here.
     val state = remember { AppState().apply { openFiles(args.filter { !it.startsWith("-") }.map(::File)) } }
     Window(
@@ -255,6 +261,7 @@ fun ConnectScreen(state: AppState) {
                 else OutlinedButton(onClick = { pickFolder("Your archive folder", state.libraryRoot)?.let(state::openLibraryAt) }, enabled = !state.busy) { Text("Another archive…") }
             }
             ServerPanel(state)
+            BackupPanel(state)
             if (!full && state.libraryRoot == null) {
                 HorizontalDivider()
                 TextButton(onClick = { state.showTools = true }) { Text("Other tools: connect a telescope, open a folder or FITS files, combine stacks…") }
