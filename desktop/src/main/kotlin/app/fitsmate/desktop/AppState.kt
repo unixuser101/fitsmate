@@ -681,14 +681,14 @@ class AppState {
             logLine("Checking ${frames.size} subs in ${session.path}.")
             if (done > 0) logLine("$done sub(s) were checked before; using their saved results.")
         }
-        // One sub per core at a time. Each needs a few arrays the size of the frame, so
-        // the heap caps the count too (about 250 MB each, enough for 4K colour subs).
+        // Files are read by one thread, in name order, and measured on all the cores. Twelve
+        // threads reading at once made a hard disk (or a slow SSD) seek back and forth between
+        // files: reading fell to about 12 MB/s while measuring took under 30 ms per sub. Each
+        // measure needs a few arrays the size of the frame, so the heap caps the count too.
         val cores = Runtime.getRuntime().availableProcessors()
         val byMemory = (Runtime.getRuntime().maxMemory() / (250L shl 20)).toInt()
         val workers = minOf(cores, byMemory, todo.size).coerceAtLeast(1)
-        val queue = kotlinx.coroutines.channels.Channel<RemoteEntry>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-        todo.forEach { queue.trySend(it) }
-        queue.close()
+        val readQueue = kotlinx.coroutines.channels.Channel<Pair<RemoteEntry, Result<ByteArray>>>(workers * 2)
         // Workers never wait for the window: results collect here and are shown four times a
         // second. Handing each sub to the UI thread one by one kept the cores idle.
         val started = System.currentTimeMillis()
@@ -707,18 +707,34 @@ class AppState {
         kotlinx.coroutines.coroutineScope {
             val ticker = launch(Dispatchers.Main) { while (true) { delay(250); flush() } }
             kotlinx.coroutines.coroutineScope {
-                repeat(workers) {
-                    launch(Dispatchers.Default) {
-                        for (f in queue) {
-                            try {
+                launch(Dispatchers.IO) {
+                    try {
+                        for (f in todo) {
+                            val r = try {
                                 val file = local(f)
-                                // Reading the file and measuring it are timed apart: a slow disk, or a virus
-                                // scanner checking each file on first open, shows up as read time.
                                 val t0 = System.nanoTime()
                                 val bytes = file.readBytes()
+                                readNanos.addAndGet(System.nanoTime() - t0); readBytes.addAndGet(bytes.size.toLong())
+                                Result.success(bytes)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                Result.failure(e)
+                            }
+                            readQueue.send(f to r)
+                        }
+                    } finally {
+                        readQueue.close()
+                    }
+                }
+                repeat(workers) {
+                    launch(Dispatchers.Default) {
+                        for ((f, read) in readQueue) {
+                            try {
+                                val bytes = read.getOrThrow()
                                 val t1 = System.nanoTime()
                                 val m = FrameAnalyzer().analyze(Fits.readLuminance(bytes.inputStream()))
-                                readNanos.addAndGet(t1 - t0); measureNanos.addAndGet(System.nanoTime() - t1); readBytes.addAndGet(bytes.size.toLong())
+                                measureNanos.addAndGet(System.nanoTime() - t1)
                                 found[f.path] = m
                                 if (toLog) lines += "Sub ${number[f.path]} of ${frames.size} ${f.name}: ${m.stars} stars, FWHM %.2f, roundness %.2f, sky %.0f, noise %.1f".format(m.fwhm, m.roundness, m.background, m.noise)
                             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -754,7 +770,7 @@ class AppState {
                 logLine("Sub ${number[f.path]} ${f.name}: left out, $why")
             }
             logLine("Kept ${frames.size - out} of ${frames.size} subs; $out left out." + if (failedCount.get() > 0) " ${failedCount.get()} could not be read." else "")
-            if (todo.isNotEmpty()) logLine("Reading the files took %.0f ms per sub, measuring them %.0f ms per sub (per thread).".format(readNanos.get() / 1e6 / todo.size, measureNanos.get() / 1e6 / todo.size))
+            if (todo.isNotEmpty()) logLine("Reading the files took %.0f ms per sub (one at a time), measuring them %.0f ms per sub (per thread).".format(readNanos.get() / 1e6 / todo.size, measureNanos.get() / 1e6 / todo.size))
         }
         withContext(Dispatchers.IO) { saveAnalysis(frames.map { it.path }) }
         val check = SetCheck(sequence(session).size, frames.size, frames.count { it.path in badFrames }, failed, firstProblem, r)
