@@ -943,7 +943,7 @@ class AppState {
                 stack = stack.copy(darks = darkNames.distinct().joinToString(", ").ifEmpty { null })
                 if (files.isEmpty()) logLine("Darks: " + (stack.darks ?: "none matched"))
                 subsIn = inputs.size
-                sources.filter { it.role != app.fitsmate.core.StackSources.DARK }.let { s -> inputBytes = s.sumOf { it.size }; sourcePaths += s.map { it.path } }
+                sources.filter { it.role != app.fitsmate.core.StackSources.DARK }.let { s -> inputBytes = s.sumOf { it.bytes }; sourcePaths += s.map { it.path } }
                 val result = withContext(Dispatchers.Default) {
                     Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty(), comet = comet && files.isEmpty()),
                         onProgress = { p ->
