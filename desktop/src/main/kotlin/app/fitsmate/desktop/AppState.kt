@@ -1035,8 +1035,11 @@ class AppState {
      * its nights and scopes with the chosen method, auto-crops, and saves FITS + JPG + log in the
      * target's folder. Nothing is asked; a failed target is noted and the next one starts.
      */
-    fun startBatch(targets: List<Pair<String, List<Session>>>, stacks: Map<String, List<File>> = emptyMap(), onFinished: () -> Unit = {}) {
+    fun startBatch(targets: List<Pair<String, List<Session>>>, stacks: Map<String, List<File>> = emptyMap(), comet: Boolean = false, onFinished: () -> Unit = {}) {
         if (batchRunning || targets.isEmpty()) return
+        // A comet moves between nights, so a comet stack is made from the subs alone; averaging
+        // earlier stacks in would blur it.
+        @Suppress("NAME_SHADOWING") val stacks = if (comet) emptyMap() else stacks
         batch = targets.map { BatchItem(it.first, it.second, stacks[it.first].orEmpty()) }
         batchRunning = true
         cancelFlag = false
@@ -1059,8 +1062,8 @@ class AppState {
                             val used = item.sets.sumOf { stackFrames(it).size }
                             if (used < 2 && item.stacks.size < 2) { update { it.copy(status = "Skipped: fewer than 2 good subs", done = true) }; continue }
                             if (used >= 2) {
-                                update { it.copy(status = "Stacking $used subs from ${item.sets.size} set(s)") }
-                                val ok = runStack(item.target, item.sets, emptyList(), showWindow = false)
+                                update { it.copy(status = (if (comet) "Comet stacking" else "Stacking") + " $used subs from ${item.sets.size} set(s)") }
+                                val ok = runStack(item.target, item.sets, emptyList(), showWindow = false, comet = comet)
                                 if (!ok) { update { it.copy(status = "Failed: ${stack.error ?: "no image"}", done = true) }; if (cancelFlag) break else continue }
                                 val dir = batchFolder(item.sets, item.target) ?: throw IOException("Batch saving needs a folder on this PC.")
                                 fits = writeStack(File(dir, freeName(dir, stackFileName(item.sets.first(), item.target))))
@@ -1459,9 +1462,9 @@ class AppState {
     }
 
     /** Stacks the ticked nights (and earlier stacks), then clears the ticks once something stacked, so the next stack starts fresh. */
-    fun stackLibrarySelection() {
+    fun stackLibrarySelection(comet: Boolean = false) {
         val stacks = libraryTree.associate { it.name to librarySelectedStacks(it) }
-        startBatch(librarySelection(), stacks) { if (batch.any { it.ok }) librarySelected = emptySet() }
+        startBatch(librarySelection(), stacks, comet) { if (batch.any { it.ok }) librarySelected = emptySet() }
     }
 
     // Where batch and Library stacks go. Empty: in each target's folder, as before.
@@ -1798,12 +1801,12 @@ class AppState {
     }
 
     /** Stacks [ids] (Library tick ids) as the window's Stack selected does. False when a stack is already running. */
-    fun stackForServer(ids: Set<String>): Boolean {
+    fun stackForServer(ids: Set<String>, comet: Boolean = false): Boolean {
         if (batchRunning || stack.running) return false
         val valid = libraryTree.flatMap { t -> t.scopes.flatMap { s -> s.nights.map { libraryId(t, s, it) } } + t.stacks.map { libraryStackId(t, it) } }.toSet()
         librarySelected = ids.filter { it in valid }.toSet()
         if (librarySelection().isEmpty()) return false
-        stackLibrarySelection()
+        stackLibrarySelection(comet)
         return true
     }
 

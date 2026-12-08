@@ -188,7 +188,8 @@ class ArchiveServer(private val app: AppState) {
         val body = JSONObject(ex.requestBody.readNBytes(1 shl 20).toString(Charsets.UTF_8).ifBlank { "{}" })
         val ids = body.optJSONArray("ids")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty().toSet()
         ensureLibrary()
-        val started = onMain { app.stackForServer(ids) }
+        val comet = body.optBoolean("comet", false)
+        val started = onMain { app.stackForServer(ids, comet) }
         send(ex, if (started) 202 else 409, if (started) status() else json("error" to "Nothing to stack, or a stack is already running. Tick at least one night with 2 or more subs."))
     }
 
