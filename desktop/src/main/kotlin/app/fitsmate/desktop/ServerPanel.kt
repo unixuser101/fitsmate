@@ -75,6 +75,11 @@ fun ServerPanel(state: AppState) {
                         for ((ip, name) in shown) Text("http://$ip:${state.serverPort}" + (if (name.isNotEmpty()) "   ($name)" else ""), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
                     }
                 }
+                Text("Or open this link (with the pass code in it) and bookmark it:", style = MaterialTheme.typography.bodySmall)
+                SelectionContainer {
+                    val ip = state.serverBind.ifEmpty { addresses.firstOrNull { it.second != "Tailscale" }?.first ?: addresses.firstOrNull()?.first ?: "localhost" }
+                    Text("http://$ip:${state.serverPort}/?key=${state.serverKey}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                }
                 Text("If Windows asks whether FitsMate may use the network, allow Private networks.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { state.browse("http://${state.serverBind.ifEmpty { "localhost" }}:${state.serverPort}/") }) { Text("Open in browser") }

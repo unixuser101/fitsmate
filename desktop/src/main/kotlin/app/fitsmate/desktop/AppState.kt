@@ -126,6 +126,8 @@ class AppState {
     val backup = BackupManager(home).also { it.startScheduler(scope) }
 
     var screen by mutableStateOf<Screen>(Screen.Connect)
+    /** The first screen shows only the Library and the server until Other tools is pressed. */
+    var showTools by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var notice by mutableStateOf<String?>(null)
@@ -199,6 +201,25 @@ class AppState {
     }
 
     val canSelfUpdate get() = Updater.canSelfUpdate
+
+    /** Checks GitHub now and waits for the answer (the Star Archive server's update check; not on the UI thread). */
+    fun checkForUpdateNow() {
+        val r = runCatching { Updater.latest() }.getOrNull() ?: return
+        runBlocking(Dispatchers.Main) {
+            latestRelease = r
+            if (r.build > BuildInfo.BUILD) update = r.build
+        }
+    }
+
+    /** Updates from the phone or a browser: null when the update started, else why not. */
+    fun updateForServer(): String? = when {
+        updating != null -> null
+        latestRelease == null || (update ?: 0) <= BuildInfo.BUILD -> "This PC already has the newest build (${BuildInfo.BUILD})."
+        !Updater.canSelfUpdate -> "This copy of FitsMate can't update itself. Update it on the PC."
+        stack.running || batchRunning -> "A stack is running on the PC. Update when it has finished."
+        copyJob != null || archiveJob?.running == true -> "FitsMate on the PC is copying files. Update when it has finished."
+        else -> { updateNow { kotlin.system.exitProcess(0) }; null }
+    }
 
     /** Downloads and installs the new build, then closes so it can restart as the new version. */
     fun updateNow(exit: () -> Unit) {
