@@ -1707,6 +1707,76 @@ class AppState {
         if (!process.isAlive && process.exitValue() != 0) error = "AstroWizard closed straight away (exit code ${process.exitValue()}). Try opening ${fits.path} from AstroWizard's own Load button."
     }
 
+    // ---- Star Archive server: the phone (or any browser) uploads subs and stacks over the network ----
+
+    /** Serve the archive on the network. Remembered, so the server starts with FitsMate. */
+    var serverOn by mutableStateOf(prefs.getProperty("server.on", "false") == "true")
+        private set
+    var serverPort by mutableStateOf(prefs.getProperty("server.port", "${ArchiveServer.DEFAULT_PORT}").toIntOrNull() ?: ArchiveServer.DEFAULT_PORT)
+        private set
+    /** The address to listen on: empty for every network, else one of this PC's (e.g. its Tailscale 100.x address). */
+    var serverBind by mutableStateOf(prefs.getProperty("server.bind", ""))
+        private set
+    /** The pass code the phone and browsers must give. Made once, changeable. */
+    var serverKey by mutableStateOf(prefs.getProperty("server.key")?.takeIf { it.length >= 6 } ?: ArchiveServer.newKey().also { prefs.setProperty("server.key", it); savePrefs() })
+        private set
+    /** "Running at …" or why it could not start. */
+    var serverStatus by mutableStateOf<String?>(null)
+    /** Uploads and filing, for the window. */
+    var serverActivity by mutableStateOf<String?>(null)
+    val server = ArchiveServer(this)
+
+    /** The archive the server files uploads into and stacks from. */
+    val serverArchive: File? get() = libraryRoot
+
+    fun setServer(on: Boolean, port: Int = serverPort, bind: String = serverBind) {
+        serverOn = on; serverPort = port; serverBind = bind.trim()
+        prefs.setProperty("server.on", on.toString()); prefs.setProperty("server.port", port.toString()); prefs.setProperty("server.bind", serverBind); savePrefs()
+        restartServer()
+    }
+
+    fun newServerKey() { serverKey = ArchiveServer.newKey(); prefs.setProperty("server.key", serverKey); savePrefs() }
+
+    fun restartServer() {
+        server.stop()
+        serverStatus = null
+        if (!serverOn) return
+        serverStatus = try { server.start(serverBind, serverPort); "Running on port $serverPort" } catch (e: Exception) {
+            "Could not start on port $serverPort: ${e.message ?: e}. Another program may be using it; try another port."
+        }
+    }
+
+    /** This PC's addresses the phone can use, Tailscale (100.x) marked. */
+    fun serverAddresses(): List<Pair<String, String>> = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.flatMap { ni ->
+            ni.inetAddresses.toList().filterIsInstance<Inet4Address>().map { a ->
+                val ip = a.hostAddress
+                val tail = ip.startsWith("100.") && (ip.split('.').getOrNull(1)?.toIntOrNull() ?: 0) in 64..127
+                ip to (if (tail) "Tailscale" else ni.displayName ?: ni.name)
+            }
+        }.distinctBy { it.first }
+    }.getOrDefault(emptyList())
+
+    /** Reloads the archive's Library (after uploads were filed), unless a stack or copy is running. */
+    fun reloadLibraryForServer(): Boolean {
+        val root = libraryRoot ?: return false
+        if (batchRunning || stack.running || copyJob != null || archiveJob?.running == true) return false
+        openLibraryAt(root)
+        return true
+    }
+
+    /** Stacks [ids] (Library tick ids) as the window's Stack selected does. False when a stack is already running. */
+    fun stackForServer(ids: Set<String>): Boolean {
+        if (batchRunning || stack.running) return false
+        val valid = libraryTree.flatMap { t -> t.scopes.flatMap { s -> s.nights.map { libraryId(t, s, it) } } + t.stacks.map { libraryStackId(t, it) } }.toSet()
+        librarySelected = ids.filter { it in valid }.toSet()
+        if (librarySelection().isEmpty()) return false
+        stackLibrarySelection()
+        return true
+    }
+
+    init { if (serverOn) restartServer() }
+
     // Thumbnails: the newest stack's JPG, else a stretched preview of a sub from the biggest night.
     val thumbnails = mutableStateMapOf<String, ImageBitmap?>()
 
@@ -1771,7 +1841,11 @@ class AppState {
     }
     private val thumbDir get() = File(home, "thumbs").apply { mkdirs() }
 
-    suspend fun objectThumbnail(t: app.fitsmate.core.LibraryTree.Target): ImageBitmap? {
+    suspend fun objectThumbnail(t: app.fitsmate.core.LibraryTree.Target): ImageBitmap? =
+        objectThumbnailFile(t)?.let { f -> withContext(Dispatchers.IO) { runCatching { javax.imageio.ImageIO.read(f).toComposeImageBitmap() }.getOrNull() } }
+
+    /** The object's small picture as a cached JPG (made on first use), for the window and the Star Archive server. */
+    suspend fun objectThumbnailFile(t: app.fitsmate.core.LibraryTree.Target): File? {
         val out = libraryOutputs[t.name]?.firstOrNull()
         val sub = t.scopes.flatMap { it.nights }.maxByOrNull { it.subs }?.sets?.flatMap { it.lightFrames }?.sortedBy { it.name }?.let { it.getOrNull(it.size / 2) }
         val earlier = t.stacks.firstOrNull()?.file
@@ -1803,7 +1877,7 @@ class AppState {
                     }
                     javax.imageio.ImageIO.write(small, "jpg", cached)
                 }
-                javax.imageio.ImageIO.read(cached).toComposeImageBitmap()
+                cached.takeIf { it.isFile }
             }.getOrNull()
         }
     }

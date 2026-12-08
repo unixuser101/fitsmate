@@ -99,6 +99,10 @@ jobs:
         run: |
           set -o pipefail
           xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demoLibrary --stacktrace | tee -a demo.log
+      - name: Star Archive server (upload, filing, Library and stacking over the network)
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demoServer --stacktrace | tee -a demo.log
       - name: Collect screenshots
         run: |
           mkdir shots

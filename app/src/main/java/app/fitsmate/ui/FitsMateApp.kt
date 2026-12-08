@@ -43,6 +43,7 @@ fun FitsMateApp(vm: ScopeViewModel = viewModel()) {
                     is Screen.Review -> ReviewScreen(s.session, s.index, state, vm)
                     is Screen.Stack -> StackScreen(s.session, state, vm)
                     is Screen.Files -> FileViewerScreen(s.files, s.index, vm) { openFiles.launch(arrayOf("*/*")) }
+                    Screen.Server -> ServerScreen(state, vm)
                 }
             }
             state.notice?.let { msg ->

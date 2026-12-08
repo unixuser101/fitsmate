@@ -50,7 +50,7 @@ compose.desktop {
             vendor = "FitsMate"
             modules(
                 "java.naming", "java.management", "java.logging", "java.security.jgss", "java.sql", "java.net.http",
-                "java.prefs", "jdk.crypto.ec", "jdk.unsupported", "jdk.charsets", "jdk.localedata", "jdk.zipfs",
+                "java.prefs", "jdk.httpserver", "jdk.crypto.ec", "jdk.unsupported", "jdk.charsets", "jdk.localedata", "jdk.zipfs",
             )
             // Explorer's "Open with" and double-click for FITS files open them straight in the viewer.
             for (ext in listOf("fits", "fit", "fts")) fileAssociation("image/fits", ext, "FITS image")
@@ -89,5 +89,12 @@ tasks.register<JavaExec>("updaterCheck") {
 tasks.register<JavaExec>("demoLibrary") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("app.fitsmate.desktop.DemoLibraryKt")
+    args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path)
+}
+
+// The Star Archive server as the phone uses it: pass code, upload, filing, Library, stacking.
+tasks.register<JavaExec>("demoServer") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("app.fitsmate.desktop.DemoServerKt")
     args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path)
 }

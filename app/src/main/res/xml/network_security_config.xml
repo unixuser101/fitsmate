@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The telescope speaks plain FTP on its own WiFi; nothing else is fetched. -->
+<!-- The telescope speaks plain FTP on its own WiFi, and FitsMate on the PC (the Star Archive
+     server) answers plain HTTP at whatever address the user types: a home network address or a
+     Tailscale one, where Tailscale already encrypts the traffic. Google Drive and updates use HTTPS. -->
 <network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">192.168.88.1</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

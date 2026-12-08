@@ -66,6 +66,7 @@ fun LibraryScreen(state: AppState) {
         while (true) { kotlinx.coroutines.delay(10_000); runCatching { state.refreshFinals() } }
     }
     Page("Library", state, actions = {
+        if (state.server.running) Text("Server on, port ${state.serverPort}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
         TextButton(onClick = { state.openLibrary() }) { Text("Refresh") }
     }) { mod ->
         Column(mod.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
