@@ -46,6 +46,13 @@ import androidx.compose.ui.unit.dp
 import app.fitsmate.core.LibraryTree
 import app.fitsmate.core.ScopeIdentity
 import java.io.File
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.detectDragGestures
 
 private fun tri(ids: List<String>, chosen: Set<String>) = when (ids.count { it in chosen }) {
     0 -> ToggleableState.Off
@@ -223,22 +230,24 @@ fun StacksDialog(state: AppState) {
     )
 }
 
-/** A window with all of an object's Final pictures; click one to see it large. */
+/** A window with all of an object's Final pictures: click one to see it large, zoom, and crop it into a new Final picture. */
 @Composable
 fun FinalsWindow(state: AppState) {
-    val t = state.showingFinals ?: return
-    var big by remember(t) { mutableStateOf(t.finals.firstOrNull()) }
+    val shown = state.showingFinals ?: return
+    // Follow the Library, so a crop just saved appears in the list.
+    val t = state.libraryTree.firstOrNull { it.name == shown.name } ?: shown
+    var big by remember(shown.name) { mutableStateOf(t.finals.firstOrNull()) }
     androidx.compose.ui.window.Window(onCloseRequest = { state.showingFinals = null }, title = "Final pictures: ${t.name}",
-        state = androidx.compose.ui.window.rememberWindowState(size = androidx.compose.ui.unit.DpSize(1200.dp, 800.dp))) {
+        state = androidx.compose.ui.window.rememberWindowState(size = androidx.compose.ui.unit.DpSize(1280.dp, 860.dp))) {
         MaterialTheme(colorScheme = MaterialTheme.colorScheme) {
             androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(150.dp), Modifier.width(340.dp).fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(t.finals.size) { i ->
+                        items(t.finals.size, key = { t.finals[it].path }) { i ->
                             val f = t.finals[i]
-                            val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, f.path) { value = state.fileThumbnail(f) }
-                            Column(Modifier.clickable { big = f }.background(if (big == f) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, MaterialTheme.shapes.small).padding(4.dp)) {
+                            val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, f.path, f.lastModified()) { value = state.fileThumbnail(f) }
+                            Column(Modifier.clickable { big = f }.background(if (big?.path == f.path) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, MaterialTheme.shapes.small).padding(4.dp)) {
                                 Box(Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 110.dp).background(Color(0xFF0B1020), MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
                                     img?.let { Image(it, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                                 }
@@ -249,21 +258,112 @@ fun FinalsWindow(state: AppState) {
                     Column(Modifier.weight(1f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val f = big
                         if (f == null) Text("No pictures in Final yet.")
-                        else {
-                            val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, f.path, f.lastModified()) { value = null; value = state.fileImage(f, 1800) }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(f.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                Text(java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(), style = MaterialTheme.typography.bodySmall)
-                                TextButton(onClick = { state.chooseThumbnail(t, f) }) { Text("Use as picture") }
-                                TextButton(onClick = { state.openFolder(f.parentFile) }) { Text("Folder") }
-                            }
-                            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                                img?.let { Image(it, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } ?: Text("Loading…", color = Color.Gray)
-                            }
-                        }
+                        else FinalViewer(state, t, f) { saved -> big = saved }
                     }
                 }
             }
+        }
+    }
+}
+
+/** One Final picture: zoom (wheel, buttons), pan (drag), and crop (drag a box, then save it as a new Final picture). */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File) -> Unit) {
+    val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, f.path, f.lastModified()) { value = null; value = state.fileImage(f, 3000) }
+    val dims by produceState<Pair<Int, Int>?>(null, f.path, f.lastModified()) { value = state.pictureSize(f) }
+    var zoom by remember(f.path) { mutableStateOf(1f) }
+    var pan by remember(f.path) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var cropping by remember(f.path) { mutableStateOf(false) }
+    var dragFrom by remember(f.path) { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var dragTo by remember(f.path) { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var saving by remember { mutableStateOf(false) }
+    var message by remember(f.path) { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+    // Where the picture sits in the box at zoom 1 (fitted, centred), and screen point -> picture fraction.
+    fun fitted(): androidx.compose.ui.geometry.Rect? {
+        val im = img ?: return null
+        if (box.width == 0 || box.height == 0) return null
+        val s = minOf(box.width.toFloat() / im.width, box.height.toFloat() / im.height)
+        val w = im.width * s; val h = im.height * s
+        return androidx.compose.ui.geometry.Rect((box.width - w) / 2, (box.height - h) / 2, (box.width + w) / 2, (box.height + h) / 2)
+    }
+    fun toFraction(p: androidx.compose.ui.geometry.Offset): androidx.compose.ui.geometry.Offset? {
+        val r = fitted() ?: return null
+        val c = androidx.compose.ui.geometry.Offset(box.width / 2f, box.height / 2f)
+        val q = c + (p - pan - c) / zoom
+        return androidx.compose.ui.geometry.Offset(((q.x - r.left) / r.width).coerceIn(0f, 1f), ((q.y - r.top) / r.height).coerceIn(0f, 1f))
+    }
+    val cropFractions = run {
+        val a = dragFrom?.let(::toFraction); val b = dragTo?.let(::toFraction)
+        if (a == null || b == null) null else app.fitsmate.core.FinalCrop.Fractions(a.x.toDouble(), a.y.toDouble(), b.x.toDouble(), b.y.toDouble()).normalised()
+    }
+    val cropPixels = dims?.let { (w, h) -> cropFractions?.let { app.fitsmate.core.FinalCrop.pixels(it, w, h) } }
+
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(f.name, fontWeight = FontWeight.SemiBold)
+            Text(listOfNotNull(java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(),
+                dims?.let { "${it.first}×${it.second}" }, "zoom %.0f%%".format(zoom * 100)).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+        }
+        TextButton(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(1f); if (zoom == 1f) pan = androidx.compose.ui.geometry.Offset.Zero }) { Text("−") }
+        TextButton(onClick = { zoom = 1f; pan = androidx.compose.ui.geometry.Offset.Zero }) { Text("Fit") }
+        TextButton(onClick = { zoom = (zoom * 1.25f).coerceAtMost(16f) }) { Text("+") }
+        if (!cropping) OutlinedButton(onClick = { cropping = true; dragFrom = null; dragTo = null; message = null }) { Text("Crop…") }
+        else TextButton(onClick = { cropping = false; dragFrom = null; dragTo = null }) { Text("Cancel crop") }
+        TextButton(onClick = { state.chooseThumbnail(t, f) }) { Text("Use as picture") }
+        TextButton(onClick = { state.openFolder(f.parentFile) }) { Text("Folder") }
+    }
+    if (cropping) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(cropPixels?.let { "Crop ${it[2]}×${it[3]} at ${it[0]},${it[1]}: saved as a new picture in Final, the original stays as it is." }
+            ?: "Drag a box over the part to keep. Zoom first for a close crop.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        Button(onClick = {
+            val c = cropFractions ?: return@Button
+            saving = true
+            scope.launch {
+                val r = runCatching { state.saveFinalCrop(f, c) }
+                saving = false
+                r.onSuccess { out -> message = "Saved ${out.name}"; cropping = false; dragFrom = null; dragTo = null; state.refreshFinals(); onSaved(out) }
+                    .onFailure { message = "Couldn't save the crop: ${it.message ?: it}" }
+            }
+        }, enabled = cropPixels != null && !saving) { Text(if (saving) "Saving…" else "Save crop") }
+    }
+    message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+    Box(Modifier.fillMaxSize().background(Color.Black).clipToBounds()
+        .onSizeChanged { box = it }
+        .onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Scroll) { e ->
+            val dy = e.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+            if (dy != 0f) {
+                val old = zoom
+                val nz = (if (dy < 0) zoom * 1.2f else zoom / 1.2f).coerceIn(1f, 16f)
+                // Keep the point under the mouse where it is.
+                val p = e.changes.first().position
+                val c = androidx.compose.ui.geometry.Offset(box.width / 2f, box.height / 2f)
+                pan = if (nz == 1f) androidx.compose.ui.geometry.Offset.Zero else p - c - (p - pan - c) * (nz / old)
+                zoom = nz
+            }
+        }
+        .pointerInput(f.path, cropping) {
+            detectDragGestures(
+                onDragStart = { o -> if (cropping) { dragFrom = o; dragTo = o } },
+                onDrag = { change, d -> change.consume(); if (cropping) dragTo = change.position else if (zoom > 1f) pan += d },
+            )
+        }, contentAlignment = Alignment.Center) {
+        val im = img
+        if (im == null) Text("Loading…", color = Color.Gray)
+        else Image(im, f.name, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y }, contentScale = ContentScale.Fit)
+        val a = dragFrom; val b = dragTo
+        if (cropping && a != null && b != null) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val tl = androidx.compose.ui.geometry.Offset(minOf(a.x, b.x), minOf(a.y, b.y))
+            val sz = androidx.compose.ui.geometry.Size(kotlin.math.abs(a.x - b.x), kotlin.math.abs(a.y - b.y))
+            val dim = Color.Black.copy(alpha = 0.5f)
+            drawRect(dim, androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Size(size.width, tl.y))
+            drawRect(dim, androidx.compose.ui.geometry.Offset(0f, tl.y + sz.height), androidx.compose.ui.geometry.Size(size.width, size.height - tl.y - sz.height))
+            drawRect(dim, androidx.compose.ui.geometry.Offset(0f, tl.y), androidx.compose.ui.geometry.Size(tl.x, sz.height))
+            drawRect(dim, androidx.compose.ui.geometry.Offset(tl.x + sz.width, tl.y), androidx.compose.ui.geometry.Size(size.width - tl.x - sz.width, sz.height))
+            drawRect(Color(0xFFFFC107), tl, sz, style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
         }
     }
 }

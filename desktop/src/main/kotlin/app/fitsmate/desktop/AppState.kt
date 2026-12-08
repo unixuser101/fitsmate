@@ -1832,6 +1832,54 @@ class AppState {
         choosingThumbnail = null
     }
 
+    /** Width and height of a picture or FITS file in its own pixels, without decoding it all. */
+    suspend fun pictureSize(f: File): Pair<Int, Int>? = withContext(Dispatchers.IO) {
+        runCatching {
+            if (f.extension.lowercase() in setOf("fit", "fits", "fts")) f.inputStream().buffered().use { Fits.readHeader(it) }.let { it.axis(1) to it.axis(2) }
+            else javax.imageio.ImageIO.createImageInputStream(f).use { iis ->
+                val r = javax.imageio.ImageIO.getImageReaders(iis).next()
+                try { r.input = iis; r.getWidth(0) to r.getHeight(0) } finally { r.dispose() }
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Saves part of a Final picture as a new picture beside it (`name_crop.ext`), from the
+     * original pixels at full size; the original is not changed. FITS stays FITS (32-bit float).
+     */
+    suspend fun saveFinalCrop(src: File, crop: app.fitsmate.core.FinalCrop.Fractions): File = withContext(Dispatchers.IO) {
+        val out = File(src.parentFile, app.fitsmate.core.FinalCrop.newName(src.parentFile, src.name))
+        val ext = src.extension.lowercase()
+        if (ext in setOf("fit", "fits", "fts")) {
+            val im = src.inputStream().buffered(1 shl 16).use { Fits.readImage(it) }
+            val (x, y, w, h) = app.fitsmate.core.FinalCrop.pixels(crop, im.width, im.height, bottomUp = true).toList()
+            val planes = im.planes.map { p -> FloatArray(w * h).also { o -> for (r in 0 until h) System.arraycopy(p, (y + r) * im.width + x, o, r * w, w) } }
+            val keep = listOf("OBJECT", "TELESCOP", "INSTRUME", "DATE-OBS", "EXPTIME", "STACKCNT", "BAYERPAT").mapNotNull { k -> im.header.string(k)?.let { v -> k to (if (v.toDoubleOrNull() != null) v else "'" + v.replace("'", "''") + "'") } }
+            out.outputStream().buffered().use { app.fitsmate.core.stack.FitsWriter.write(it, w, h, planes, keep) }
+        } else {
+            val img = javax.imageio.ImageIO.read(src) ?: throw IOException("Can't read ${src.name}")
+            val (x, y, w, h) = app.fitsmate.core.FinalCrop.pixels(crop, img.width, img.height).toList()
+            val part = img.getSubimage(x, y, w, h)
+            val format = when (ext) { "jpg", "jpeg" -> "jpg"; "tif", "tiff" -> "tif"; else -> "png" }
+            if (format == "jpg") {
+                // Rewrite at high quality; a JPEG can't hold an alpha channel.
+                val rgb = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB).apply { createGraphics().apply { drawImage(part, 0, 0, null); dispose() } }
+                val writer = javax.imageio.ImageIO.getImageWritersByFormatName("jpg").next()
+                javax.imageio.ImageIO.createImageOutputStream(out).use { ios ->
+                    writer.output = ios
+                    val param = writer.defaultWriteParam.apply { compressionMode = javax.imageio.ImageWriteParam.MODE_EXPLICIT; compressionQuality = 0.95f }
+                    writer.write(null, javax.imageio.IIOImage(rgb, null, null), param)
+                    writer.dispose()
+                }
+            } else {
+                val copy = java.awt.image.BufferedImage(img.colorModel, img.raster.createCompatibleWritableRaster(w, h), img.isAlphaPremultiplied, null)
+                copy.data = part.data.createTranslatedChild(0, 0)
+                if (!javax.imageio.ImageIO.write(copy, format, out)) throw IOException("Can't write a $format file here")
+            }
+        }
+        out
+    }
+
     /** [f] as a picture up to [maxSide] pixels, for looking at (not cached). */
     suspend fun fileImage(f: File, maxSide: Int = 1600): ImageBitmap? = withContext(Dispatchers.IO) {
         runCatching {

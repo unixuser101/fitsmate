@@ -196,6 +196,22 @@ fun main(args: Array<String>) {
                 withContext(Dispatchers.IO) { javax.imageio.ImageIO.write(java.awt.Robot().createScreenCapture(java.awt.Rectangle(java.awt.Toolkit.getDefaultToolkit().screenSize)), "png", File(shots, "library-16-finals-window.png")) }
                 state.showingFinals = null
 
+                // Crop Final pictures into new ones: a JPG (64x48) and a FITS (the stack), originals unchanged.
+                val jpgCrop = state.saveFinalCrop(signed, app.fitsmate.core.FinalCrop.Fractions(0.25, 0.25, 0.75, 0.75))
+                val fitsFinal = File(clean, "M 45/Stacked/FitsMate_M 45_26x_plus_1_stacks.fits").copyTo(File(clean, "M 45/Final/M45_final.fits"))
+                val fitsCrop = state.saveFinalCrop(fitsFinal, app.fitsmate.core.FinalCrop.Fractions(0.0, 0.0, 0.5, 0.5))
+                val jpgSize = state.pictureSize(jpgCrop); val fitsSize = state.pictureSize(fitsCrop); val fitsFull = state.pictureSize(fitsFinal)
+                val cropPreview = runCatching { fitsCrop.inputStream().buffered().use { app.fitsmate.core.Fits.readPreview(it, 400) } }.getOrNull()
+                println("CROP " + jpgCrop.name + " " + jpgSize + " " + fitsCrop.name + " " + fitsSize + " of " + fitsFull + " previewOk=" + (cropPreview != null) + " signedStill=" + state.pictureSize(signed))
+                state.refreshFinals()
+                state.showingFinals = state.libraryTree.first { it.name == "M 45" }
+                delay(2500)
+                withContext(Dispatchers.IO) { javax.imageio.ImageIO.write(java.awt.Robot().createScreenCapture(java.awt.Rectangle(java.awt.Toolkit.getDefaultToolkit().screenSize)), "png", File(shots, "library-16b-finals-with-crops.png")) }
+                state.showingFinals = null
+                val cropsOk = jpgCrop.name == "M45_v2_signed_crop.jpg" && jpgSize == (32 to 24) && fitsSize != null && fitsFull != null &&
+                    kotlin.math.abs(fitsSize.first - fitsFull.first / 2) <= 1 && kotlin.math.abs(fitsSize.second - fitsFull.second / 2) <= 1 && cropPreview != null &&
+                    state.pictureSize(signed) == (64 to 48) && state.libraryTree.first { it.name == "M 45" }.finals.any { it.name == "M45_final_crop.fits" }
+
                 // Archive check: a DWARF sub put in the S50 folder, and an M 45 sub in SH2-142's folder.
                 val lightsS50 = File(clean, "M 45/S50/2025-11-18/lights")
                 val dwarfSub = File(clean, "M 45/DwarfMini").walkTopDown().first { it.isFile && it.name.startsWith("M45_") }
@@ -241,6 +257,7 @@ fun main(args: Array<String>) {
                     "stack sources not recorded".takeIf { plusSources == null || plusSources.none { it.role == "stack" } || rawSources == null || rawSources.count { it.role == "sub" } < 20 },
                     "archive check missed a misplaced sub".takeIf { planted.any { p -> found.none { it.entry.path == p && it.suggested != null } } },
                     "archive check didn't move the subs".takeIf { !movedOk },
+                    "Final crops not saved right".takeIf { !cropsOk },
                     "picture choice not kept".takeIf { pickedName != "M45_v2_signed.jpg" },
                     "Final not listed".takeIf { m45final.finals.size != 1 || m45final.signed.size != 1 || !signed.isFile },
                     "earlier stacks not listed".takeIf { withStacks.stacks.size != 1 || m1 == null || m1.stacks.size != 2 || m1.subs != 0 || withStacks.subs != state.libraryTree.first { it.name == "M 45" }.subs },
