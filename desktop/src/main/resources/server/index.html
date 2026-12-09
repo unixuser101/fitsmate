@@ -44,7 +44,9 @@
   details.upload summary { cursor:pointer; font-weight:600; }
   progress { width:100%; height:14px; }
   .viewer { position:fixed; inset:0; background:rgba(0,0,0,.92); z-index:10; display:none; align-items:center; justify-content:center; flex-direction:column; }
-  .viewer img { max-width:100%; max-height:85vh; }
+  /* Sized from the viewer box, not vh: inside the phone app's WebView vh can be 0, which drew the picture at zero height. */
+  .viewer { display:none; grid-template-rows:minmax(0,1fr) auto auto; justify-items:center; align-items:center; padding:8px 0 12px; box-sizing:border-box; touch-action:pinch-zoom; }
+  .viewer img { max-width:100%; max-height:100%; min-height:0; object-fit:contain; }
   .viewer .cap { color:#ccc; font-size:13px; padding:8px; }
 </style>
 </head>
@@ -199,7 +201,7 @@ function showPicture(url, cap, original) {
     $('viewCap').textContent = "Couldn't show this picture. Use Download instead.";
   };
   $('viewImg').src = url;
-  $('viewer').style.display = 'flex';
+  $('viewer').style.display = 'grid';
 }
 $('viewClose').onclick = () => { $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); };
 $('viewer').onclick = e => { if (e.target.id === 'viewer') $('viewClose').onclick(); };
