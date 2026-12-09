@@ -11,6 +11,18 @@ import kotlin.random.Random
  * `./gradlew :desktop:sasProCheck -PsasPro=D:\Astronomy\code\setiastrosuitepro -PrcAstro=D:\Astronomy\RC-Astro\CLI\rc-astro.exe`
  */
 fun main(args: Array<String>) {
+    // NoiseXTerminator: Denoise with a finer setting must not send overlapping options.
+    run {
+        val ps = listOf("dn", "di", "dc", "dhf", "dlf", "dihf", "dilf", "dchf", "dclf").map { RcAstro.Param(it, it, "--$it", false, 0.9, 0.0, 1.0, 2) }
+        val only = SasProWorkflows.rcArgs(ps, mapOf("dn" to 1.0))
+        check(only == listOf("--dn", "1.00")) { "dn alone: $only" }
+        val heavy = SasProWorkflows.rcArgs(ps, ps.associate { it.name to 1.0 })
+        check(heavy == listOf("--dihf", "1.00", "--dilf", "1.00", "--dchf", "1.00", "--dclf", "1.00")) { "all set: $heavy" }
+        val mix = SasProWorkflows.rcArgs(ps, mapOf("dn" to 0.5, "dc" to 1.0))
+        check(mix == listOf("--dihf", "0.50", "--dilf", "0.50", "--dchf", "1.00", "--dclf", "1.00")) { "dn+dc: $mix" }
+        println("rcArgs: ok")
+        if (args.isEmpty()) return
+    }
     val out = File(args.getOrElse(1) { "build/saspro-check" }).apply { mkdirs() }
     fun check(ok: Boolean, what: String) { println((if (ok) "ok   " else "FAIL ") + what); if (!ok) System.exit(1) }
 

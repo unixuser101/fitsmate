@@ -572,9 +572,10 @@ object SasProWorkflows {
             // RC Astro's own settings as sliders: its parameter list, at the values set (else its defaults).
             val params = rc?.params(product).orEmpty()
             val set = rcValues[step].orEmpty()
-            val args = baseArgs + params.filter { p -> set[p.name]?.let { kotlin.math.abs(it - p.default) > 1e-9 } == true }.flatMap { p -> listOf(p.flag, p.format(set.getValue(p.name))) }
+            val args = baseArgs + rcArgs(params, set)
             val knobs = params.takeIf { it.isNotEmpty() }?.let { ps -> JSONArray(ps.map { p -> Knob(p.name, p.label, p.min, p.max, p.default, p.whole).json(set[p.name] ?: p.default) }) }
-            fun shot(label: String, how: String, kind: String, file: File?, note: String? = null) = this.shot(label, how, kind, file, note, knobs = if (kind == "skipped") null else knobs)
+            // A step RC Astro refused keeps its sliders, so the setting that broke it can be put right and re-run.
+            fun shot(label: String, how: String, kind: String, file: File?, note: String? = null) = this.shot(label, how, kind, file, note, knobs = knobs)
             val rc = rc ?: run { skipped += "$label (RC Astro's rc-astro.exe isn't found)"; shot(label, describe(Step.Rc(label, product, args)), "skipped", null, "RC Astro's rc-astro.exe isn't found"); return null }
             // RC Astro is the slow part: reuse its last output when nothing before it changed.
             if (!changed && cacheDir != null) {
@@ -727,8 +728,32 @@ object SasProWorkflows {
             else -> null
         }
     }
+    /**
+     * The rc-astro flags for the sliders set away from their defaults. NoiseXTerminator refuses two
+     * options that cover the same noise (Denoise and Denoise Color both cover colour noise), so when
+     * any of its finer ones is set, each of the four bands (fine/blotchy × brightness/colour) gets its
+     * own value (the finest setting that covers it wins) and only the four single-band options go.
+     */
+    fun rcArgs(params: List<RcAstro.Param>, set: Map<String, Double>): List<String> {
+        val byName = params.associateBy { it.name }
+        fun changed(n: String) = byName[n]?.let { p -> set[n]?.let { kotlin.math.abs(it - p.default) > 1e-9 } } == true
+        val bands = mapOf("dihf" to listOf("dn", "di", "dhf"), "dilf" to listOf("dn", "di", "dlf"), "dchf" to listOf("dn", "dc", "dhf"), "dclf" to listOf("dn", "dc", "dlf"))
+        val finer = listOf("di", "dc", "dhf", "dlf", "dihf", "dilf", "dchf", "dclf")
+        val split = bands.keys.all { it in byName } && finer.any { changed(it) }
+        return params.flatMap { p ->
+            when {
+                split && p.name == "dn" || split && p.name in finer && p.name !in bands -> emptyList()
+                split && p.name in bands -> {
+                    val v = (listOf(p.name) + bands.getValue(p.name).reversed()).firstOrNull { changed(it) }?.let { set.getValue(it) } ?: p.default
+                    if (kotlin.math.abs(v - p.default) > 1e-9) listOf(p.flag, p.format(v)) else emptyList()
+                }
+                changed(p.name) -> listOf(p.flag, p.format(set.getValue(p.name)))
+                else -> emptyList()
+            }
+        }
+    }
     /** RC Astro's fine-tuning sliders, kept under "More settings" so the main ones stand out. */
-    fun sliderAdvanced(step: String, key: String) = key in setOf("overlap", "di", "dhf", "dlf", "dihf", "dilf", "dchf", "dclf", "fs", "it", "nsd")
+    fun sliderAdvanced(step: String, key: String) = key in setOf("overlap", "di", "dc", "dhf", "dlf", "dihf", "dilf", "dchf", "dclf", "fs", "it", "nsd")
     /** Light, Standard and Heavy for an RC Astro box, as multiples of its own defaults. */
     val LEVELS = listOf("Light" to 0.6, "Standard" to 1.0, "Heavy" to 1.4)
 
