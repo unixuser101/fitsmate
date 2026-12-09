@@ -95,7 +95,7 @@ fun ServerScreen(state: UiState, vm: ScopeViewModel) {
                     }
                     // Share a picture from the page: the PC's file is fetched (with the pass code) and handed to Android's share sheet.
                     addJavascriptInterface(PictureSharer(ctx, base, state.serverKey), "FitsMate")
-                    loadUrl("$base/")
+                    loadUrl("$base/" + state.serverHash)
                     web = this
                 }
             },

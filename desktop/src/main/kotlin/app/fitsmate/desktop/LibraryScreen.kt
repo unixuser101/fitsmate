@@ -74,9 +74,8 @@ fun LibraryScreen(state: AppState) {
     androidx.compose.runtime.LaunchedEffect(state.libraryRoot, state.archiveSource) {
         while (true) { kotlinx.coroutines.delay(10_000); runCatching { state.refreshFinals() } }
     }
-    Page("Library", state, actions = {
+    Page("Library", state, back = false, actions = {
         if (state.server.running) Text("Server on, port ${state.serverPort}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
-        TextButton(onClick = { state.showTools = true; state.disconnect() }) { Text("Other tools…") }
         TextButton(onClick = { state.openLibrary() }) { Text("Refresh") }
     }) { mod ->
         Column(mod.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -172,13 +171,6 @@ fun LibraryScreen(state: AppState) {
             }
         }
     }
-    ArchiveDialog(state)
-    StackImportDialog(state)
-    ThumbnailDialog(state)
-    StacksDialog(state)
-    FinalsWindow(state)
-    ArchiveCheckDialog(state)
-    BadSubsDialog(state)
 }
 
 /** An object's bad subs (from the sub check), and moving them to the Recycle Bin. */
@@ -314,8 +306,8 @@ fun FinalsWindow(state: AppState) {
     val shown = state.showingFinals ?: return
     // Follow the Library, so a crop just saved appears in the list.
     val t = state.libraryTree.firstOrNull { it.name == shown.name } ?: shown
-    var big by remember(shown.name) { mutableStateOf(t.finals.firstOrNull()) }
-    androidx.compose.ui.window.Window(onCloseRequest = { state.showingFinals = null }, title = "Final pictures: ${t.name}",
+    var big by remember(shown.name, state.showingFinal) { mutableStateOf(state.showingFinal?.let { w -> t.finals.firstOrNull { it.path == w.path } } ?: t.finals.firstOrNull()) }
+    androidx.compose.ui.window.Window(onCloseRequest = { state.showingFinals = null; state.showingFinal = null }, title = "Final pictures: ${t.name}",
         state = androidx.compose.ui.window.rememberWindowState(size = androidx.compose.ui.unit.DpSize(1280.dp, 860.dp))) {
         MaterialTheme(colorScheme = MaterialTheme.colorScheme) {
             androidx.compose.material3.Surface(Modifier.fillMaxSize()) {

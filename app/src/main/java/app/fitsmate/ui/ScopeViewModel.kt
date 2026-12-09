@@ -63,6 +63,9 @@ sealed interface Screen {
     data class Files(val files: List<OpenedFile>, val index: Int, val back: Screen) : Screen
     /** The Star Archive on the PC: its own page, shown in the app. */
     data object Server : Screen
+    /** The Stack tab's own page: phone stacking, folders and FITS files on the phone. */
+    data object StackHome : Screen
+    data object Settings : Screen
 }
 
 /** A file opened with the file picker or "Open with" / Share from another app. */
@@ -98,8 +101,13 @@ data class CopyState(
     val darksWanted: Int = 0,
 )
 
+/** The phone's bottom bar. */
+enum class Tab(val label: String) { TELESCOPE("Telescope"), STACK("Stack"), ARCHIVE("Star Archive"), SETTINGS("Settings") }
+
 data class UiState(
     val screen: Screen = Screen.Connect,
+    /** Opened on the Star Archive page, e.g. "#settings" for Picture settings. */
+    val serverHash: String = "",
     val host: String = FtpScopeClient.DEFAULT_HOST,
     val busy: Boolean = false,
     val error: String? = null,
@@ -741,7 +749,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Uploads the selected nights to the PC, which files them into the Star Archive. */
     fun copyToServer(move: Boolean) {
-        val s = server() ?: run { _state.update { it.copy(error = "Set up the Star Archive server first: on the first screen, under Star Archive on PC.") }; return }
+        val s = server() ?: run { _state.update { it.copy(error = "Set up the Star Archive server first: in Settings (bottom bar), under Star Archive on PC.") }; return }
         val source = app.fitsmate.core.FolderScheme.clean(repo.brand)
         prefs.edit().putString("destKind", "server").apply()
         transfer("Star Archive on PC", move, after = { r -> if (r.copied + r.skipped > 0) withContext(Dispatchers.IO) { s.fileUploads() } }) { ServerDestination(s, source) }
@@ -753,7 +761,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
      * the object's Stacked folder as `…_phone…`, beside the PC's.
      */
     fun sendStackToServer(session: Session) {
-        val s = server() ?: run { _state.update { it.copy(error = "Set up the Star Archive server first: on the first screen, under Star Archive on PC.") }; return }
+        val s = server() ?: run { _state.update { it.copy(error = "Set up the Star Archive server first: in Settings (bottom bar), under Star Archive on PC.") }; return }
         fun say(msg: String) = _state.update { it.copy(stack = it.stack.copy(sentToPc = msg)) }
         viewModelScope.launch {
             try {
@@ -830,6 +838,51 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun open(screen: Screen) = _state.update { it.copy(screen = screen) }
 
+    /** The bottom bar tab that a screen belongs to. */
+    fun tabOf(s: UiState): Tab = when (s.screen) {
+        Screen.Connect, Screen.Sessions, is Screen.SessionDetail, is Screen.Preview, is Screen.Review -> Tab.TELESCOPE
+        Screen.StackHome, is Screen.Stack, is Screen.Files -> Tab.STACK
+        Screen.Server -> Tab.ARCHIVE
+        Screen.Settings -> Tab.SETTINGS
+    }
+
+    /** Each tab's last screen, so going back to a tab finds the nights or the running stack where they were. */
+    private val tabWork = mutableMapOf<Tab, Screen>()
+
+    fun goTab(tab: Tab) {
+        val s = _state.value
+        val here = tabOf(s)
+        tabWork[here] = s.screen
+        if (tab == here) {
+            // A second tap: the tab's first page (not while a stack is running or files are copying).
+            val home = when (tab) { Tab.TELESCOPE -> if (s.sessions.isNotEmpty()) Screen.Sessions else Screen.Connect; Tab.STACK -> Screen.StackHome; else -> s.screen }
+            if (!(s.screen is Screen.Stack && s.stack.running)) _state.update { it.copy(screen = home) }
+            return
+        }
+        when (tab) {
+            Tab.ARCHIVE -> if (s.serverSet) { _state.update { it.copy(serverHash = "") }; openServer() }
+                else _state.update { it.copy(screen = Screen.Settings, serverCheck = "Type the PC's address and pass code below to open the Star Archive.") }
+            else -> {
+                val work = tabWork[tab]?.takeIf { w ->
+                    when (w) {
+                        Screen.Sessions, is Screen.SessionDetail, is Screen.Preview, is Screen.Review -> s.sessions.isNotEmpty()
+                        is Screen.Stack -> s.sessions.isNotEmpty() || s.stack.running
+                        else -> true
+                    }
+                }
+                val first = when (tab) { Tab.TELESCOPE -> if (s.sessions.isNotEmpty()) Screen.Sessions else Screen.Connect; Tab.STACK -> Screen.StackHome; else -> Screen.Settings }
+                _state.update { it.copy(screen = work ?: first) }
+            }
+        }
+    }
+
+    /** Picture settings: the Star Archive page's settings (signature, logo, info box), on the PC. */
+    fun openPictureSettings() {
+        if (!_state.value.serverSet) { _state.update { it.copy(serverCheck = "Type the PC's address and pass code first.") }; return }
+        _state.update { it.copy(serverHash = "#settings") }
+        openServer()
+    }
+
     fun back(): Boolean {
         val s = _state.value
         if (s.screen == Screen.Sessions && (s.selected.isNotEmpty() || s.selectionMode)) { clearSelection(); return true }
@@ -844,7 +897,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch { repo.disconnect() }; Screen.Connect
             }
             Screen.Connect -> return false
-            Screen.Server -> Screen.Connect
+            Screen.Server, Screen.StackHome, Screen.Settings -> Screen.Connect
         }
         _state.update { it.copy(screen = next) }
         return true

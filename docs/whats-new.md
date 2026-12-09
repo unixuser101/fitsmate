@@ -5,6 +5,20 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## New menus (Windows and Android)
+
+**On the PC** a menu down the left side is always there: **Library** (objects, nights, stacks and
+Final pictures), **Telescope** (find and connect, copy tonight's subs, add them to your archive),
+**Stacking** (open a folder or FITS files, combine stacks), **Pictures** (every Final picture in one
+gallery), **Archive tools** (build a clean archive, check it, copy old stacks in, backup and restore)
+and **Settings** (Star Archive server and phone link, stacking options, updates). Going to another
+section and back returns to what you were doing there, such as a running stack.
+**⚙ Picture settings** stays at the top right.
+
+**On the phone** a bar along the bottom has **Telescope**, **Stack**, **Star Archive** (the PC's page)
+and **Settings** (PC address and pass code, sending to the PC on home WiFi, Picture settings, Gaia,
+night mode and updates).
+
 ## Picture settings (Windows and Android)
 
 **⚙ Picture settings** (top of the Star Archive page, beside each object's Final pictures, and

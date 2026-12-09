@@ -200,9 +200,16 @@ fun App(state: AppState) {
             }
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Box(Modifier.weight(1f)) {
+        Row(Modifier.weight(1f)) {
+          MainMenu(state)
+          Box(Modifier.weight(1f)) {
             when (val s = state.screen) {
                 Screen.Connect -> ConnectScreen(state)
+                Screen.Telescope -> TelescopeScreen(state)
+                Screen.Stacking -> StackingScreen(state)
+                Screen.Pictures -> PicturesScreen(state)
+                Screen.ArchiveTools -> ArchiveToolsScreen(state)
+                Screen.Settings -> SettingsScreen(state)
                 Screen.Sessions -> SessionsScreen(state)
                 is Screen.Detail -> DetailScreen(state, s.session)
                 is Screen.Review -> ReviewScreen(state, s.session, s.index)
@@ -213,8 +220,17 @@ fun App(state: AppState) {
                 is Screen.Combine -> CombineScreen(state, s)
                 is Screen.Files -> FilesScreen(state, s.files, s.index)
             }
+          }
         }
     }
+    // Library windows and dialogs, open from any section.
+    ArchiveDialog(state)
+    StackImportDialog(state)
+    ThumbnailDialog(state)
+    StacksDialog(state)
+    FinalsWindow(state)
+    ArchiveCheckDialog(state)
+    BadSubsDialog(state)
     state.error?.let { e ->
         AlertDialog(onDismissRequest = { state.error = null }, confirmButton = { TextButton(onClick = { state.error = null }) { Text("OK") } }, title = { Text("Something went wrong") }, text = { Text(e) })
     }
@@ -242,79 +258,18 @@ fun Page(title: String, state: AppState, back: Boolean = true, actions: @Composa
 
 @Composable
 fun ConnectScreen(state: AppState) {
-    Page("FitsMate", state, back = false) { mod ->
+    Page("Library", state, back = false) { mod ->
         Column(mod.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp).width(640.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            state.ingestInto?.let { into ->
-                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.small) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Adding new subs to ${into.path}", fontWeight = FontWeight.SemiBold)
-                        Text("Connect your telescope below (or open its USB folder), tick the nights to add, then press Add to archive. " +
-                            "They are filed as Object\\Scope\\Date\\lights with matching darks; stacks and failed subs are skipped.", style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { state.cancelIngest(); state.libraryRoot?.let(state::openLibraryAt) }) { Text("Cancel, back to Library") }
-                    }
-                }
-            }
-            // At start only the Library and the server; telescopes, folders and FITS files come from the
-            // Library's Other tools (or from here before there is an archive).
-            val full = state.showTools || state.ingestInto != null
-            Text("Library", style = MaterialTheme.typography.titleMedium)
-            Text("Your image archive on this PC as object → telescope → night. Tick what to stack, or build a clean archive from it.",
+            Text("Your image archive on this PC as object → telescope → night. Tick what to stack, see each object's stacks and Final pictures.",
                 style = MaterialTheme.typography.bodyMedium)
+            if (state.busy && state.libraryRoot != null) Text("Opening ${state.libraryRoot?.path}…", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 state.libraryRoot?.let { f -> Button(onClick = { state.openLibraryAt(f) }, enabled = !state.busy) { Text("Open Library: ${f.path}") } }
                 if (state.libraryRoot == null) Button(onClick = { pickFolder("Your archive folder (for example D:\\Astronomy\\Star Data)", state.lastFolder)?.let(state::openLibraryAt) }, enabled = !state.busy) { Text("Open Library…") }
                 else OutlinedButton(onClick = { pickFolder("Your archive folder", state.libraryRoot)?.let(state::openLibraryAt) }, enabled = !state.busy) { Text("Another archive…") }
             }
-            ServerPanel(state)
-            BackupPanel(state)
-            if (!full && state.libraryRoot == null) {
-                HorizontalDivider()
-                TextButton(onClick = { state.showTools = true }) { Text("Other tools: connect a telescope, open a folder or FITS files, combine stacks…") }
-            }
-            if (full) {
-                HorizontalDivider()
-                Text("Copy, review and stack your DWARF and Seestar images.", style = MaterialTheme.typography.titleMedium)
-                Text("Join the telescope's WiFi on this computer (or the network it uses in station mode), then find it or type its address.", style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { state.findScopes() }, enabled = state.scanProgress == null && !state.busy) { Text("Find my telescope") }
-                    state.scanProgress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.width(200.dp)) }
-                }
-                state.scanResults?.let { found ->
-                    if (found.isEmpty()) Text("No telescope found on this network.", color = MaterialTheme.colorScheme.error)
-                    for (f in found) OutlinedButton(onClick = { state.connect(f.host) }) { Text("${f.brand ?: "FTP server"} at ${f.host}") }
-                }
-                HorizontalDivider()
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(state.host, { state.host = it }, label = { Text("Telescope address") }, singleLine = true, modifier = Modifier.width(260.dp))
-                    Button(onClick = { state.connect() }, enabled = !state.busy) { Text("Connect") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = state.host == "192.168.88.1", onClick = { state.host = "192.168.88.1" }, label = { Text("DWARF hotspot 192.168.88.1") })
-                    FilterChip(selected = state.host == "10.0.0.1", onClick = { state.host = "10.0.0.1" }, label = { Text("Seestar hotspot 10.0.0.1") })
-                }
-                HorizontalDivider()
-                Text("Or work on copies already on this computer or a USB drive:", style = MaterialTheme.typography.bodyMedium)
-                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Suggested folder layout", style = MaterialTheme.typography.titleSmall)
-                        Text("Target\\Scope\\Date\\lights   (darks and flats folders beside lights)", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                        Text("M31\\S50\\2026-12-02\\lights\nM31\\DwarfMini\\2026-12-03\\lights\nM31\\DwarfMini\\2026-12-03\\darks", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                        Text("Use the date the night started, year first (2026-12-02) or day first (02-12-2026). Open the top folder (or the target's folder) and FitsMate groups every night and scope of a target, so you can stack them together. Copying from a telescope files subs this way for you.", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                OutlinedButton(onClick = { pickFolder("Open a folder of telescope files", state.lastFolder)?.let { state.openLocal(it) } }, enabled = !state.busy) { Text("Open a folder…") }
-                state.lastFolder?.let { f -> TextButton(onClick = { state.openLocal(f) }) { Text("Reopen ${f.path}") } }
-                OutlinedButton(onClick = { state.openFiles(pickFitsFiles(state.lastFileFolder)) }) { Text("Open FITS files…") }
-                OutlinedButton(onClick = { pickFolder("A folder of stacked images (FITS) to combine", state.lastCombineFolder ?: state.lastStackFolder)?.let { state.openCombine(it) } }, enabled = !state.busy) { Text("Combine stacked images…") }
-                Text("Already have stacks from other nights, scopes or apps? Put the FITS files in one folder: FitsMate aligns them and averages them, weighting each by its noise so deeper stacks count for more.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (state.ingestInto == null) TextButton(onClick = { state.showTools = false }) { Text("Hide other tools") }
-            }
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Build ${BuildInfo.BUILD}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { state.checkForUpdate(manual = true) }) { Text("Check for update") }
-            }
+            Text("No archive yet? Use Telescope on the left to copy tonight's subs from your DWARF or Seestar, or Stacking to open a folder or FITS files.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
