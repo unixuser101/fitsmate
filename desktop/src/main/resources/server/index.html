@@ -139,6 +139,7 @@
   <button id="stackComet" disabled title="Finds the comet, stacks on the stars and on the comet, and puts the sharp comet on the sharp stars">☄ Stack comet</button>
   <button class="primary" id="stack" disabled>Stack</button>
 </footer>
+<div id="sasPill" hidden style="position:fixed;top:8px;left:50%;transform:translateX(-50%);width:min(92vw,480px);box-sizing:border-box;z-index:20;background:#1e3a5f;color:#e6e8ee;border-radius:10px;padding:8px 10px;font-size:14px;box-shadow:0 2px 10px #0008"></div>
 <div class="viewer" id="viewer">
   <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vCrop">✂ Crop</button><button class="vbtn" id="vSettingsBtn">📝 Steps</button><select class="vbtn" id="vAdjust"><option value="">✨ Adjust…</option><option value="pop">Make it pop</option><option value="warmer">Make it warmer</option><option value="cooler">Make it cooler</option></select><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
   <img id="viewImg" alt="">
@@ -681,6 +682,25 @@ let wasBusy = false, timer = null;
 const liveImg = document.createElement('img');
 liveImg.alt = 'Live stack';
 liveImg.style.cssText = 'max-width:100%;border-radius:8px;margin:6px 0;background:#000;display:block';
+// SASpro's progress: a bar of steps done and a clock, in the banner and as a pill over the picture viewer.
+let sasState = null;
+function sasBar(st) {
+  const t = st.sasProTotal || 0, d = Math.min(st.sasProDone || 0, t);
+  return '<div style="height:6px;background:#2d333b;border-radius:3px;margin-top:6px;overflow:hidden"><div style="height:100%;width:' + (t ? Math.round(100 * d / t) : 100) + '%;background:var(--accent)' + (t ? '' : ';opacity:.5') + '"></div></div>' +
+    (t ? '<div class="dim" style="font-size:12px;margin-top:2px">Step ' + Math.min(d + 1, t) + ' of ' + t + '</div>' : '');
+}
+function sasShow() {
+  const pill = $('sasPill');
+  if (!sasState) { pill.hidden = true; return; }
+  const s = Math.max(0, Math.round((Date.now() - sasState.since) / 1000)), clock = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  document.querySelectorAll('.sasClock').forEach(e => e.textContent = '⏱ ' + clock);
+  // The pill only over the picture viewer, where the banner can't be seen.
+  pill.hidden = $('viewer').style.display !== 'grid' && $('viewer').style.display !== 'flex' && $('viewer').style.display !== 'block';
+  pill.innerHTML = '<b>SASpro</b> ⏱ ' + clock + (sasState.total ? ' · step ' + Math.min(sasState.done + 1, sasState.total) + ' of ' + sasState.total : '') +
+    '<div style="font-size:12px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(sasState.what) + '</div>' +
+    '<div style="height:5px;background:#2d333b;border-radius:3px;margin-top:4px;overflow:hidden"><div style="height:100%;width:' + (sasState.total ? Math.round(100 * Math.min(sasState.done, sasState.total) / sasState.total) : 100) + '%;background:#ffd54f"></div></div>';
+}
+setInterval(() => { if (sasState) sasShow(); }, 1000);
 async function pollStatus() {
   clearTimeout(timer);
   let st;
@@ -693,7 +713,9 @@ async function pollStatus() {
   else if (st.lastPull) h += '<div class="banner">' + esc(st.lastPull) + '</div>';
   $('pullHost').textContent = st.scopeHost || 'not set yet (connect once in FitsMate on the PC)';
   $('pullGo').disabled = !!(st.pulling || st.stacking || st.filing);
-  if (st.sasPro) h += '<div class="banner busy"><b>SASpro on the PC</b><div class="dim">' + esc(st.sasPro) + '</div></div>';
+  if (st.sasPro) h += '<div class="banner busy"><b>SASpro on the PC</b> <span class="sasClock"></span><div class="dim">' + esc(st.sasPro) + '</div>' + sasBar(st) + '</div>';
+  sasState = st.sasPro ? { what: st.sasPro, done: st.sasProDone || 0, total: st.sasProTotal || 0, since: Date.now() - 1000 * (st.sasProSeconds || 0) } : null;
+  sasShow();
   if (wasSas && !st.sasPro) setTimeout(loadLibrary, 1500);
   wasSas = !!st.sasPro;
   if (st.filing && !st.pulling) h += '<div class="banner busy">' + esc(st.filingStatus || 'Filing uploads into the archive…') + '</div>';
@@ -706,7 +728,7 @@ async function pollStatus() {
         (b.jpg ? '<div><img src="' + fileUrl(b.jpg) + '" data-view="' + esc(b.jpg) + '" style="max-width:100%;border-radius:8px;margin:6px 0;cursor:pointer" alt=""></div>' : '')).join('') +
       (st.stacking ? '<button id="cancelStack" style="margin-top:6px">Stop stacking</button>' : '') + '</div>';
   }
-  $('status').innerHTML = h;
+  $('status').innerHTML = h; sasShow();
   // The live view keeps one image element, so it doesn't flicker as the status redraws.
   const slot = $('liveSlot');
   if (slot) {
