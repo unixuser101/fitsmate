@@ -227,6 +227,7 @@ class Stacker(private val workDir: File) {
 
         fun writeFits(out: OutputStream) = FitsWriter.write(out, width, height, channels, buildList {
             add("STACKCNT" to stacked)
+            add("STACKVER" to ENGINE_VERSION)
             add("EXPTIME" to totalExposure)
             add("REJECT" to "'${method.name}'")
             add("STACKREF" to "'${reference.take(60).replace("'", "")}'")
@@ -337,6 +338,7 @@ class Stacker(private val workDir: File) {
     ): Result {
         require(frames.size >= 2) { "Need at least 2 frames to stack" }
         val rt = Runtime.getRuntime()
+        log("FitsMate stacking engine v$ENGINE_VERSION.")
         log((if (options.average) "Combining ${frames.size} stacked images, weighted average." else "Stacking ${frames.size} subs. Rejection: ${options.method.label}.") + " ${rt.availableProcessors()} cores, %.1f GB memory.".format(rt.maxMemory() / 1e9))
         workDir.mkdirs()
         workDir.listFiles()?.forEach { it.delete() }
@@ -1123,6 +1125,17 @@ class Stacker(private val workDir: File) {
     }
 
     companion object {
+        /**
+         * The stacking engine's version, raised whenever a change alters what a stack looks like,
+         * so stacks made before and after can be told apart: in the file name ([VERSION_TAG]) and
+         * the FITS header (STACKVER). Stacks without it are version 1.
+         *
+         * 2: cosmetic correction, gradient removal, photometric colour calibration, lens distortion
+         * (subs and mosaic panels), dark scaling, Tycho-2 plate solving, planetary mode.
+         */
+        const val ENGINE_VERSION = 2
+        const val VERSION_TAG = "_v$ENGINE_VERSION"
+
         /** Floats for one strip of every sub: a sixth of the heap, between 16 MB and 1.6 GB. */
         fun stripBudgetFloats(): Long = (Runtime.getRuntime().maxMemory() / 6 / 4).coerceIn(4_000_000L, 400_000_000L)
 

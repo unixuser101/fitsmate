@@ -502,6 +502,7 @@ class StackerTest {
         assertEquals(3, img.planes.size)
         assertEquals(r.width, img.width)
         assertEquals(6, img.header.int("STACKCNT"))
+        assertEquals(Stacker.ENGINE_VERSION, img.header.int("STACKVER"))
         assertEquals("M45", img.header.string("OBJECT"))
         val i = r.width * (r.height / 2) + r.width / 2
         assertEquals(r.channels[1][i], img.planes[1][i])

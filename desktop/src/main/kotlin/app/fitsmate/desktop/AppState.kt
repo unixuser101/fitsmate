@@ -1130,7 +1130,7 @@ class AppState {
         scope.launch { runStack(files.first().parentFile?.name ?: "Combined", emptyList(), emptyList(), showWindow = true, files = files) }
     }
 
-    fun combineFileName(dir: File) = "FitsMate_${dir.name.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()}_combined_${stack.result?.stacked ?: 0}.fits"
+    fun combineFileName(dir: File) = "FitsMate_${dir.name.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()}_combined_${stack.result?.stacked ?: 0}${app.fitsmate.core.stack.Stacker.VERSION_TAG}.fits"
 
     /** Stacks [list] (plus [folders]) into [stack]; true if it produced an image. */
     private suspend fun runStack(title: String, list: List<Session>, folders: List<StackFolder>, showWindow: Boolean, files: List<File> = emptyList(), comet: Boolean = false, keepLog: Boolean = false): Boolean {
@@ -1273,7 +1273,7 @@ class AppState {
     fun stackFileName(session: Session, title: String = session.title): String {
         val r = stack.result
         val safe = title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
-        return "FitsMate_${safe}${if (r?.isMosaic == true) "_mosaic" else ""}${if (r?.comet?.found == true) "_comet" else ""}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: ""}.fits"
+        return "FitsMate_${safe}${if (r?.isMosaic == true) "_mosaic" else ""}${if (r?.comet?.found == true) "_comet" else ""}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: ""}${app.fitsmate.core.stack.Stacker.VERSION_TAG}.fits"
     }
 
     /** Saves the (cropped) stack as [fitsFile] and a JPG with the same name next to it. */
@@ -1432,7 +1432,7 @@ class AppState {
                             val dir = (if (item.sets.isNotEmpty()) batchFolder(item.sets, item.target) else stacksOutputFolder(item.target, item.stacks))
                                 ?: throw IOException("Batch saving needs a folder on this PC.")
                             val safe = item.target.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
-                            fits = writeStack(File(dir, freeName(dir, "FitsMate_${safe}_" + (if (subs > 0) "${subs}x_plus_" else "combined_") + "${item.stacks.size}_stacks.fits")))
+                            fits = writeStack(File(dir, freeName(dir, "FitsMate_${safe}_" + (if (subs > 0) "${subs}x_plus_" else "combined_") + "${item.stacks.size}_stacks${app.fitsmate.core.stack.Stacker.VERSION_TAG}.fits")))
                         } else if (item.stacks.isNotEmpty() && fits == null) {
                             update { it.copy(status = "Skipped: needs subs or at least 2 earlier stacks", done = true) }; continue
                         }

@@ -1161,6 +1161,8 @@ fun CombineScreen(state: AppState, c: Screen.Combine) {
                                 listOfNotNull(
                                     h.int("NAXIS1")?.let { w -> "${w}×${h.int("NAXIS2")}" + if ((h.int("NAXIS3") ?: 1) == 3) " colour" else "" },
                                     (h.int("STACKCNT") ?: h.int("NCOMBINE"))?.let { "$it subs" },
+                                    // FitsMate's own stacks: which stacking engine made them.
+                                    (h.int("STACKVER") ?: if (h.string("CREATOR")?.contains("FitsMate") == true) 1 else null)?.let { "engine v$it" },
                                     (h.double("EXPTIME") ?: h.double("EXPOSURE"))?.let { "%.0f s".format(it) },
                                     (h.string("TELESCOP") ?: h.string("INSTRUME"))?.trim()?.takeIf { it.isNotEmpty() },
                                 ).joinToString(" · ")
@@ -1226,7 +1228,7 @@ fun PlanetaryScreen(state: AppState, session: Session, video: app.fitsmate.core.
                 job.result?.let { r ->
                     Text(r.reason, style = MaterialTheme.typography.bodySmall)
                     Button(onClick = {
-                        val name = "FitsMate_${video.name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9 _-]"), "_")}_${r.stacked}of${r.planetary?.framesTotal ?: 0}.fits"
+                        val name = "FitsMate_${video.name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9 _-]"), "_")}_${r.stacked}of${r.planetary?.framesTotal ?: 0}${app.fitsmate.core.stack.Stacker.VERSION_TAG}.fits"
                         pickSaveFile("Save planetary stack", name, state.lastStackFolder)?.let { state.savePlanetary(it) }
                     }) { Text("Save FITS and PNG…") }
                     job.savedTo?.let { Text("Saved in $it", style = MaterialTheme.typography.bodySmall) }
