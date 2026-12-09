@@ -1346,7 +1346,7 @@ class AppState {
         val fits = if (fitsFile.name.contains('.')) fitsFile else File(fitsFile.path + ".fits")
         val jpg = File(fits.parentFile, fits.name.substringBeforeLast('.') + ".jpg")
         val extra = ArrayList<String>()
-        io {
+        val written = io {
             val r = full.crop(c)
             fits.outputStream().buffered().use { r.writeFits(it) }
             val img = java.awt.image.BufferedImage(c.w, c.h, java.awt.image.BufferedImage.TYPE_INT_RGB)
@@ -1366,8 +1366,10 @@ class AppState {
                     extra += "$base.fits"; extra += "$base.jpg"
                 }
             }
+            r
         }
         logLine("Saved ${c.w}×${c.h}: ${fits.path}")
+        runCatching { sasProSolveStack(fits, written) }.onFailure { logLine("SASpro plate solving failed: ${it.message ?: it}") }
         val log = File(fits.parentFile, fits.name.substringBeforeLast('.') + "_log.txt")
         val logText = stackLogText()
         val logSaved = io { runCatching { log.writeText(logText) }.isSuccess }
@@ -1495,12 +1497,23 @@ class AppState {
                             update { it.copy(status = "Skipped: needs subs or at least 2 earlier stacks", done = true) }; continue
                         }
                         if (fits != null && astroWizardFolder.isNotBlank()) io { copyForAstroWizard(fits) }
+                        // Then SASpro's workflow, when one is chosen to run on each new stack.
+                        var finished: String? = null
+                        val auto = SasProWorkflows.byId(sasProAutoWorkflow)
+                        if (fits != null && auto != null && sasPro != null) {
+                            update { it.copy(status = "Finishing in SASpro: ${auto.name}") }
+                            finished = try {
+                                val r = finishInSasPro(fits, auto) { s -> update { it.copy(status = s) } }
+                                "finished in SASpro (${auto.name})" + (if (r.skipped.isNotEmpty()) ", skipped ${r.skipped.size} step(s)" else "")
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { "SASpro failed: ${e.message ?: e}" }
+                        }
                         val what = listOfNotNull(
                             if (subs > 0) "$subs subs, %.0f min".format(seconds / 60) else null,
                             if (item.stacks.isNotEmpty()) "${item.stacks.size} earlier stack(s) combined in" else null,
+                            finished,
                         ).joinToString(" + ")
                         update { it.copy(status = "Done: $what, in " + duration((System.currentTimeMillis() - itemStarted) / 1000.0), done = true, ok = true, output = fits?.path) }
-                        if (fits != null && batch.size == 1 && openInAstroWizard && astroWizardProgram != null) sendToAstroWizard(fits)
+                        if (fits != null && batch.size == 1 && openInAstroWizard && (sasPro != null || astroWizardProgram != null)) sendToEditor(fits)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Throwable) {
@@ -1720,7 +1733,25 @@ class AppState {
         val subs = t.scopes.flatMap { s -> s.nights.flatMap { n -> n.sets.flatMap { it.lightFrames } } }
         val pick = if (subs.size <= 6) subs else (0 until 6).map { subs[it * (subs.size - 1) / 5] }
         val headers = io { pick.mapNotNull { e -> runCatching { c.fileOf(e.path).inputStream().buffered().use { Fits.readHeader(it) } }.getOrNull() } }
-        return app.fitsmate.core.ObjectIdentify.fromHeaders(headers)
+        val guess = app.fitsmate.core.ObjectIdentify.fromHeaders(headers)
+        if (guess?.name != null) return guess
+        // The headers don't say: SASpro plate solves a sub (blind if need be), and the catalogue says what's there.
+        return identifyWithSasPro(stacksOf(t) + pick.map { c.fileOf(it.path) }) ?: guess
+    }
+
+    /** Plate solves the first of [files] SASpro can, and names the catalogue object in that field. */
+    private suspend fun identifyWithSasPro(files: List<File>): app.fitsmate.core.ObjectIdentify.Guess? {
+        val sas = sasPro ?: return null
+        val notes = ArrayList<String>()
+        for (f in files.filter { it.isFile }.take(2)) {
+            val solved = sasProLock.withLock {
+                sasProWorking = "Plate solving ${f.name} to see what it is"
+                try { io { runCatching { sas.solve(f, sasProWork) { notes += it } }.getOrNull() } } finally { sasProWorking = null }
+            } ?: continue
+            val (ra, dec) = solved.centre
+            return app.fitsmate.core.ObjectIdentify.fromSky(ra, dec, solved.radius, "SASpro plate solved ${f.name}")
+        }
+        return null
     }
 
     /** The object's top folders in the archive (its own and its mosaic's), from where its subs, stacks and pictures are. */
@@ -2373,6 +2404,116 @@ class AppState {
         notice = "Opening ${fits.name} in AstroWizard (${exe.name}). It can take a few seconds to appear."
         delay(3000)
         if (!process.isAlive && process.exitValue() != 0) error = "AstroWizard closed straight away (exit code ${process.exitValue()}). Try opening ${fits.path} from AstroWizard's own Load button."
+    }
+
+    // ---- Seti Astro Suite Pro (SASpro): run as its own program, for opening, plate solving and its workflows ----
+
+    /** Where SASpro is: its folder (a source copy with .venv, or the release), its program, or blank to find it. */
+    var sasProPath by mutableStateOf(prefs.getProperty("sasProPath", ""))
+        private set
+    /** SASpro as found from [sasProPath], or on this PC; null when it isn't there. */
+    var sasPro by mutableStateOf(SasPro.find(sasProPath))
+        private set
+    fun chooseSasProPath(path: String) {
+        sasProPath = path.trim(); prefs.setProperty("sasProPath", sasProPath); savePrefs()
+        sasPro = SasPro.find(sasProPath)
+    }
+
+    /** The program finished stacks open in: SASpro when it's on this PC, else AstroWizard. */
+    val editorName: String get() = if (sasPro != null) "SASpro" else "AstroWizard"
+
+    /** When FitsMate can't plate solve a new stack, ask SASpro to (Gaia, ASTAP, Astrometry.net, blind if need be). */
+    var sasProSolve by mutableStateOf(prefs.getProperty("sasProSolve", "true") == "true")
+        private set
+    fun chooseSasProSolve(on: Boolean) { sasProSolve = on; prefs.setProperty("sasProSolve", on.toString()); savePrefs() }
+
+    /** A SASpro workflow ([SasProWorkflows] id) to run on each new stack from the Library; blank: none. */
+    var sasProAutoWorkflow by mutableStateOf(prefs.getProperty("sasProAutoWorkflow", ""))
+        private set
+    fun chooseSasProAutoWorkflow(id: String) { sasProAutoWorkflow = id; prefs.setProperty("sasProAutoWorkflow", id); savePrefs() }
+
+    /** What SASpro is doing now, shown in the Library; null when idle. */
+    var sasProWorking by mutableStateOf<String?>(null)
+    private val sasProLock = Mutex()
+    private val sasProWork: File get() = File(System.getProperty("java.io.tmpdir"), "FitsMate-SASpro").apply { mkdirs() }
+
+    /** Opens [fits] in SASpro when it's on this PC, else in AstroWizard. Also copies it to the processing folder when one is set. */
+    fun sendToEditor(fits: File) {
+        val sas = sasPro
+        if (sas == null) { sendToAstroWizard(fits); return }
+        task {
+            val process = io { copyForAstroWizard(fits); sas.open(fits) }
+            notice = "Opening ${fits.name} in SASpro. It can take a little while to start; an open SASpro gets it straight away."
+            delay(4000)
+            if (!process.isAlive && process.exitValue() != 0) error = "SASpro closed straight away (exit code ${process.exitValue()}). Try opening ${fits.path} from SASpro's File → Open."
+        }
+    }
+
+    /** The Final folder beside the object folder a stack is in (`M 31/Stacked/x.fits` → `M 31/Final`), else the stack's own folder. */
+    fun finalFolderFor(stack: File): File {
+        val dir = stack.absoluteFile.parentFile
+        if (dir.name.trim().lowercase() in app.fitsmate.core.STACKS_FOLDER_NAMES) return File(dir.parentFile, app.fitsmate.core.FINAL_FOLDER)
+        val root = libraryRoot?.absoluteFile
+        var d: File? = dir
+        while (root != null && d != null && d.parentFile != null) {
+            if (d.parentFile == root) return File(d, app.fitsmate.core.FINAL_FOLDER)
+            d = d.parentFile
+        }
+        return dir
+    }
+
+    /**
+     * Runs SASpro workflow [wf] on [stack] and saves the result in the object's Final folder as
+     * `<stack>_SASpro_<workflow>.fits` and `.jpg`, with a log of each step beside them.
+     */
+    suspend fun finishInSasPro(stack: File, wf: SasProWorkflows.Workflow, status: (String) -> Unit = {}): SasProWorkflows.Report {
+        val sas = sasPro ?: throw IOException("SASpro isn't on this PC. In the Library, set the SASpro folder (for example D:\\Astronomy\\code\\setiastrosuitepro).")
+        return sasProLock.withLock {
+            try {
+                val dir = finalFolderFor(stack)
+                val base = stack.name.substringBeforeLast('.') + "_SASpro_" + wf.name.replace(Regex("[^A-Za-z0-9]+"), "")
+                val out = File(dir, freeName(dir, "$base.fits"))
+                val log = StringBuilder("SASpro workflow: ${wf.name} (from SASpro's ${wf.basedOn})\nStack: ${stack.path}\n\n")
+                val report = io {
+                    SasProWorkflows.run(sas, wf, stack, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
+                        progress = { step -> sasProWorking = "${wf.name}: $step (${stack.name})"; status("SASpro: $step") })
+                }
+                io {
+                    SasProWorkflows.writeJpg(out, File(dir, out.name.substringBeforeLast('.') + ".jpg"))
+                    log.append("\nDone: ${report.done.joinToString(", ")}\n")
+                    if (report.skipped.isNotEmpty()) log.append("Skipped: ${report.skipped.joinToString("; ")}\n")
+                    runCatching { File(dir, out.name.substringBeforeLast('.') + "_log.txt").writeText(log.toString()) }
+                }
+                refreshFinals()
+                report
+            } finally { sasProWorking = null }
+        }
+    }
+
+    /** [finishInSasPro] from a button: the result is reported in a notice. */
+    fun finishInSasProNow(stack: File, wf: SasProWorkflows.Workflow) = task {
+        notice = "SASpro is running ${wf.name} on ${stack.name}. Each step starts SASpro afresh, so allow a few minutes."
+        val r = finishInSasPro(stack, wf)
+        notice = "SASpro finished ${wf.name}: ${r.output.path}" +
+            (if (r.skipped.isNotEmpty()) "\nSkipped: " + r.skipped.joinToString("; ") else "")
+    }
+
+    /**
+     * When FitsMate's own plate solve of a just-saved stack failed, SASpro tries. On success the
+     * stack's FITS is written again with the WCS, so the Library, Guess from FITS and other apps see it.
+     */
+    private suspend fun sasProSolveStack(fits: File, r: app.fitsmate.core.stack.Stacker.Result): Boolean {
+        val sas = sasPro ?: return false
+        if (!sasProSolve || r.wcs != null) return false
+        logLine("Plate solving with SASpro, as FitsMate couldn't…")
+        val solved = sasProLock.withLock {
+            sasProWorking = "Plate solving ${fits.name}"
+            try { io { sas.solve(fits, sasProWork) { logLine(it) } } } finally { sasProWorking = null }
+        } ?: return false
+        if (solved.width != r.width || solved.height != r.height) { logLine("SASpro solved a ${solved.width}×${solved.height} image, not this ${r.width}×${r.height} stack: not used."); return false }
+        io { fits.outputStream().buffered().use { r.copy(wcs = solved.wcs).writeFits(it) } }
+        logLine("Plate solved by SASpro: ${solved.describe()}")
+        return true
     }
 
     // ---- Star Archive server: the phone (or any browser) uploads subs and stacks over the network ----

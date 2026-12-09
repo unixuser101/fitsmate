@@ -110,3 +110,10 @@ tasks.register<JavaExec>("demoBackup") {
     mainClass.set("app.fitsmate.desktop.DemoBackupKt")
     args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path)
 }
+
+// FitsMate's SASpro driver against a real Seti Astro Suite Pro: -PsasPro=<its folder>.
+tasks.register<JavaExec>("sasProCheck") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("app.fitsmate.desktop.SasProCheckKt")
+    args(project.findProperty("sasPro")?.toString() ?: "", layout.buildDirectory.dir("saspro-check").get().asFile.path)
+}

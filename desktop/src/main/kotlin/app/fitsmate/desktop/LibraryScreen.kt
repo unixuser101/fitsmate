@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Card
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
@@ -170,7 +172,8 @@ fun LibraryScreen(state: AppState) {
                                     Text("%.0f MB · %s".format(st.file.length() / 1e6,
                                         java.time.Instant.ofEpochMilli(st.file.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()),
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    TextButton(onClick = { state.sendToAstroWizard(st.file) }) { Text("AstroWizard") }
+                                    TextButton(onClick = { state.sendToEditor(st.file) }) { Text(state.editorName) }
+                                    SasProMenu(state, st.file)
                                 }
                             }
                         }
@@ -332,7 +335,8 @@ fun StacksDialog(state: AppState) {
                                 Text("Made $made · %.0f MB".format(f.length() / 1e6) + (if (f.parentFile.path != stacks.first().parentFile.path) " · in ${f.parentFile.path}" else ""),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            TextButton(onClick = { state.sendToAstroWizard(f) }) { Text("AstroWizard") }
+                            TextButton(onClick = { state.sendToEditor(f) }) { Text(state.editorName) }
+                            SasProMenu(state, f)
                             TextButton(onClick = { state.openFolder(f.parentFile) }) { Text("Folder") }
                             if (confirmDelete != f.path) TextButton(onClick = { confirmDelete = f.path }) { Text("🗑", color = MaterialTheme.colorScheme.error) }
                         }
@@ -655,7 +659,7 @@ fun StackImportDialog(state: AppState) {
     )
 }
 
-/** One object: picture, name, totals, and its newest stack with Open in AstroWizard. */
+/** One object: picture, name, totals, and its newest stack with Open in SASpro (or AstroWizard). */
 @Composable
 fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: Boolean) {
     val outputs = state.libraryOutputs[t.name].orEmpty()
@@ -709,7 +713,10 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
             Column(horizontalAlignment = Alignment.End) {
                 // Objects with no FitsMate stack (e.g. subs lost, only old stacks kept) open their newest earlier stack.
                 val toOpen = latest?.file ?: remember(t, t.stacks) { state.stacksOf(t).firstOrNull() }
-                if (toOpen != null) Button(onClick = { state.sendToAstroWizard(toOpen) }) { Text("Open in AstroWizard") }
+                if (toOpen != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    SasProMenu(state, toOpen, "Finish in SASpro")
+                    Button(onClick = { state.sendToEditor(toOpen) }) { Text("Open in ${state.editorName}") }
+                }
                 Row {
                     val nStacks = remember(t, state.libraryOutputs[t.name]) { state.stacksOf(t).size }
                     TextButton(onClick = { state.showingStacks = t }) { Text("Stacked ($nStacks)") }
@@ -725,12 +732,35 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
     }
 }
 
-/** Where stacks are saved, and the folder AstroWizard picks them up from. */
+/** Where stacks are saved, SASpro (or AstroWizard), and the folder a processing app picks them up from. */
 @Composable
 fun OutputFolders(state: AppState) {
     var exe by remember { mutableStateOf(state.astroWizardExe) }
+    var sasPath by remember { mutableStateOf(state.sasProPath) }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val found = state.sasPro
+            Text("SASpro folder:", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(sasPath, { sasPath = it; state.chooseSasProPath(it) }, singleLine = true, textStyle = MaterialTheme.typography.bodySmall, modifier = Modifier.width(340.dp),
+                placeholder = { Text("found automatically", style = MaterialTheme.typography.bodySmall) }, isError = found == null)
+            TextButton(onClick = { pickFolder("Choose the Seti Astro Suite Pro folder", found?.home ?: File(sasPath).takeIf { it.isDirectory })?.let { sasPath = it.path; state.chooseSasProPath(it.path) } }) { Text("Browse…") }
+            Text(found?.let { "Found: ${it.home.path}" } ?: "Not found: Browse to the Seti Astro Suite Pro folder (for example D:\\Astronomy\\code\\setiastrosuitepro)", style = MaterialTheme.typography.bodySmall,
+                color = if (found != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+        }
+        if (state.sasPro != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Checkbox(state.sasProSolve, { state.chooseSasProSolve(it) })
+                Text("When FitsMate can't plate solve a new stack, ask SASpro (it can solve blind, with no RA/Dec)", style = MaterialTheme.typography.bodySmall)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("After each new stack, run SASpro's:", style = MaterialTheme.typography.bodySmall)
+                FilterChip(selected = state.sasProAutoWorkflow.isBlank(), onClick = { state.chooseSasProAutoWorkflow("") }, label = { Text("Nothing", style = MaterialTheme.typography.bodySmall) })
+                for (wf in SasProWorkflows.all) FilterChip(selected = state.sasProAutoWorkflow == wf.id, onClick = { state.chooseSasProAutoWorkflow(wf.id) },
+                    label = { Text(wf.name, style = MaterialTheme.typography.bodySmall) })
+            }
+            state.sasProWorking?.let { Text("SASpro: $it…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+        }
+        if (state.sasPro == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val found = remember(exe) { findAstroWizard(exe) }
             Text("AstroWizard program:", style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(exe, { exe = it; state.chooseAstroWizardExe(it) }, singleLine = true, textStyle = MaterialTheme.typography.bodySmall, modifier = Modifier.width(340.dp),
@@ -745,7 +775,7 @@ fun OutputFolders(state: AppState) {
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Checkbox(state.openInAstroWizard, { state.chooseOpenInAstroWizard(it) })
-            Text("Open each new stack in AstroWizard", style = MaterialTheme.typography.bodySmall)
+            Text("Open each new stack in ${state.editorName}", style = MaterialTheme.typography.bodySmall)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Stacks go to: " + state.batchOutput.ifBlank { "each object's own folder" }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
@@ -753,7 +783,7 @@ fun OutputFolders(state: AppState) {
             if (state.batchOutput.isNotBlank()) TextButton(onClick = { state.chooseBatchOutput(null) }) { Text("Reset") }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Also copy each stack's FITS to a processing folder (AstroWizard, or PixInsight with RC Astro; optional): " + state.astroWizardFolder.ifBlank { "off" }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Text("Also copy each stack's FITS to a processing folder (for example PixInsight with RC Astro; optional): " + state.astroWizardFolder.ifBlank { "off" }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             TextButton(onClick = { pickFolder("Folder to copy stacks into", state.astroWizardFolder.takeIf { it.isNotBlank() }?.let(::File))?.let(state::chooseAstroWizardFolder) }) { Text("Choose…") }
             if (state.astroWizardFolder.isNotBlank()) TextButton(onClick = { state.chooseAstroWizardFolder(null) }) { Text("Off") }
         }
@@ -834,4 +864,28 @@ fun ArchiveDialog(state: AppState) {
         },
         dismissButton = { if (!j.running) TextButton(onClick = { state.cancelArchivePlan() }) { Text(if (j.finished) "Close" else "Cancel") } },
     )
+}
+
+/**
+ * A button that runs one of SASpro's canned workflows on [stack] ([SasProWorkflows]); the result
+ * goes to the object's Final folder. Nothing shows when SASpro isn't on this PC.
+ */
+@Composable
+fun SasProMenu(state: AppState, stack: File, label: String = "SASpro workflow") {
+    if (state.sasPro == null) return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }, enabled = state.sasProWorking == null) { Text(if (state.sasProWorking != null) "SASpro busy…" else "$label ▾") }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            for (wf in SasProWorkflows.all) DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(wf.name, fontWeight = FontWeight.Medium)
+                        Text(wf.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(max = 420.dp))
+                    }
+                },
+                onClick = { open = false; state.finishInSasProNow(stack, wf) },
+            )
+        }
+    }
 }

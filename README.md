@@ -110,7 +110,8 @@ FitsMate brings your astrophotography workflow together across mobile and deskto
 - Ingest new telescope sessions.
 - Batch-stack multiple targets.
 - Manage and combine completed stacks, and see the nights each stack came from.
-- Hand finished images to AstroWizard, including older stacks whose subs are gone.
+- Hand finished images to Seti Astro Suite Pro (or AstroWizard), including older stacks whose subs
+  are gone, and run SASpro's canned workflows and plate solver from FitsMate.
 - Serve the Star Archive to your phone or a browser, at home or over Tailscale, and update the PC
   from there.
 - Back up the Star Archive to another drive or Google Drive, with scheduled daily differential

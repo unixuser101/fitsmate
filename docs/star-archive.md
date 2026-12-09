@@ -209,11 +209,11 @@ number of subs, such as "S50 2025-11-18 (8), DwarfMini 2026-11-30 (13)". For a s
 earlier stacks, their nights are counted in too. The same nights show beside each stack under
 **Earlier stacks** in the Library.
 
-### Opening earlier stacks in AstroWizard
+### Opening earlier stacks in SASpro (or AstroWizard)
 
-Every stack in **Stacked (n)** and every row under **Earlier stacks** has an **AstroWizard** button.
-On an object with no subs, only stacks you copied in (like M1), **Open in AstroWizard** on the object
-row opens its newest stack.
+Every stack in **Stacked (n)** and every row under **Earlier stacks** has a **SASpro** button (or
+**AstroWizard** when SASpro isn't on the PC), and a **SASpro workflow ▾** menu. On an object with no
+subs, only stacks you copied in (like M1), **Open in SASpro** on the object row opens its newest stack.
 
 ### Combining saved stacks
 
@@ -259,20 +259,31 @@ In a clean archive, new stacks from the Library are saved in the object's **Stac
 are listed there with the earlier stacks, but ticking the object doesn't tick FitsMate's own stacks,
 since they hold the same subs again.
 
-## 6. Output and AstroWizard
+## 6. Output, SASpro and AstroWizard
 
-The settings above the object list decide where stacks go:
+The settings above the object list decide where stacks go and what happens to them:
 
+- **SASpro folder:** FitsMate finds Seti Astro Suite Pro by itself, for example in
+  `D:\Astronomy\code\setiastrosuitepro` (a source copy set up with `.venv`), and shows **Found: …**.
+  If it says **Not found**, press **Browse…** and pick SASpro's folder. FitsMate runs SASpro as its
+  own program, through its command line.
+- **When FitsMate can't plate solve a new stack, ask SASpro:** SASpro tries its Gaia library, ASTAP
+  and Astrometry.net, as set up in SASpro's Preferences, and can solve blind. To solve offline, download
+  the Gaia library and build the blind solve index once in SASpro (Gaia Local Library).
+- **After each new stack, run SASpro's…:** Nothing, **Beginner OSC**, **Cosmic Clarity Cleanup** or
+  **Quick finish (no AI)**. The same workflows are in **Finish in SASpro ▾** on each object and
+  **SASpro workflow ▾** beside each stack. Results go in the object's **Final** folder
+  (`<stack>_SASpro_<workflow>.fits` and `.jpg`, with `_log.txt`). Each step starts SASpro afresh,
+  so a workflow takes a minute or more, and longer with Cosmic Clarity.
 - **Stacks go to:** each object's own folder, or a folder you choose. **Reset** goes back to each
   object's folder.
 - **Also copy each stack's FITS to a folder** (optional): for a program that picks files up from a
-  folder. It isn't needed to open AstroWizard.
-- **AstroWizard program:** FitsMate finds `AstroWizard.exe` by itself in a folder with "wizard" in
-  its name, for example `D:\Astronomy\Astro Wizard\AstroWizard.exe`, and shows **Found: …**. If it
-  says **Not found**, press **Browse…** and pick the .exe.
-- **Open each new stack in AstroWizard:** when ticked, each stack made from the Library opens in
-  AstroWizard as soon as it is saved. **Open in AstroWizard** on an object card or in the batch
-  list does the same by hand. It works like dropping the file on `AstroWizard.exe`.
+  folder, such as PixInsight.
+- **Open each new stack in SASpro:** when ticked, each stack made from the Library opens in SASpro
+  as soon as it is saved. **Open in SASpro** on an object card or in the batch list does the same
+  by hand. An open SASpro gets the file straight away.
+- **AstroWizard program** shows only when SASpro isn't found. FitsMate finds `AstroWizard.exe` in a
+  folder with "wizard" in its name; if it says **Not found**, press **Browse…** and pick the .exe.
 
 ## Use the archive from your phone (Star Archive server)
 
