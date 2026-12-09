@@ -312,7 +312,8 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     /** Frames that go into a stack: every light frame not marked bad. */
     fun stackFrames(session: Session) = session.lightFrames.filter { it.path !in _state.value.badFrames }.sortedBy { it.name }
 
-    private fun targetKey(s: Session) = s.title.uppercase().replace(Regex("[^A-Z0-9]"), "")
+    /** One key per object, whatever it is called: "C 4" and "NGC 7023" are the same target. */
+    private fun targetKey(s: Session) = (app.fitsmate.core.sky.DeepSky.find(s.title)?.id ?: s.title).uppercase().replace(Regex("[^A-Z0-9]"), "")
 
     /** Other light sessions of the same target, e.g. other nights, newest first. */
     fun otherNights(session: Session): List<Session> = _state.value.sessions.filter {

@@ -16,6 +16,9 @@ object ArchiveCheck {
         val size: Long,
         val headerObject: String? = null,
         val headerScope: String? = null,
+        /** Where the telescope pointed (RA, DEC in the header), in degrees. */
+        val headerRa: Double? = null,
+        val headerDec: Double? = null,
     )
 
     data class Issue(val entry: Entry, val problems: List<String>, val suggested: String?)
@@ -46,11 +49,29 @@ object ArchiveCheck {
             if (kind.lowercase() == "lights") {
                 val frame = DwarfNames.parseFrame(name)
                 val raw = (frame?.target ?: e.headerObject)?.trim()?.replace(MOSAIC, "")?.trim()?.takeIf { it.isNotEmpty() }
+                // Two names for one object ("C 4" and "NGC 7023") are the same object.
+                fun same(a: String, b: String) = key(a) == key(b) || app.fitsmate.core.sky.DeepSky.find(a)?.let { it == app.fitsmate.core.sky.DeepSky.find(b) } == true
                 if (raw != null) {
                     val fixed = aliases[raw.lowercase()] ?: raw
-                    if (key(fixed) != key(obj) && key(raw) != key(obj)) {
+                    if (!same(fixed, obj) && !same(raw, obj)) {
                         newObj = objectByKey[key(fixed)] ?: FolderScheme.clean(fixed)
                         problems += "is $fixed, in the $obj folder"
+                    }
+                }
+                // Where it pointed: far from the folder's object means a mislabelled sub (or folder).
+                if (problems.isEmpty() && e.headerRa != null && e.headerDec != null) {
+                    val known = app.fitsmate.core.sky.DeepSky.find(aliases[obj.lowercase()] ?: obj)
+                    val there = app.fitsmate.core.sky.DeepSky.nearest(e.headerRa, e.headerDec, 1.0)
+                    val where = "RA ${app.fitsmate.core.sky.formatRa(e.headerRa)} Dec ${app.fitsmate.core.sky.formatDec(e.headerDec)}"
+                    if (known != null) {
+                        val off = app.fitsmate.core.sky.separation(known.ra, known.dec, e.headerRa, e.headerDec)
+                        if (off > 2.0 + known.sizeArcmin / 120) {
+                            problems += "points at $where" + (there?.let { ", which is ${it.describe()}" } ?: "") + ", %.0f° from ${known.name}".format(off)
+                            if (there != null) newObj = objects.firstOrNull { app.fitsmate.core.sky.DeepSky.find(it) == there } ?: there.name
+                        }
+                    } else if (obj.lowercase().startsWith("unknown") && there != null) {
+                        problems += "points at $where, which is ${there.describe()}"
+                        newObj = objects.firstOrNull { app.fitsmate.core.sky.DeepSky.find(it) == there } ?: there.name
                     }
                 }
             }

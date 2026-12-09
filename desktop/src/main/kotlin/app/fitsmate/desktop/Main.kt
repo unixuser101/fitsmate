@@ -1075,6 +1075,7 @@ fun StackResultPanel(state: AppState, saveName: String, combined: Boolean = fals
         if (!combined) Text("Pixels rejected overall: %.2f%%".format(r.rejectedPercent), style = MaterialTheme.typography.bodySmall)
         if (!combined) Text(st.darks?.let { "Darks subtracted: $it" } ?: "No matching dark was found, so none was subtracted.", style = MaterialTheme.typography.bodySmall)
         if (!combined) Text(st.flats?.let { "Flats applied: $it" } ?: "No flats beside the lights, so no flat correction.", style = MaterialTheme.typography.bodySmall)
+        Text(r.wcs?.let { w -> "On the sky: " + (r.fieldObjects.take(5).joinToString(", ").ifEmpty { "no catalogued objects" }) + " (plate solved, %.2f″ per pixel, saved in the FITS)".format(w.scaleArcsec) } ?: "Not plate solved (see the log).", style = MaterialTheme.typography.bodySmall)
         if (r.skipped.isNotEmpty()) Text("Left out: " + r.skipped.joinToString("; "), style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
         Text("Crop", style = MaterialTheme.typography.titleSmall)

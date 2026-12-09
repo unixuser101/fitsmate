@@ -874,7 +874,8 @@ class AppState {
 
     fun stackFrames(s: Session) = s.lightFrames.filter { it.path !in badFrames }.sortedBy { it.name }
 
-    private fun targetKey(s: Session) = s.title.uppercase().replace(Regex("[^A-Z0-9]"), "")
+    /** One key per object, whatever it is called: "C 4" and "NGC 7023" are the same target. */
+    private fun targetKey(s: Session) = (app.fitsmate.core.sky.DeepSky.find(s.title)?.id ?: s.title).uppercase().replace(Regex("[^A-Z0-9]"), "")
 
     fun otherNights(s: Session): List<Session> = lightSets(s).filter {
         targetKey(it) == targetKey(s) && (it.info.lens == null || s.info.lens == null || it.info.lens == s.info.lens)
@@ -1661,8 +1662,9 @@ class AppState {
                     if (archiveCheck == null) return@withContext
                     val (f, rel) = pair
                     val h = runCatching { f.inputStream().buffered(8192).use { Fits.readHeader(it) } }.getOrNull()
+                    val pointing = h?.let { app.fitsmate.core.sky.PlateSolver.hint(it) }
                     entries += app.fitsmate.core.ArchiveCheck.Entry(rel, f.length(), h?.string("OBJECT")?.trim()?.takeIf { it.isNotEmpty() },
-                        (h?.string("INSTRUME") ?: h?.string("TELESCOP"))?.trim()?.takeIf { it.isNotEmpty() })
+                        (h?.string("INSTRUME") ?: h?.string("TELESCOP"))?.trim()?.takeIf { it.isNotEmpty() }, pointing?.first, pointing?.second)
                     if (n % 50 == 0) { val k = n + 1; withContext(Dispatchers.Main) { archiveCheck = archiveCheck?.copy(checked = k) } }
                 }
             }

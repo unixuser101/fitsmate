@@ -67,6 +67,8 @@ class Stacker(private val workDir: File) {
         val memoryBudget: Long? = null,
         /** How finely colour subs are debayered and stacked. */
         val resolution: Resolution = Resolution.AUTO,
+        /** Find where the stack is on the sky (needs RA/DEC in the subs' headers) and write it into the FITS. */
+        val plateSolve: Boolean = true,
         /** Most disk space the aligned subs may take in [workDir] at full resolution before AUTO drops to half; null: half the free space, up to 50 GB. */
         val diskBudget: Long? = null,
     )
@@ -139,6 +141,10 @@ class Stacker(private val workDir: File) {
         /** Subs worked on at once, and how many had to go to the work folder for lack of memory. */
         val threads: Int = 1,
         val subsToDisk: Int = 0,
+        /** Where the stack is on the sky, when plate solving worked. */
+        val wcs: app.fitsmate.core.sky.Wcs? = null,
+        /** The deep-sky objects in the field, by their usual names ("M 31", "NGC 7023"). */
+        val fieldObjects: List<String> = emptyList(),
     ) {
         /** The same stack with other pixels: the comet-only or stars-only image of a comet stack. */
         fun variant(planes: List<FloatArray>): Result = copy(channels = planes, comet = null)
@@ -164,6 +170,7 @@ class Stacker(private val workDir: File) {
                 comet = comet?.let { k -> k.copy(cometOnly = k.cometOnly?.map(::cut), starsOnly = k.starsOnly?.map(::cut), nucleusX = k.nucleusX - c.x, nucleusY = k.nucleusY - c.y) },
                 coverage = if (coverage.size == width * height) IntArray(c.w * c.h) { i -> coverage[(c.y + i / c.w) * width + c.x + i % c.w] } else coverage,
                 originX = originX + c.x, originY = originY + c.y,
+                wcs = wcs?.shifted(c.x, c.y),
             )
         }
 
@@ -192,7 +199,15 @@ class Stacker(private val workDir: File) {
             if (isMosaic) add("MOSAIC" to "T")
             comet?.takeIf { it.found }?.let { add("COMETSTK" to "T"); add("COMETX" to it.nucleusX + 1); add("COMETY" to it.nucleusY + 1) }
             for (k in listOf("OBJECT", "TELESCOP", "INSTRUME", "DATE-OBS", "GAIN", "FOCALLEN", "XPIXSZ", "RA", "DEC")) {
+                if (wcs != null && (k == "RA" || k == "DEC")) continue
                 header?.string(k)?.let { v -> add(k to (v.toDoubleOrNull() ?: "'${v.take(60).replace("'", "")}'")) }
+            }
+            // Plate solved: the exact centre, and a WCS that Siril, PixInsight and ASTAP read.
+            wcs?.let { w ->
+                val (ra, dec) = w.sky((width - 1) / 2.0, (height - 1) / 2.0)
+                add("RA" to app.fitsmate.core.sky.Wcs.num(ra)); add("DEC" to app.fitsmate.core.sky.Wcs.num(dec))
+                addAll(w.cards())
+                add("PLTSOLVD" to "T")
             }
         })
     }
@@ -214,6 +229,26 @@ class Stacker(private val workDir: File) {
     private class Placed(val spill: Spill, val x0: Int, val y0: Int, val w: Int, val h: Int, val drizzle: Drizzle? = null)
 
     /** A raw sub for Bayer drizzle: [toRaw] maps canvas pixels to raw pixels; [cfa] gives each raw pixel's colour. */
+    /**
+     * Plate solves a finished stack near the pointing in [header]. [sensorPixelsPerPixel] turns the
+     * sensor's pixel scale (FOCALLEN, XPIXSZ) into the stack's; null when unknown (combined stacks),
+     * which tries the usual scales. Never fails the stack: problems are only logged.
+     */
+    private fun plateSolve(plane: FloatArray, w: Int, h: Int, header: FitsHeader, sensorPixelsPerPixel: Double?, log: (String) -> Unit): app.fitsmate.core.sky.PlateSolver.Solution? = try {
+        val hint = app.fitsmate.core.sky.PlateSolver.hint(header)
+        if (hint == null) { log("Plate solving: skipped, the subs don't say where the telescope pointed (no RA/DEC)."); null }
+        else {
+            val scale = sensorPixelsPerPixel?.let { k -> app.fitsmate.core.sky.PlateSolver.sensorScale(header)?.times(k) }
+            val s = app.fitsmate.core.sky.PlateSolver.solve(plane, w, h, hint.first, hint.second, scale, log)
+                ?: if (scale != null) app.fitsmate.core.sky.PlateSolver.solve(plane, w, h, hint.first, hint.second, null, log) else null
+            if (s == null) log("Plate solving: no match with the catalogue near RA ${app.fitsmate.core.sky.formatRa(hint.first)} Dec ${app.fitsmate.core.sky.formatDec(hint.second)}.")
+            else log("Plate solved: ${s.describe()}")
+            s
+        }
+    } catch (e: Exception) {
+        log("Plate solving failed: ${e.message ?: e.javaClass.simpleName}"); null
+    }
+
     /** From a sub's half-size (star) coordinates to its stored data: the raw mosaic is twice as fine, its 2×2 cell centred on the half-size pixel. */
     private fun toRaw(p: Prepared): Transform =
         if (p.dw == p.w && p.dh == p.h) Transform.IDENTITY else Transform(p.dw.toDouble() / p.w, 0.0, 0.0, p.dh.toDouble() / p.h, 0.5, 0.5)
@@ -620,12 +655,18 @@ class Stacker(private val workDir: File) {
                 CometOutput(c.found, c.message, c.cometOnly?.map(::cut), c.starsOnly?.map(::cut), c.nucleusX - x0, c.nucleusY - y0, c.pixelsPerHour, c.tracked, c.angleDegrees)
             }
             log("Stacked $n subs into ${ow}×${oh}, %.0f s total exposure, %.2f%% of pixels rejected.".format(totalExposure, if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0))
+            val solution = if (options.plateSolve) {
+                checkCancel()
+                onProgress(Progress("Plate solving", 0, 1))
+                plateSolve(cropped[if (channels == 3) 1 else 0], ow, oh, ref.header, if (options.average) null else (if (ref.bayer != null) 2.0 else 1.0) / canvasScale, log)
+            } else null
             onProgress(Progress("Done", 1, 1))
             return Result(ow, oh, cropped, ref.header, method, if (cometOut != null) "$reason ${cometOut.message}" else reason, trials, n, skipped,
                 if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0, totalExposure, ref.name,
                 frameWidth = (ref.w * canvasScale).toInt(), frameHeight = (ref.h * canvasScale).toInt(), panels = linkedGroups,
                 originX = ox + x0, originY = oy + y0, coverage = cov, scale = canvasScale, scopes = scopes, comet = cometOut,
-                threads = threads, subsToDisk = store.toDisk)
+                threads = threads, subsToDisk = store.toDisk,
+                wcs = solution?.wcs, fieldObjects = solution?.objects.orEmpty().map { it.name })
         } finally {
             placed.forEach { it.spill.release() }
             workDir.listFiles()?.forEach { it.delete() }
@@ -1113,7 +1154,7 @@ object FitsWriter {
     fun write(out: OutputStream, w: Int, h: Int, planes: List<FloatArray>, extra: List<Pair<String, Any>>) {
         val cards = ArrayList<String>()
         fun card(k: String, v: Any) {
-            val value = when (v) { is String -> v; is Double -> "%.6G".format(v); else -> v.toString() }
+            val value = when (v) { is String -> v; is Double -> "%.6G".format(java.util.Locale.ROOT, v); else -> v.toString() }
             cards += "%-8s= %20s".format(k, value).padEnd(80).take(80)
         }
         card("SIMPLE", "T"); card("BITPIX", -32); card("NAXIS", if (planes.size > 1) 3 else 2)

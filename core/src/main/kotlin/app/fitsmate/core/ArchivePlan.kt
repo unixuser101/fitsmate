@@ -99,11 +99,19 @@ object ArchivePlan {
         val canonical = spellings.mapValues { (_, m) -> m.entries.maxWith(compareBy({ catalogue.containsMatchIn(it.key) }, { it.value })).key }
             .toMutableMap().apply { for (t in existingTargets) put(key(t), t) }
 
+        // One folder per object, whatever it is called: an existing folder keeps its name, and a new
+        // one takes the usual name ("C 4" and "NGC 7023" both go to NGC 7023, "NGC 224" to M 31).
+        val existingByObject = existingTargets.mapNotNull { t -> app.fitsmate.core.sky.DeepSky.find(t)?.let { it.id to t } }.toMap()
+        fun catalogueName(n: String): String {
+            val o = app.fitsmate.core.sky.DeepSky.find(n) ?: return n
+            return existingByObject[o.id] ?: o.name
+        }
+
         fun targetName(raw: String): Pair<String, Boolean> {
             val mosaic = MOSAIC.containsMatchIn(raw.trim())
             val base = raw.trim().replace(MOSAIC, "").trim()
             val spelled = canonical[key(base)] ?: base
-            val fixed = aliases[spelled.lowercase()] ?: aliases[base.lowercase()] ?: spelled
+            val fixed = aliases[spelled.lowercase()] ?: aliases[base.lowercase()] ?: catalogueName(spelled)
             if (fixed != spelled) renamed[spelled] = fixed
             return fixed to mosaic
         }

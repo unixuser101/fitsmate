@@ -5,6 +5,22 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Plate solving and object names (Windows and Android)
+
+- **Every stack is plate solved**: its brightest stars are matched to a star catalogue (Gaia DR3,
+  bundled, so no internet is needed), starting from where the subs' headers say the telescope pointed.
+  The stack's FITS gets the exact centre and a WCS (`RA---TAN`), which Siril, PixInsight, ASTAP and
+  AstroWizard can read for annotation and photometric colour calibration.
+- The result says **On the sky: M 31, M 110, M 32 (plate solved, 3.99″ per pixel)**, and the log gives
+  the centre, scale, rotation and field size.
+- **One object, one name**: "C 4" and "NGC 7023", or "NGC 224" and "M 31", are the same target. The
+  Library and batch stack them together, and Build clean archive files them under one folder (an
+  existing folder keeps its name; a new one takes the usual name, Messier first).
+- **Check archive** now also looks at where each sub pointed. A sub far from its folder's object is
+  listed (such as subs in `NGC 7380` that pointed at comet 3I), and subs in an `Unknown` folder are
+  named from the sky, for example **IC 1396**.
+- Fix: numbers in saved FITS headers were written with the PC's decimal comma on some languages.
+
 ## Full-resolution stacking and drizzle (Windows and Android)
 
 - **Stacks are full resolution**: colour subs used to be debayered at half size (one pixel per 2×2
