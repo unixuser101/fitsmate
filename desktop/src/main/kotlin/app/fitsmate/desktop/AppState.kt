@@ -2258,6 +2258,16 @@ class AppState {
         restartServer()
     }
 
+    /**
+     * Opens Picture settings (signature, logo, info box) on the Star Archive page in the browser,
+     * starting the server first if it is off. The pass code in the link logs the browser in.
+     */
+    fun openPictureSettings() {
+        if (!serverOn) setServer(true)
+        val host = serverBind.ifEmpty { "localhost" }.let { if (it == "0.0.0.0") "localhost" else it }
+        browse("http://$host:$serverPort/?key=" + java.net.URLEncoder.encode(serverKey, "UTF-8") + "#settings")
+    }
+
     fun newServerKey() { serverKey = ArchiveServer.newKey(); prefs.setProperty("server.key", serverKey); savePrefs() }
 
     fun restartServer() {

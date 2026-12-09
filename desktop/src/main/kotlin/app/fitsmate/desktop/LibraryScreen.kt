@@ -102,6 +102,8 @@ fun LibraryScreen(state: AppState) {
                 OutlinedButton(onClick = {
                     pickFolder("Folder with your old stacks (only read), e.g. Star Data", state.stackImportSource)?.let(state::planStackImport)
                 }, enabled = state.isLocal && !state.batchRunning) { Text("Copy old stacks in…") }
+                // Signature, logo and info box for Final pictures: set on the Star Archive page.
+                OutlinedButton(onClick = { state.openPictureSettings() }) { Text("Picture settings…") }
                 OutlinedButton(onClick = { state.startArchiveCheck() }, enabled = state.isLocal && state.isCleanArchive(state.libraryRoot ?: state.archiveSource)) { Text("Check archive…") }
                 OutlinedButton(onClick = { state.startArchive() }, enabled = state.isLocal) { Text("Build clean archive…") }
             }

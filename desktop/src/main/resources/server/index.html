@@ -68,7 +68,7 @@
 <header>
   <h1>FitsMate Star Archive</h1>
   <button id="refresh" title="Read the archive again">Refresh</button>
-  <button id="settingsBtn" title="Signature, logo and info box for Final pictures">⚙</button>
+  <button id="settingsBtn" title="Signature, logo and info box for Final pictures">⚙ Picture settings</button>
   <button id="nightBtn" title="Red night mode">Night</button>
   <div class="path" id="path"></div>
 </header>
@@ -214,7 +214,7 @@ function render() {
       }
       if (o.finals.length) {
         // Every Final shows as a JPG made on the PC, so TIFF and FITS edits open on a phone too.
-        h += '<h3>Final</h3><div class="outputs">' + o.finals.map(f =>
+        h += '<h3>Final <a href="#" class="psLink" style="float:right;font-size:12px;text-transform:none;letter-spacing:0;color:var(--accent)">⚙ Picture settings</a></h3><div class="outputs">' + o.finals.map(f =>
           '<div class="output"><img loading="lazy" src="' + previewUrl(f.path, 480) + '" data-src="' + esc(previewUrl(f.path, 2400)) + '" data-view="' + esc(f.path) +
           '" data-cap="' + esc(f.name) + '" data-orig="' + esc(fileUrl(f.path)) + '" alt="' + esc(f.name) + '" onerror="finalThumbFailed(this)">' +
           esc(f.name) + '<br><a href="' + fileUrl(f.path, 1) + '">Download</a></div>').join('') + '</div>';
@@ -315,6 +315,9 @@ async function openSettings() {
   } catch (e) { $('sMsg').textContent = e.message; }
 }
 $('settingsBtn').onclick = openSettings;
+document.addEventListener('click', e => { if (e.target.closest('.psLink')) { e.preventDefault(); openSettings(); } });
+// FitsMate on the PC opens this page at #settings for its "Picture settings…" button.
+if (location.hash === '#settings') { history.replaceState(null, '', location.pathname); openSettings(); }
 $('sClose').onclick = () => { $('settings').style.display = 'none'; };
 $('sSave').onclick = async () => {
   $('sMsg').textContent = 'Saving…';
