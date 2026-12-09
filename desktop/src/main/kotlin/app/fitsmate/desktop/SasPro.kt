@@ -61,12 +61,12 @@ class SasPro(val home: File, val cli: List<String>, val gui: List<String>, priva
     fun open(file: File): Process = environment(ProcessBuilder(gui + file.absolutePath).directory(home))
         .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
 
-    /** A plate solution from SASpro: its linear WCS (no distortion terms) for an image [width] × [height]. */
+    /** A plate solution from SASpro: its linear WCS (no distortion terms) for an image [width] x [height]. */
     class Solved(val wcs: Wcs, val width: Int, val height: Int) {
         val centre: Pair<Double, Double> get() = wcs.sky((width - 1) / 2.0, (height - 1) / 2.0)
         /** Half the diagonal of the field, in degrees. */
         val radius: Double get() = wcs.scaleArcsec * kotlin.math.hypot(width.toDouble(), height.toDouble()) / 2 / 3600
-        fun describe(): String = "centre RA %s Dec %s, %.2f\"/px, field %.2f° × %.2f°".format(
+        fun describe(): String = "centre RA %s Dec %s, %.2f\"/px, field %.2f° x %.2f°".format(
             app.fitsmate.core.sky.formatRa(centre.first), app.fitsmate.core.sky.formatDec(centre.second),
             wcs.scaleArcsec, wcs.scaleArcsec * width / 3600, wcs.scaleArcsec * height / 3600)
     }
@@ -290,7 +290,14 @@ object SasProWorkflows {
         class Ai(label: String, val args: List<String>) : Step(label)
         /** An RC Astro tool: bxt, nxt (sxt is the star split, [Workflow.starless]). */
         class Rc(label: String, val product: String, val args: List<String> = emptyList()) : Step(label)
+        /** FitsMate's own edge crop: trims the noisy, thinly stacked edges (see [EdgeCrop]), then [extra] % more each side. */
+        class Crop(label: String, val values: Map<String, Double> = emptyMap()) : Step(label) {
+            val knobs get() = cropKnobs
+            fun value(k: Knob) = values[k.key] ?: k.default
+            fun with(v: Map<String, Double>?): Crop = if (v.isNullOrEmpty()) this else Crop(label, values + v.filterKeys { k -> cropKnobs.any { it.key == k } })
+        }
     }
+    val cropKnobs = listOf(Knob("tolerance", "Edge noise allowed (lower crops more)", 1.1, 3.0, 1.5), Knob("extra", "Extra trim each side (%)", 0.0, 10.0, 1.0))
 
     /**
      * [steps] run on the stack (stretch included). When [starless] is set, StarXTerminator then
@@ -309,7 +316,7 @@ object SasProWorkflows {
     ) {
         /** This workflow with the sliders set from [o] (step label → slider key → value). */
         fun with(o: Map<String, Map<String, Double>>): Workflow {
-            fun List<Step>.set() = map { st -> if (st is Step.Tool) st.with(o[st.label]) else st }
+            fun List<Step>.set() = map { st -> when (st) { is Step.Tool -> st.with(o[st.label]); is Step.Crop -> st.with(o[st.label]); else -> st } }
             val rcLabels = (steps + starless.orEmpty() + stars).filterIsInstance<Step.Rc>().map { it.label } + "StarXTerminator"
             return Workflow(id, name, basedOn, description, steps.set(), starless?.set(), stars.set(), o[PUT_BACK]?.get("star_amount") ?: starAmount,
                 rcValues + o.filterKeys { it in rcLabels })
@@ -326,7 +333,7 @@ object SasProWorkflows {
                 append("  StarXTerminator: rc-astro sxt, RC Astro's own settings (splits the stretched image into starless and stars)\n")
                 starless.forEach { line(it, " (starless)") }
                 stars.forEach { line(it, " (stars)") }
-                append("  Stars put back: screen blend, 1 - (1 - starless)(1 - stars × ${"%.2f".format(starAmount)})\n")
+                append("  Stars put back: screen blend, 1 - (1 - starless)(1 - stars x ${"%.2f".format(starAmount)})\n")
             }
         }
     }
@@ -337,6 +344,7 @@ object SasProWorkflows {
             (if (st.colourOnly) " (colour only)" else "") + (st.skipWhen?.let { " (skipped when the stack says $it=T: FitsMate already did it)" } ?: "")
         is Step.Ai -> "SASpro " + st.args.joinToString(" ")
         is Step.Rc -> "rc-astro ${st.product}" + (if (st.args.isEmpty()) ", RC Astro's own settings" else " " + st.args.joinToString(" "))
+        is Step.Crop -> "FitsMate edge crop: trims edges noisier than %.2fx the middle, then %.1f%% more each side".format(st.value(cropKnobs[0]), st.value(cropKnobs[1]))
     }
 
     // FitsMate's stacker removes the gradient (BKG_SUB=T) and calibrates colour on Gaia stars (PCC=T),
@@ -359,6 +367,7 @@ object SasProWorkflows {
     // One-shot colour cameras leave a green cast; SCNR takes it out.
     private val green = Step.Tool("Remove Green (SCNR)", "remove_green", mapOf("amount" to 0.6), colourOnly = true,
         knobs = listOf(Knob("amount", "Green removed", 0.0, 1.0, 0.6)))
+    private val cropEdges = Step.Crop("Crop edges")
     private val curves = Step.Tool("Curves", "curves", mapOf("shape" to "s_mild", "amount" to 0.4), knobs = listOf(Knob("amount", "Contrast", 0.0, 1.0, 0.4)))
     private val saturation = Step.Tool("Saturation", "satchroma", mapOf("strength" to 1.8), colourOnly = true, knobs = listOf(Knob("strength", "Colour", 0.5, 3.0, 1.8)))
     // Star reduction on the stars-only image before they go back: halos trimmed, then the faint
@@ -375,20 +384,20 @@ object SasProWorkflows {
         Workflow("osc_rc", "Beginner OSC with RC Astro", "Beginner OSC Workflow",
             "The whole canned workflow: gradient, background, colour, BlurXTerminator and NoiseXTerminator while linear, then the stretch. " +
                 "StarXTerminator then takes the stars off so contrast and colour go on the nebula or galaxy alone, and the stars are reduced and put back.",
-            listOf(gradient, neutral, balance, blurX, noiseX, stretch, green),
+            listOf(cropEdges, gradient, neutral, balance, blurX, noiseX, stretch, green),
             starless = listOf(curves, saturation), stars = listOf(halos, shrink)),
         Workflow("rc", "RC Astro Cleanup", "Cosmic Clarity Cleanup, with RC Astro",
             "Gradient removal, BlurXTerminator and NoiseXTerminator, stretch, contrast and colour. Stars stay in.",
-            listOf(gradient, blurX, noiseX, stretch, green, curves, saturation)),
+            listOf(cropEdges, gradient, blurX, noiseX, stretch, green, curves, saturation)),
         Workflow("osc", "Beginner OSC (Cosmic Clarity)", "Beginner OSC Workflow",
             "Gradient removal, neutral background, colour balance, Cosmic Clarity sharpen and denoise while linear, stretch, contrast and colour. Stars stay in.",
-            listOf(gradient, neutral, balance, sharpen, denoise, stretch, green, curves, saturation)),
+            listOf(cropEdges, gradient, neutral, balance, sharpen, denoise, stretch, green, curves, saturation)),
         Workflow("cc", "Cosmic Clarity Cleanup", "Cosmic Clarity Cleanup",
             "Gradient removal, Cosmic Clarity sharpen and denoise, stretch, contrast and colour.",
-            listOf(gradient, sharpen, denoise, stretch, green, curves, saturation)),
+            listOf(cropEdges, gradient, sharpen, denoise, stretch, green, curves, saturation)),
         Workflow("quick", "Quick finish (no AI)", "Beginner OSC Workflow, without the AI steps",
             "Gradient, background, colour, stretch, contrast and colour. Quickest; needs no GPU or RC Astro.",
-            listOf(gradient, neutral, balance, stretch, green, curves, saturation)),
+            listOf(cropEdges, gradient, neutral, balance, stretch, green, curves, saturation)),
     )
 
     /** Folder in Final that holds a workflow's starless and stars-only images; the Library leaves it out of the versions. */
@@ -438,7 +447,7 @@ object SasProWorkflows {
         return Profile(key, profileLabels[key] ?: key, why)
     }
 
-    /** A colour shift slider: moves a Lab curve's middle by the value (× [sign]). */
+    /** A colour shift slider: moves a Lab curve's middle by the value (x [sign]). */
     private fun shift(label: String, default: Double, sign: Double = 1.0) = Knob("shift", label, 0.0, 0.1, default) { v ->
         mapOf("points_norm" to listOf(listOf(0.0, 0.0), listOf(0.5, 0.5 + sign * v), listOf(1.0, 1.0)))
     }
@@ -562,6 +571,20 @@ object SasProWorkflows {
                     is Step.Rc -> {
                         current = rcStep(s.product, s.label + lane, s.args, current, s.label) ?: current
                     }
+                    is Step.Crop -> {
+                        val from = current
+                        var what = ""
+                        val (out, kept) = cached(s.label + lane, describe(s)) {
+                            progress(s.label)
+                            val o = temp()
+                            val c = EdgeCrop.crop(from, o, s.value(cropKnobs[0]), s.value(cropKnobs[1]) / 100.0)
+                            what = c.describe(); log("Edge crop: $what"); o
+                        }
+                        done += s.label
+                        val knobs = JSONArray(cropKnobs.map { it.json(s.value(it)) })
+                        shot(s.label + lane, describe(s), "split", out, if (kept) "kept from the last run" else what, knobs = knobs)
+                        current = out!!
+                    }
                 }
             }
             return current
@@ -648,7 +671,7 @@ object SasProWorkflows {
                     val finishedStarless = r.steps(wf.starless, starless, " (starless)")
                     val finishedStars = r.steps(wf.stars, stars, " (stars)")
                     val amount = wf.starAmount.toFloat()
-                    val how = "screen blend, 1 - (1 - starless)(1 - stars × ${"%.2f".format(amount)})"
+                    val how = "screen blend, 1 - (1 - starless)(1 - stars x ${"%.2f".format(amount)})"
                     val combined = r.cached(PUT_BACK, how) {
                         progress("Putting the stars back")
                         r.temp().also { o -> combine(finishedStarless, finishedStars, o, header) { a, b -> 1f - (1f - a.coerceIn(0f, 1f)) * (1f - (b * amount).coerceIn(0f, 1f)) } }
@@ -695,13 +718,15 @@ object SasProWorkflows {
     class Slider(val key: String, val label: String, val min: Double, val max: Double, val value: Double, val whole: Boolean, val default: Double,
                  /** What the slider does, in plain words, and whether it is a fine-tuning one kept under "More settings". */
                  val help: String? = null, val advanced: Boolean = false) {
-        /** AstroWizard-style Light / Standard / Heavy for RC Astro: the tool's own default × [factor] (0.6, 1, 1.4); settings that default to 0 (automatic) stay. */
+        /** AstroWizard-style Light / Standard / Heavy for RC Astro: the tool's own default x [factor] (0.6, 1, 1.4); settings that default to 0 (automatic) stay. */
         fun level(factor: Double): Double = if (whole || default == 0.0) default else (default * factor).coerceIn(min, max)
     }
     /** What a slider does and which way to move it, for the step [step] (its label) and slider [key]. */
     fun sliderHelp(step: String, key: String): String? {
         val s = step.lowercase()
         return when {
+            key == "tolerance" -> "How much noisier than the middle an edge may be before it is cut off. Lower trims more of the ragged stacking edges; higher keeps more of the picture."
+            key == "extra" -> "A little more cut off every side after the automatic trim, in percent of the picture."
             key == "target_median" -> "How bright the sky background ends up. Higher shows more faint nebula but also more noise; lower keeps the sky dark."
             key == "hdr_amount" -> "Holds back the brightest parts (a galaxy core, the middle of a nebula) so they don't burn out to white. Higher protects more but looks flatter."
             key == "blackpoint_sigma" -> "Where black starts. Lower makes the sky darker and punchier but can lose faint wisps; higher keeps them but looks greyer."
@@ -731,7 +756,7 @@ object SasProWorkflows {
     /**
      * The rc-astro flags for the sliders set away from their defaults. NoiseXTerminator refuses two
      * options that cover the same noise (Denoise and Denoise Color both cover colour noise), so when
-     * any of its finer ones is set, each of the four bands (fine/blotchy × brightness/colour) gets its
+     * any of its finer ones is set, each of the four bands (fine/blotchy x brightness/colour) gets its
      * own value (the finest setting that covers it wins) and only the four single-band options go.
      */
     fun rcArgs(params: List<RcAstro.Param>, set: Map<String, Double>): List<String> {
@@ -851,5 +876,77 @@ object SasProWorkflows {
             img.setRGB(0, y, im.width, 1, row, 0, im.width)
         }
         if (!javax.imageio.ImageIO.write(img, "jpg", jpg)) throw IOException("Couldn't write ${jpg.name}")
+    }
+}
+
+
+/**
+ * Finds and trims the edges of a stack that are noisier than its middle (where fewer frames
+ * overlapped as the mount drifted or rotated), or empty, before any other processing.
+ */
+object EdgeCrop {
+    class Result(val x: Int, val y: Int, val w: Int, val h: Int, val fullW: Int, val fullH: Int) {
+        fun describe() = if (w == fullW && h == fullH) "nothing to trim (${fullW}x${fullH})"
+            else "${fullW}x${fullH} → ${w}x${h} (left ${x}, right ${fullW - x - w}, bottom ${y}, top ${fullH - y - h} px)"
+    }
+
+    /** Where to cut, for an image of [w]×[h] with colour [planes] (a line's noise is its noisiest colour, so colour speckle counts). */
+    fun find(planes: List<FloatArray>, w: Int, h: Int, tolerance: Double, extra: Double): Result {
+        // Each line's noise: the median step between neighbouring pixels along it (empty lines count as endlessly noisy).
+        fun noise1(k: Int, from: Int, to: Int, at: (Int, Int) -> Float): Double {
+            val d = ArrayList<Double>(to - from); var bad = 0
+            var prev = Float.NaN
+            for (t in from until to) {
+                val v = at(k, t)
+                if (!v.isFinite() || v == 0f) { bad++; prev = Float.NaN; continue }
+                if (prev.isFinite()) d += kotlin.math.abs((v - prev).toDouble())
+                prev = v
+            }
+            return if (bad > (to - from) / 50 || d.size < 8) Double.POSITIVE_INFINITY else d.sorted()[d.size / 2]
+        }
+        fun noiseOf(n: Int, from: Int, to: Int, at: (FloatArray, Int, Int) -> Float): DoubleArray =
+            DoubleArray(n) { k -> planes.maxOf { p -> noise1(k, from, to) { a, b -> at(p, a, b) } } }
+        fun cut(n: DoubleArray, more: Double): Pair<Int, Int> {
+            val size = n.size
+            val mid = n.slice(size / 4 until size * 3 / 4).filter { it.isFinite() }.sorted()
+            val ref = mid.getOrNull(mid.size / 2) ?: return 0 to size
+            val limit = ref * tolerance
+            val reach = (size * 0.15).toInt()
+            // The last noisy line within the outer 15%, from each side (a quiet line in between doesn't stop it).
+            var lo = 0; for (i in 0 until reach) if (!(n[i] <= limit)) lo = i + 1
+            var hi = size; for (i in size - 1 downTo size - reach) if (!(n[i] <= limit)) hi = i
+            val m = (size * more).toInt()
+            lo += m; hi -= m
+            return if (hi - lo < size / 2) 0 to size else lo to hi
+        }
+        // Rows over the middle half of the columns, then columns over the rows kept, then rows again over the columns kept.
+        var (y0, y1) = cut(noiseOf(h, w / 4, w * 3 / 4) { p, y, x -> p[y * w + x] }, 0.0)
+        val (x0, x1) = cut(noiseOf(w, y0, y1) { p, x, y -> p[y * w + x] }, extra)
+        cut(noiseOf(h, x0, x1) { p, y, x -> p[y * w + x] }, 0.0).let { (a, b) -> y0 = maxOf(y0, a); y1 = minOf(y1, b) }
+        val m = (h * extra).toInt(); y0 += m; y1 -= m
+        return Result(x0, y0, x1 - x0, y1 - y0, w, h)
+    }
+
+    /** Crops [input] (a FITS) into [out], keeping its header cards and moving the WCS reference pixel. */
+    fun crop(input: File, out: File, tolerance: Double, extra: Double): Result {
+        val im = input.inputStream().buffered(1 shl 16).use { Fits.readImage(it) }
+        val w = im.width; val h = im.height
+        val r = find(im.planes, w, h, tolerance, extra)
+        val planes = im.planes.map { p -> FloatArray(r.w * r.h) { i -> p[(r.y + i / r.w) * w + r.x + i % r.w] } }
+        val keep = ArrayList<Pair<String, Any>>()
+        for (k in im.header.cards.map { it.key }.distinct()) {
+            if (k in setOf("SIMPLE", "BITPIX", "NAXIS", "NAXIS1", "NAXIS2", "NAXIS3", "EXTEND", "BZERO", "BSCALE", "END", "COMMENT", "HISTORY", "")) continue
+            val v = im.header.string(k) ?: continue
+            val d = v.toDoubleOrNull()
+            keep += k to when {
+                k == "CRPIX1" && d != null -> d - r.x
+                k == "CRPIX2" && d != null -> d - r.y
+                d != null -> d
+                v == "T" || v == "F" -> v
+                else -> "'" + v.take(60).replace("'", "''") + "'"
+            }
+        }
+        out.outputStream().buffered().use { app.fitsmate.core.stack.FitsWriter.write(it, r.w, r.h, planes, keep) }
+        return r
     }
 }
