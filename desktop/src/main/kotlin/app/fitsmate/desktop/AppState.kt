@@ -1657,7 +1657,8 @@ class AppState {
         if (root == null || !root.isDirectory) return emptyMap()
         return root.listFiles().orEmpty().filter { it.isDirectory }.associate { obj ->
             obj.name to obj.listFiles().orEmpty().filter { it.isDirectory && it.name.trim().lowercase() in app.fitsmate.core.FINAL_FOLDER_NAMES }
-                .flatMap { d -> d.walkTopDown().maxDepth(3).filter { it.isFile && it.extension.lowercase() in FINAL_TYPES && !it.name.startsWith(".") }.toList() }
+                .flatMap { d -> d.walkTopDown().maxDepth(3).onEnter { it == d || !it.name.equals(SasProWorkflows.PARTS_FOLDER, true) }
+                    .filter { it.isFile && it.extension.lowercase() in FINAL_TYPES && !it.name.startsWith(".") }.toList() }
         }.filterValues { it.isNotEmpty() }
     }
 
@@ -2505,7 +2506,7 @@ class AppState {
                         progress = { step -> sasProWorking = "${wf.name}: $step (${stack.name})"; status("SASpro: $step") }, rc = rcAstro)
                 }
                 io {
-                    for (f in listOf(out) + report.extra) SasProWorkflows.writeJpg(f, File(dir, f.name.substringBeforeLast('.') + ".jpg"))
+                    SasProWorkflows.writeJpg(out, File(dir, out.name.substringBeforeLast('.') + ".jpg"))
                     log.append("\nDone: ${report.done.joinToString(", ")}\n")
                     if (report.skipped.isNotEmpty()) log.append("Skipped: ${report.skipped.joinToString("; ")}\n")
                     runCatching { File(dir, out.name.substringBeforeLast('.') + "_log.txt").writeText(log.toString()) }
@@ -2520,7 +2521,8 @@ class AppState {
     fun finishInSasProNow(stack: File, wf: SasProWorkflows.Workflow) = task {
         notice = "SASpro is running ${wf.name} on ${stack.name}. Each step starts SASpro afresh, so allow a few minutes."
         val r = finishInSasPro(stack, wf)
-        notice = "SASpro finished ${wf.name}: ${r.output.path}" +
+        notice = "SASpro finished ${wf.name}. Your picture: ${r.output.path} (and .jpg)" +
+            (if (r.extra.isNotEmpty()) "\nStarless and stars-only images, for your own editing: ${r.extra.first().parentFile.path}" else "") +
             (if (r.skipped.isNotEmpty()) "\nSkipped: " + r.skipped.joinToString("; ") else "")
     }
 

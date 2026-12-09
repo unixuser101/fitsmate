@@ -18,14 +18,21 @@ named like "setiastrosuitepro" or "Seti Astro Suite Pro". The release download w
   SASpro's canned workflows with no clicking. The result goes in the object's **Final** folder as
   FITS and JPG, with a log of each step:
   - **Beginner OSC with RC Astro**: the whole canned workflow. It runs gradient, background and
-    colour, then BlurXTerminator and NoiseXTerminator while the image is linear. StarXTerminator
-    then takes the stars off. The starless image gets stretch, curves and texture, and the stars
-    get Star Stretch. Then the stars are put back. The starless and stars-only images are kept too.
-  - **RC Astro Cleanup**: gradient, BlurXTerminator, NoiseXTerminator, stretch, curves.
+    colour, then BlurXTerminator and NoiseXTerminator while the image is linear. Then a gentle
+    stretch that keeps the colour and holds back bright cores, and Remove Green. StarXTerminator
+    then takes the stars off, the nebula gets curves and saturation, and the stars are put back.
+  - **RC Astro Cleanup**: gradient, BlurXTerminator, NoiseXTerminator, stretch, Remove Green,
+    curves, saturation.
   - **Beginner OSC (Cosmic Clarity)**: gradient, background, colour, Cosmic Clarity sharpen and
-    denoise, stretch, curves, texture.
-  - **Cosmic Clarity Cleanup**: gradient, sharpen and denoise, stretch, curves.
+    denoise, stretch, Remove Green, curves, saturation.
+  - **Cosmic Clarity Cleanup**: gradient, sharpen and denoise, stretch, Remove Green, curves,
+    saturation.
   - **Quick finish (no AI)**: the Beginner OSC steps that need no GPU.
+
+  Each workflow gives one picture in Final (FITS and JPG). The starless and stars-only images from
+  StarXTerminator go in **Final\Parts**, which the Pictures and Final lists leave out. The stretch
+  is now done on the whole image before the stars come off: stretching the starless image on its
+  own blew bright nebulae like M 1 out to white.
 
   The RC Astro tools run through RC Astro's own command line, `rc-astro.exe`. FitsMate finds it in
   `D:\Astronomy\RC-Astro\CLI`, or it can be set in the Library. A tool that isn't licensed on the
