@@ -120,9 +120,9 @@
   <button class="primary" id="stack" disabled>Stack</button>
 </footer>
 <div class="viewer" id="viewer">
-  <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vSettingsBtn">📝 Steps</button><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
+  <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vSettingsBtn">📝 Steps</button><select class="vbtn" id="vAdjust"><option value="">✨ Adjust…</option><option value="pop">Make it pop</option><option value="warmer">Make it warmer</option><option value="cooler">Make it cooler</option></select><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
   <img id="viewImg" alt="">
-  <div id="vSteps" hidden style="width:92%;display:flex;gap:6px;overflow-x:auto;margin:6px 0"></div>
+  <div id="vSteps" hidden style="width:92%;display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;margin:6px 0;align-items:flex-start"></div>
   <pre id="vSettingsText" hidden style="width:92%;box-sizing:border-box;max-height:40vh;overflow:auto;white-space:pre-wrap;font-size:12px;background:#1d2330;color:#e6e8ee;border-radius:8px;padding:8px;margin:6px 0"></pre>
   <div class="cap" id="viewCap"></div>
   <div class="vcard" id="vCard" hidden>
@@ -172,6 +172,7 @@
 const $ = id => document.getElementById(id);
 let objects = [], selected = new Set(), open = new Set(), stacking = false;
 // Library sections (catalogues and your own); closed until tapped, remembered on this device.
+let sasWorkflows = [], wasSas = false;
 let sections = [], ownSections = [], catalogues = [], openSecs = new Set(JSON.parse(localStorage.getItem('openSecs') || '[]'));
 const enc = encodeURIComponent;
 const fileUrl = (p, dl) => '/api/file?path=' + enc(p) + (dl ? '&download=1' : '');
@@ -193,7 +194,7 @@ async function loadLibrary() {
     const lib = await api('/api/library');
     $('path').textContent = lib.archive ? 'Archive: ' + lib.archive : 'No archive open on the PC. Open your Star Archive in the Library on the PC first.';
     objects = lib.objects || [];
-    sections = lib.sections || []; ownSections = lib.ownSections || []; catalogues = lib.catalogues || [];
+    sections = lib.sections || []; ownSections = lib.ownSections || []; catalogues = lib.catalogues || []; sasWorkflows = lib.sasWorkflows || [];
     const valid = new Set(objects.flatMap(ids));
     selected = new Set([...selected].filter(i => valid.has(i)));
     render();
@@ -244,6 +245,8 @@ function render() {
           '" data-cap="' + esc(f.name) + '" data-orig="' + esc(fileUrl(f.path)) + '" alt="' + esc(f.name) + '" onerror="finalThumbFailed(this)">' +
           esc(f.name) + '<br><a href="' + fileUrl(f.path, 1) + '">Download</a></div>').join('') + '</div>';
       }
+      if (o.finishFrom && sasWorkflows.length) h += '<div style="margin:6px 0"><select class="vbtn" data-finish="' + esc(o.finishFrom) + '"><option value="">✨ Finish in SASpro…</option>' +
+        sasWorkflows.map(w => '<option value="' + esc(w.id) + '">' + esc(w.name) + '</option>').join('') + '</select> <span class="dim" style="font-size:12px">from ' + esc(o.finishFrom.split(/[\\/]/).pop()) + '</span></div>';
       h += '<button class="movebtn" data-move="' + esc(o.name) + '">Move to another section…</button>';
       h += '</div>';
     }
@@ -344,8 +347,14 @@ $('renameGo').addEventListener('click', async () => {
 });
 $('moveCancel').addEventListener('click', () => { $('moveSheet').style.display = 'none'; });
 $('moveSheet').addEventListener('click', e => { if (e.target.id === 'moveSheet') $('moveSheet').style.display = 'none'; });
-$('list').addEventListener('change', e => {
+$('list').addEventListener('change', async e => {
   const t = e.target;
+  if (t.dataset.finish !== undefined && t.value) {
+    const wf = t.value; t.disabled = true;
+    try { const r = await api('/api/finish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: t.dataset.finish, workflow: wf }) }); note = ''; alert(r.message || r.error || 'Started on the PC.'); }
+    catch (err) { alert(err.message); }
+    t.disabled = false; t.value = ''; pollStatus(); return;
+  }
   if (t.dataset.id) { t.checked ? selected.add(t.dataset.id) : selected.delete(t.dataset.id); render(); }
   if (t.dataset.group) { for (const i of JSON.parse(t.dataset.group)) t.checked ? selected.add(i) : selected.delete(i); render(); }
 });
@@ -361,6 +370,7 @@ function showPicture(url, cap, original, path) {
   if (viewPath) { $('vDownload').href = fileUrl(viewPath, 1); $('vShare').hidden = !canShare(); }
   $('vCard').hidden = true; $('vSign').hidden = !viewPath || /\.(fits?|fts)$/i.test(viewPath);
   $('vDelete').hidden = !viewPath || !/[\\/]finals?[\\/]/i.test(viewPath);
+  $('vAdjust').hidden = $('vDelete').hidden; $('vAdjust').value = '';
   $('vSettingsBtn').hidden = $('vDelete').hidden; $('vSettingsText').hidden = true; $('vSteps').hidden = true;
   $('viewCap').textContent = cap ? cap + ' (loading…)' : 'Loading…';
   $('viewImg').onload = () => { $('viewCap').textContent = cap; };
@@ -392,20 +402,60 @@ $('vSettingsBtn').onclick = async () => {
   try {
     const r = await api('/api/final/settings?path=' + enc(viewPath));
     if (r.steps && r.steps.length) {
-      // One coloured box per step: who did it, its settings, and the image after it (tap to see it large).
+      // One coloured box per step: who did it, its settings, the image after it (tap to see it large), and its sliders.
       const bg = { rc: '#3b2a5c', ai: '#1f4a3a', sas: '#1e3a5f', split: '#5a4a1e', skipped: '#5c2626' };
       const who = { rc: 'RC Astro', ai: 'Cosmic Clarity', sas: 'SASpro', split: 'FitsMate', skipped: 'Skipped', input: 'Start' };
-      st.innerHTML = r.steps.map((x, i) => '<div style="flex:0 0 160px;background:' + (bg[x.kind] || '#333a44') + ';border-radius:8px;padding:6px;font-size:11px;color:#e6e8ee">' +
+      const fmt = (k, v) => k.whole ? String(Math.round(v)) : (+v).toFixed(3).replace(/\.?0+$/, '');
+      st.innerHTML = (r.profile ? '<div style="flex:0 0 100%;font-size:11px;color:#ccd3dd">Settings for: ' + esc(r.profile) + (r.profileWhy ? ' (' + esc(r.profileWhy) + ')' : '') + '</div>' : '') +
+        r.steps.map((x, i) => '<div data-i="' + i + '" style="flex:0 0 ' + (x.knobs && x.knobs.length ? 200 : 160) + 'px;background:' + (bg[x.kind] || '#333a44') + ';border-radius:8px;padding:6px;font-size:11px;color:#e6e8ee">' +
         '<b>' + i + '. ' + esc(x.label) + '</b><br><span style="color:#ccd3dd">' + esc(who[x.kind] || '') + (x.note ? ' · ' + esc(x.note) : '') + '</span>' +
         (x.picture ? '<img src="' + previewUrl(x.picture, 320) + '" data-big="' + esc(previewUrl(x.picture, 1600)) + '" style="width:100%;height:96px;object-fit:contain;background:#000;margin:4px 0;display:block">' : '<div style="height:96px;margin:4px 0;background:#000;color:#888;display:flex;align-items:center;justify-content:center">—</div>') +
+        (r.canRerun && x.step && x.kind === 'rc' && (x.knobs || []).length ? '<div>' + [['Light', 0.6], ['Standard', 1], ['Heavy', 1.4]].map(([n, f]) => '<button class="vbtn" data-level="' + f + '" style="font-size:11px;padding:2px 6px">' + n + '</button>').join(' ') + '</div>' : '') +
+        (r.canRerun && x.step ? (x.knobs || []).map(k => '<label style="display:block">' + esc(k.label) + ': <span data-show="' + esc(k.key) + '">' + fmt(k, k.value) + '</span>' +
+          '<input type="range" style="width:100%" data-key="' + esc(k.key) + '" data-whole="' + (k.whole ? 1 : 0) + '" data-orig="' + k.value + '" data-default="' + (k.default ?? k.value) + '" min="' + k.min + '" max="' + k.max + '" step="' + (k.whole ? 1 : ((k.max - k.min) / 100)) + '" value="' + k.value + '"></label>').join('') +
+          '<div data-go hidden><label><input type="checkbox" data-only> only ' + esc(r.object || 'this object') + '</label><br><button class="vbtn" data-rerun style="font-size:12px;padding:4px 8px">Re-run from here</button></div>' : '') +
         esc(x.settings) + '</div>').join('');
       st.querySelectorAll('img[data-big]').forEach(im => im.onclick = () => { $('viewImg').src = im.dataset.big; $('viewCap').textContent = im.closest('div').querySelector('b').textContent + ' (tap Close to finish)'; });
+      st.querySelectorAll('div[data-i]').forEach(box => {
+        const x = r.steps[+box.dataset.i], ranges = box.querySelectorAll('input[type=range]');
+        ranges.forEach(rg => rg.oninput = () => {
+          box.querySelector('[data-show="' + rg.dataset.key + '"]').textContent = rg.dataset.whole === '1' ? Math.round(rg.value) : (+rg.value).toFixed(3).replace(/\.?0+$/, '');
+          box.querySelector('[data-go]').hidden = ![...ranges].some(q => Math.abs(+q.value - +q.dataset.orig) > 1e-9);
+        });
+        box.querySelectorAll('[data-level]').forEach(b => b.onclick = () => ranges.forEach(q => {
+          const d = +q.dataset.default; if (q.dataset.whole === '1' || d === 0) q.value = d; else q.value = Math.min(+q.max, Math.max(+q.min, d * +b.dataset.level));
+          q.oninput();
+        }));
+        const go = box.querySelector('[data-rerun]');
+        if (go) go.onclick = async () => {
+          const values = {}; ranges.forEach(q => values[q.dataset.key] = +q.value);
+          go.disabled = true; $('viewCap').textContent = 'Running again from step ' + box.dataset.i + ' on the PC… earlier steps are reused.';
+          try {
+            const res = await api('/api/final/rerun', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: viewPath, step: x.step, values: values, onlyThis: box.querySelector('[data-only]').checked }) });
+            loadLibrary();
+            showPicture(previewUrl(res.path, 2400) + '&t=' + Date.now(), res.name, fileUrl(res.path), res.path);
+            $('viewCap').textContent = res.name + ': done. These values are now the defaults' + (box.querySelector('[data-only]').checked ? ' for ' + (r.object || 'this object') + '.' : ' for ' + (r.profile || 'these').toLowerCase() + ' pictures.');
+          } catch (e) { $('viewCap').textContent = "Couldn't run again: " + e.message; go.disabled = false; }
+        };
+      });
       st.hidden = false;
       return;
     }
     t.textContent = r.settings || 'No settings were saved with this picture (it was made by hand, or before FitsMate saved them).';
   } catch (e) { t.textContent = 'Could not read the settings: ' + e.message; }
   t.hidden = false;
+};
+// A one-click look (SASpro on the PC): saves a new picture beside this one and shows it.
+$('vAdjust').onchange = async () => {
+  const look = $('vAdjust').value; if (!look || !viewPath) return;
+  const label = $('vAdjust').selectedOptions[0].textContent;
+  $('vAdjust').disabled = true; $('viewCap').textContent = label + ': SASpro is working on it on the PC…';
+  try {
+    const r = await api('/api/final/adjust', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: viewPath, look: look }) });
+    loadLibrary();
+    showPicture(previewUrl(r.path, 2400), r.name, fileUrl(r.path), r.path);
+  } catch (e) { $('viewCap').textContent = label + " didn't work: " + e.message; }
+  $('vAdjust').disabled = false; $('vAdjust').value = '';
 };
 // Delete a Final (with its FITS/JPG twin, log and starless/stars parts): on the PC it goes to the Recycle Bin.
 $('vDelete').onclick = async () => {
@@ -533,13 +583,16 @@ async function pollStatus() {
   let st;
   try { st = await api('/api/status'); } catch (e) { timer = setTimeout(pollStatus, 5000); return; }
   stacking = st.stacking;
-  const busy = st.stacking || st.filing || st.pulling;
+  const busy = st.stacking || st.filing || st.pulling || st.sasPro;
   let h = '';
   if (note) h += '<div class="banner err">' + esc(note) + '</div>';
   if (st.pulling) h += '<div class="banner busy"><b>Pulling from the telescope</b><div class="dim">' + esc(st.pullStatus || '') + '</div><button id="cancelPull" style="margin-top:6px">Stop</button></div>';
   else if (st.lastPull) h += '<div class="banner">' + esc(st.lastPull) + '</div>';
   $('pullHost').textContent = st.scopeHost || 'not set yet (connect once in FitsMate on the PC)';
   $('pullGo').disabled = !!(st.pulling || st.stacking || st.filing);
+  if (st.sasPro) h += '<div class="banner busy"><b>SASpro on the PC</b><div class="dim">' + esc(st.sasPro) + '</div></div>';
+  if (wasSas && !st.sasPro) setTimeout(loadLibrary, 1500);
+  wasSas = !!st.sasPro;
   if (st.filing && !st.pulling) h += '<div class="banner busy">' + esc(st.filingStatus || 'Filing uploads into the archive…') + '</div>';
   else if (st.lastFiled) h += '<div class="banner">' + esc(st.lastFiled) + '</div>';
   if (st.batch && st.batch.length) {
