@@ -200,6 +200,30 @@ class RcAstro(val exe: File) {
         return Run(p.exitValue(), synchronized(out) { out.toString() })
     }
 
+    /** One of a product's numeric settings, from its own parameter document (`rc-astro <product> --json`). */
+    class Param(val name: String, val label: String, val flag: String, val whole: Boolean, val default: Double, val min: Double, val max: Double, val precision: Int) {
+        fun format(v: Double): String = if (whole) Math.round(v).toString() else String.format(java.util.Locale.ROOT, "%.${precision.coerceIn(0, 6)}f", v)
+    }
+    private val schemas = HashMap<String, List<Param>>()
+
+    /** [product]'s numeric settings with their defaults and ranges, as RC Astro describes them (empty if it can't say). */
+    fun params(product: String): List<Param> = synchronized(schemas) {
+        schemas.getOrPut(product) {
+            runCatching {
+                val p = ProcessBuilder(listOf(exe.path, "--no-banner", product, "--json")).directory(exe.parentFile).redirectErrorStream(true).start()
+                p.outputStream.close()
+                val text = p.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                p.waitFor(60, TimeUnit.SECONDS)
+                val doc = JSONObject(text.substring(text.indexOf('{')))
+                val a = doc.optJSONArray("parameters") ?: JSONArray()
+                (0 until a.length()).map { a.getJSONObject(it) }.filter { o ->
+                    o.has("flag") && !o.optBoolean("guiOnly") && o.optString("type") in setOf("float", "int") && o.has("min") && o.has("max")
+                }.map { o -> Param(o.getString("name"), o.optString("label", o.getString("name")), o.getString("flag"), o.optString("type") == "int",
+                    o.optDouble("default", 0.0), o.getDouble("min"), o.getDouble("max"), o.optInt("precision", 2)) }
+            }.getOrDefault(emptyList())
+        }
+    }
+
     companion object {
         /** rc-astro's exit code when the product isn't licensed on this PC. */
         const val UNLICENSED = 77
@@ -240,9 +264,28 @@ class RcAstro(val exe: File) {
  * stretched on their own and put back together. Crop is left out: FitsMate has already cropped the stack.
  */
 object SasProWorkflows {
+    /**
+     * A slider on a step's box: [key] is the preset key it sets (or, with [toPreset], a name of its
+     * own that [toPreset] turns into preset entries). [whole] rounds it to a whole number.
+     */
+    class Knob(val key: String, val label: String, val min: Double, val max: Double, val default: Double, val whole: Boolean = false,
+               val toPreset: ((Double) -> Map<String, Any>)? = null) {
+        fun json(value: Double): JSONObject = JSONObject().put("key", key).put("label", label).put("min", min).put("max", max).put("value", value).put("whole", whole).put("default", default)
+    }
+
     sealed class Step(val label: String) {
-        /** A SASpro `process` tool ([tool] is its command id) with its preset keys. */
-        class Tool(label: String, val tool: String, val preset: Map<String, Any> = emptyMap(), val colourOnly: Boolean = false, val skipWhen: String? = null) : Step(label)
+        /** A SASpro `process` tool ([tool] is its command id) with its preset keys, and the sliders ([knobs]) its box shows, at [values]. */
+        class Tool(label: String, val tool: String, val preset: Map<String, Any> = emptyMap(), val colourOnly: Boolean = false, val skipWhen: String? = null,
+                   val knobs: List<Knob> = emptyList(), val values: Map<String, Double> = emptyMap()) : Step(label) {
+            fun value(k: Knob): Double = values[k.key] ?: (if (k.toPreset == null) (preset[k.key] as? Number)?.toDouble() else null) ?: k.default
+            /** The preset SASpro gets: [preset] with each slider's value put in. */
+            val effective: Map<String, Any> get() = preset + knobs.flatMap { k ->
+                val v = value(k)
+                (k.toPreset?.invoke(v) ?: mapOf(k.key to (if (k.whole) Math.round(v).toInt() else v))).entries.map { it.key to it.value }
+            }
+            /** This step with slider values [v] (missing ones keep theirs). */
+            fun with(v: Map<String, Double>?): Tool = if (v.isNullOrEmpty()) this else Tool(label, tool, preset, colourOnly, skipWhen, knobs, values + v.filterKeys { k -> knobs.any { it.key == k } })
+        }
         /** A SASpro Cosmic Clarity command (`cc sharpen|denoise …`), which needs SASpro's AI (GPU) set up. */
         class Ai(label: String, val args: List<String>) : Step(label)
         /** An RC Astro tool: bxt, nxt (sxt is the star split, [Workflow.starless]). */
@@ -259,7 +302,19 @@ object SasProWorkflows {
     class Workflow(
         val id: String, val name: String, val basedOn: String, val description: String, val steps: List<Step>,
         val starless: List<Step>? = null, val stars: List<Step> = emptyList(),
+        /** How much of the stars go back (1 = all of them), the "Stars put back" box's slider. */
+        val starAmount: Double = 1.0,
+        /** Slider values for RC Astro steps, by step label (BlurXTerminator, NoiseXTerminator, StarXTerminator): parameter name → value. */
+        val rcValues: Map<String, Map<String, Double>> = emptyMap(),
     ) {
+        /** This workflow with the sliders set from [o] (step label → slider key → value). */
+        fun with(o: Map<String, Map<String, Double>>): Workflow {
+            fun List<Step>.set() = map { st -> if (st is Step.Tool) st.with(o[st.label]) else st }
+            val rcLabels = (steps + starless.orEmpty() + stars).filterIsInstance<Step.Rc>().map { it.label } + "StarXTerminator"
+            return Workflow(id, name, basedOn, description, steps.set(), starless?.set(), stars.set(), o[PUT_BACK]?.get("star_amount") ?: starAmount,
+                rcValues + o.filterKeys { it in rcLabels })
+        }
+
         val needsRcAstro: Boolean get() = starless != null || (steps + stars + starless.orEmpty()).any { it is Step.Rc }
 
         /** Every step in order with the settings it runs with, for the log beside the picture. */
@@ -271,14 +326,14 @@ object SasProWorkflows {
                 append("  StarXTerminator: rc-astro sxt, RC Astro's own settings (splits the stretched image into starless and stars)\n")
                 starless.forEach { line(it, " (starless)") }
                 stars.forEach { line(it, " (stars)") }
-                append("  Stars put back: screen blend, 1 - (1 - starless)(1 - stars)\n")
+                append("  Stars put back: screen blend, 1 - (1 - starless)(1 - stars × ${"%.2f".format(starAmount)})\n")
             }
         }
     }
 
     /** One step's settings in words: the SASpro command and its preset, or the RC Astro tool and its options. */
     fun describe(st: Step): String = when (st) {
-        is Step.Tool -> "SASpro ${st.tool}" + (if (st.preset.isEmpty()) ", SASpro's own settings" else " " + st.preset.entries.joinToString(", ") { (k, v) -> "$k ${v}" }) +
+        is Step.Tool -> "SASpro ${st.tool}" + (if (st.effective.isEmpty()) ", SASpro's own settings" else " " + st.effective.entries.joinToString(", ") { (k, v) -> "$k ${if (v is Double) "%.3g".format(v) else v}" }) +
             (if (st.colourOnly) " (colour only)" else "") + (st.skipWhen?.let { " (skipped when the stack says $it=T: FitsMate already did it)" } ?: "")
         is Step.Ai -> "SASpro " + st.args.joinToString(" ")
         is Step.Rc -> "rc-astro ${st.product}" + (if (st.args.isEmpty()) ", RC Astro's own settings" else " " + st.args.joinToString(" "))
@@ -298,15 +353,23 @@ object SasProWorkflows {
     // 0.10, black point 2.5 sigma under it), with the highlights eased so bright cores (M 1, M 42,
     // galaxy cores) keep their structure instead of going white.
     private val stretch = Step.Tool("Statistical Stretch", "stat_stretch", mapOf("target_median" to 0.10, "blackpoint_sigma" to 2.5, "linked" to false,
-        "luma_only" to true, "luma_blend" to 0.6, "hdr_compress" to true, "hdr_amount" to 0.35, "hdr_knee" to 0.7))
+        "luma_only" to true, "luma_blend" to 0.6, "hdr_compress" to true, "hdr_amount" to 0.35, "hdr_knee" to 0.7),
+        knobs = listOf(Knob("target_median", "Brightness (sky median)", 0.04, 0.30, 0.10), Knob("hdr_amount", "Highlight protection", 0.0, 1.0, 0.35),
+            Knob("blackpoint_sigma", "Sky darkness (black point, lower = darker)", 1.0, 5.0, 2.5)))
     // One-shot colour cameras leave a green cast; SCNR takes it out.
-    private val green = Step.Tool("Remove Green (SCNR)", "remove_green", mapOf("amount" to 0.6), colourOnly = true)
-    private val curves = Step.Tool("Curves", "curves", mapOf("shape" to "s_mild", "amount" to 0.4))
-    private val saturation = Step.Tool("Saturation", "satchroma", mapOf("strength" to 1.8), colourOnly = true)
+    private val green = Step.Tool("Remove Green (SCNR)", "remove_green", mapOf("amount" to 0.6), colourOnly = true,
+        knobs = listOf(Knob("amount", "Green removed", 0.0, 1.0, 0.6)))
+    private val curves = Step.Tool("Curves", "curves", mapOf("shape" to "s_mild", "amount" to 0.4), knobs = listOf(Knob("amount", "Contrast", 0.0, 1.0, 0.4)))
+    private val saturation = Step.Tool("Saturation", "satchroma", mapOf("strength" to 1.8), colourOnly = true, knobs = listOf(Knob("strength", "Colour", 0.5, 3.0, 1.8)))
     // Star reduction on the stars-only image before they go back: halos trimmed, then the faint
     // wings dropped and the stars dimmed a little, so they come back smaller.
-    private val halos = Step.Tool("Star reduction: halos", "halo_b_gon", mapOf("reduction" to 1))
-    private val shrink = Step.Tool("Star reduction: smaller, dimmer", "levels", mapOf("black" to 0.04, "mid" to 0.6, "white" to 1.0, "channel" to "L"))
+    private val halos = Step.Tool("Star reduction: halos", "halo_b_gon", mapOf("reduction" to 1), knobs = listOf(Knob("reduction", "Halo reduction (0 to 3)", 0.0, 3.0, 1.0, whole = true)))
+    private val shrink = Step.Tool("Star reduction: smaller, dimmer", "levels", mapOf("black" to 0.04, "mid" to 0.6, "white" to 1.0, "channel" to "L"),
+        knobs = listOf(Knob("black", "Star size (higher = smaller)", 0.0, 0.2, 0.04), Knob("mid", "Star brightness (higher = dimmer)", 0.3, 0.85, 0.6)))
+
+    /** The label of the step that puts the stars back, as the sliders' settings name it. */
+    const val PUT_BACK = "Stars put back"
+    val starAmountKnob = Knob("star_amount", "Star amount", 0.0, 1.5, 1.0)
 
     val all: List<Workflow> = listOf(
         Workflow("osc_rc", "Beginner OSC with RC Astro", "Beginner OSC Workflow",
@@ -337,26 +400,69 @@ object SasProWorkflows {
      * One-click looks for a finished (stretched) picture, like AstroWizard's: each runs SASpro tools
      * on the picture and saves a new one beside it (`<name>_<id>`), with its own step boxes.
      */
+    /**
+     * The kind of object a picture is of, which picks its starting slider values: galaxies are alike
+     * (broadband, UV/IR cut), emission nebulae through a dual-band filter are alike, and so on.
+     */
+    class Profile(val key: String, val label: String, val why: String)
+
+    /** Slider values that differ from the workflow's own, per [Profile.key]: step label → slider → value. */
+    val profileDefaults: Map<String, Map<String, Map<String, Double>>> = mapOf(
+        // Bright cores: protect highlights more, a little less colour push.
+        "galaxy" to mapOf("Statistical Stretch" to mapOf("hdr_amount" to 0.5, "target_median" to 0.10), "Saturation" to mapOf("strength" to 1.5)),
+        "nebula" to emptyMap(),
+        // Dual-band (Ha + OIII): strong colour, more green to take out.
+        "nebula-dualband" to mapOf("Remove Green (SCNR)" to mapOf("amount" to 0.8), "Saturation" to mapOf("strength" to 2.0)),
+        "reflection" to mapOf("Saturation" to mapOf("strength" to 1.8), "Statistical Stretch" to mapOf("target_median" to 0.12)),
+        // The stars are the subject: no star reduction, all of them back.
+        "cluster" to mapOf("Star reduction: halos" to mapOf("reduction" to 0.0), "Star reduction: smaller, dimmer" to mapOf("black" to 0.0, "mid" to 0.5),
+            "Saturation" to mapOf("strength" to 1.5)),
+        "other" to emptyMap(),
+    )
+    val profileLabels = mapOf("galaxy" to "Galaxy", "nebula" to "Nebula (broadband)", "nebula-dualband" to "Nebula (dual-band filter)",
+        "reflection" to "Reflection nebula", "cluster" to "Star cluster", "other" to "Other")
+
+    /** The profile for [objectName] (from the catalogue's type) shot through [filter] (the FITS FILTER card, or the file name). */
+    fun profileFor(objectName: String?, filter: String?): Profile {
+        val o = objectName?.let { app.fitsmate.core.sky.DeepSky.find(it) }
+        val dual = filter != null && Regex("(?i)(^|[^a-z])(lp|duo|dual|enhance|l-?ext|ha|oiii|nbz|alp)([^a-z]|$)").containsMatchIn(filter)
+        val (key, what) = when (o?.type) {
+            "G", "GPair", "GTrpl", "GGroup" -> "galaxy" to "a galaxy"
+            "RfN" -> "reflection" to "a reflection nebula"
+            "OCl", "GCl", "*Ass" -> "cluster" to "a star cluster"
+            "Neb", "HII", "EmN", "SNR", "PN", "Cl+N", "DrkN" -> (if (dual) "nebula-dualband" else "nebula") to "a nebula"
+            else -> "other" to null
+        }
+        val why = if (o == null) "${objectName ?: "This object"} isn't in FitsMate's catalogue" else "${o.describe()} is $what" +
+            (if (key.startsWith("nebula")) (if (dual) ", through a dual-band filter ($filter)" else ", broadband") else "")
+        return Profile(key, profileLabels[key] ?: key, why)
+    }
+
+    /** A colour shift slider: moves a Lab curve's middle by the value (× [sign]). */
+    private fun shift(label: String, default: Double, sign: Double = 1.0) = Knob("shift", label, 0.0, 0.1, default) { v ->
+        mapOf("points_norm" to listOf(listOf(0.0, 0.0), listOf(0.5, 0.5 + sign * v), listOf(1.0, 1.0)))
+    }
+
     val adjustments: List<Workflow> = listOf(
         Workflow("pop", "Make it pop", "AstroWizard-style look",
             "More contrast (S-curve), local contrast (clarity) and a little more colour.",
-            listOf(Step.Tool("Make it pop: contrast", "curves", mapOf("shape" to "s_med", "amount" to 0.5)),
-                Step.Tool("Make it pop: clarity", "texture_clarity", mapOf("c_amt" to 0.25, "c_rad" to 3.0)),
-                Step.Tool("Make it pop: colour", "satchroma", mapOf("strength" to 1.25), colourOnly = true))),
+            listOf(Step.Tool("Make it pop: contrast", "curves", mapOf("shape" to "s_med", "amount" to 0.5), knobs = listOf(Knob("amount", "Contrast", 0.0, 1.0, 0.5))),
+                Step.Tool("Make it pop: clarity", "texture_clarity", mapOf("c_amt" to 0.25, "c_rad" to 3.0), knobs = listOf(Knob("c_amt", "Clarity (local contrast)", 0.0, 0.8, 0.25))),
+                Step.Tool("Make it pop: colour", "satchroma", mapOf("strength" to 1.25), colourOnly = true, knobs = listOf(Knob("strength", "Colour", 0.5, 2.5, 1.25))))),
         Workflow("warmer", "Make it warmer", "AstroWizard-style look",
             "Shifts the colour toward yellow and red (Lab b and a curves), lightly.",
-            listOf(Step.Tool("Make it warmer: yellow", "curves", mapOf("mode" to "lab-b", "points_norm" to listOf(listOf(0.0, 0.0), listOf(0.5, 0.525), listOf(1.0, 1.0))), colourOnly = true),
-                Step.Tool("Make it warmer: red", "curves", mapOf("mode" to "lab-a", "points_norm" to listOf(listOf(0.0, 0.0), listOf(0.5, 0.51), listOf(1.0, 1.0))), colourOnly = true))),
+            listOf(Step.Tool("Make it warmer: yellow", "curves", mapOf("mode" to "lab-b"), colourOnly = true, knobs = listOf(shift("Warmth (yellow)", 0.025))),
+                Step.Tool("Make it warmer: red", "curves", mapOf("mode" to "lab-a"), colourOnly = true, knobs = listOf(shift("Red", 0.01))))),
         Workflow("cooler", "Make it cooler", "AstroWizard-style look",
             "Shifts the colour toward blue (Lab b curve), lightly.",
-            listOf(Step.Tool("Make it cooler: blue", "curves", mapOf("mode" to "lab-b", "points_norm" to listOf(listOf(0.0, 0.0), listOf(0.5, 0.475), listOf(1.0, 1.0))), colourOnly = true))),
+            listOf(Step.Tool("Make it cooler: blue", "curves", mapOf("mode" to "lab-b"), colourOnly = true, knobs = listOf(shift("Coolness (blue)", 0.025, sign = -1.0))))),
     )
 
     /** What a run did: [done] and [skipped] are step labels, the latter with the reason; [extra] are other files kept (starless, stars). */
     class Report(val output: File, val done: List<String>, val skipped: List<String>, val extra: List<File> = emptyList())
 
     private class Run(val sas: SasPro, val rc: RcAstro?, val header: app.fitsmate.core.FitsHeader, val colour: Boolean, val work: File,
-                      val log: (String) -> Unit, val progress: (String) -> Unit) {
+                      val log: (String) -> Unit, val progress: (String) -> Unit, val rcValues: Map<String, Map<String, Double>> = emptyMap()) {
         val done = ArrayList<String>(); val skipped = ArrayList<String>(); val temps = ArrayList<File>()
         fun temp() = File(work, "fitsmate_sas_${System.nanoTime()}.fits").also { temps += it }
 
@@ -367,11 +473,48 @@ object SasProWorkflows {
         var stretched = false
 
         /** Notes one step: its settings, and a small picture of [file] (the image after it), or why it was skipped. */
-        fun shot(label: String, how: String, kind: String, file: File?, note: String? = null) {
+        fun shot(label: String, how: String, kind: String, file: File?, note: String? = null, step: Step? = null, knobs: JSONArray? = null) {
             val dir = shotDir
             val pic = if (dir == null || file == null) null else File(dir, "%02d %s.jpg".format(shots.size, label.replace(Regex("[^A-Za-z0-9 ()+&-]"), "").trim()))
                 .takeIf { runCatching { dir.mkdirs(); writeThumb(file, it, 640, autoStretch = !stretched) }.isSuccess }
-            shots += Shot(label, how, kind, pic, note)
+            val k = knobs ?: (step as? Step.Tool)?.takeIf { it.knobs.isNotEmpty() }?.let { t -> JSONArray(t.knobs.map { it.json(t.value(it)) }) }
+            shots += Shot(label, how, kind, pic, note, if (k != null) step?.label ?: label else null, k)
+        }
+
+        // ---- Re-running from a changed slider: each step's output is kept in [cacheDir], with
+        // what made it. On a re-run, steps before the first change reuse their output.
+        var cacheDir: File? = null
+        private var old: Map<String, String> = emptyMap()
+        val index = LinkedHashMap<String, String>()
+        /** True once a step has made new output: every step after it runs again. */
+        var changed = false
+        private var count = 0
+        var reused = 0
+
+        fun openCache(dir: File?, input: File) {
+            cacheDir = dir ?: return
+            old = runCatching { JSONObject(File(dir, "index.json").readText()).let { j -> j.keySet().associateWith { j.getString(it) } } }.getOrDefault(emptyMap())
+            // Another start file (or the same one changed) means nothing kept can be used.
+            val from = "${input.absolutePath}|${input.length()}|${input.lastModified()}"
+            if (old["input"] != from) changed = true
+            index["input"] = from
+        }
+        fun closeCache() { cacheDir?.let { d -> runCatching { File(d, "index.json").writeText(JSONObject(index as Map<*, *>).toString(1)) } } }
+
+        /**
+         * The output of the step named [label] with settings [sig]: the kept one when nothing before
+         * it changed and its settings are the same, else [make]'s (kept for next time). Null when [make] gives none (skipped).
+         */
+        fun cached(label: String, sig: String, make: () -> File?): Pair<File?, Boolean> {
+            val key = "%02d".format(count++)
+            val dir = cacheDir
+            val kept = dir?.let { File(it, "$key.fits") }
+            if (!changed && kept != null && kept.isFile && old[key] == "$label|$sig") { index[key] = "$label|$sig"; reused++; return kept to true }
+            val out = make() ?: return null to false
+            changed = true
+            if (kept == null) return out to false
+            runCatching { kept.parentFile.mkdirs(); out.copyTo(kept, overwrite = true); index[key] = "$label|$sig" }
+            return out to false
         }
 
         /** Runs [list] on [input]; returns the last file written ([input] itself when nothing ran). [lane] names the starless/stars half in labels. */
@@ -387,29 +530,37 @@ object SasProWorkflows {
                 when (s) {
                     // One SASpro run per tool, so each step gets its own picture.
                     is Step.Tool -> {
-                        val group = listOf(s)
                         val names = s.label + lane
-                        progress(names)
-                        val stepsFile = File(work, "fitsmate_steps_${System.nanoTime()}.json").also { temps += it }
-                        stepsFile.writeText(JSONObject().put("steps", JSONArray(group.map { t -> JSONObject().put("command_id", t.tool).put("preset", JSONObject(t.preset)) })).toString(2))
-                        val out = temp()
-                        val r = sas.run(listOf("process", "pipeline", "--steps", stepsFile.absolutePath, "-i", current.absolutePath, "-o", out.absolutePath,
-                            "--overwrite", "--bit-depth", "32f", "--json"), log = log)
-                        if (!r.ok || !out.isFile) throw IOException("SASpro stopped at $names: " + r.error.lines().first())
+                        val from = current
+                        val (out, kept) = cached(names, describe(s)) {
+                            progress(names)
+                            val stepsFile = File(work, "fitsmate_steps_${System.nanoTime()}.json").also { temps += it }
+                            stepsFile.writeText(JSONObject().put("steps", JSONArray(listOf(JSONObject().put("command_id", s.tool).put("preset", JSONObject(s.effective))))).toString(2))
+                            val o = temp()
+                            val r = sas.run(listOf("process", "pipeline", "--steps", stepsFile.absolutePath, "-i", from.absolutePath, "-o", o.absolutePath,
+                                "--overwrite", "--bit-depth", "32f", "--json"), log = log)
+                            if (!r.ok || !o.isFile) throw IOException("SASpro stopped at $names: " + r.error.lines().first())
+                            o
+                        }
                         done += names
                         if (s.tool == "stat_stretch") stretched = true
-                        shot(names, describe(s), "sas", out)
-                        current = out
+                        shot(names, describe(s), "sas", out, if (kept) "kept from the last run" else null, s)
+                        current = out!!
                     }
                     is Step.Ai -> {
-                        progress(s.label + lane)
-                        val out = temp()
-                        val r = sas.run(s.args + listOf("-i", current.absolutePath, "-o", out.absolutePath), log = log)
-                        if (r.exit == 0 && out.isFile) { done += s.label + lane; current = out; shot(s.label + lane, describe(s), "ai", out) }
-                        else { val why = aiProblem(r); skipped += "${s.label}$lane ($why)"; shot(s.label + lane, describe(s), "skipped", null, why) }
+                        var why: String? = null
+                        val from = current
+                        val (out, kept) = cached(s.label + lane, describe(s)) {
+                            progress(s.label + lane)
+                            val o = temp()
+                            val r = sas.run(s.args + listOf("-i", from.absolutePath, "-o", o.absolutePath), log = log)
+                            if (r.exit == 0 && o.isFile) o else { why = aiProblem(r); null }
+                        }
+                        if (out != null) { done += s.label + lane; current = out; shot(s.label + lane, describe(s), "ai", out, if (kept) "kept from the last run" else null) }
+                        else { skipped += "${s.label}$lane ($why)"; shot(s.label + lane, describe(s), "skipped", null, why) }
                     }
                     is Step.Rc -> {
-                        current = rcStep(s.product, s.label + lane, s.args, current) ?: current
+                        current = rcStep(s.product, s.label + lane, s.args, current, s.label) ?: current
                     }
                 }
             }
@@ -417,8 +568,20 @@ object SasProWorkflows {
         }
 
         /** One RC Astro tool on [input]; null (and noted in skipped) when it can't run. */
-        fun rcStep(product: String, label: String, args: List<String>, input: File): File? {
+        fun rcStep(product: String, label: String, baseArgs: List<String>, input: File, step: String = label): File? {
+            // RC Astro's own settings as sliders: its parameter list, at the values set (else its defaults).
+            val params = rc?.params(product).orEmpty()
+            val set = rcValues[step].orEmpty()
+            val args = baseArgs + params.filter { p -> set[p.name]?.let { kotlin.math.abs(it - p.default) > 1e-9 } == true }.flatMap { p -> listOf(p.flag, p.format(set.getValue(p.name))) }
+            val knobs = params.takeIf { it.isNotEmpty() }?.let { ps -> JSONArray(ps.map { p -> Knob(p.name, p.label, p.min, p.max, p.default, p.whole).json(set[p.name] ?: p.default) }) }
+            fun shot(label: String, how: String, kind: String, file: File?, note: String? = null) = this.shot(label, how, kind, file, note, knobs = if (kind == "skipped") null else knobs)
             val rc = rc ?: run { skipped += "$label (RC Astro's rc-astro.exe isn't found)"; shot(label, describe(Step.Rc(label, product, args)), "skipped", null, "RC Astro's rc-astro.exe isn't found"); return null }
+            // RC Astro is the slow part: reuse its last output when nothing before it changed.
+            if (!changed && cacheDir != null) {
+                val (keptOut, kept) = cached(label, describe(Step.Rc(label, product, args))) { null }
+                if (kept && keptOut != null) { done += label; shot(label, describe(Step.Rc(label, product, args)), "rc", keptOut, "kept from the last run"); return keptOut }
+                count--   // not kept: the real run below takes this step's place
+            }
             progress(label)
             log("RC Astro $label: ${rc.exe.path} $product" + (if (args.isEmpty()) " (RC Astro's own settings)" else " " + args.joinToString(" ")))
             val out = temp()
@@ -432,6 +595,7 @@ object SasProWorkflows {
                 return null
             }
             done += label
+            if (cacheDir != null) cached(label, how) { out }
             shot(label, how, "rc", out, "%.0f s".format((System.currentTimeMillis() - t0) / 1000.0))
             return out
         }
@@ -445,12 +609,13 @@ object SasProWorkflows {
      * steps run on the whole image.
      */
     fun run(sas: SasPro, wf: Workflow, input: File, output: File, work: File, log: (String) -> Unit, progress: (String) -> Unit = {}, rc: RcAstro? = null,
-            stepsDir: File? = null, earlier: List<Shot> = emptyList()): Report {
+            stepsDir: File? = null, earlier: List<Shot> = emptyList(), cacheDir: File? = null, about: Map<String, String> = emptyMap()): Report {
         val header = input.inputStream().buffered().use { Fits.readHeader(it) }
         val colour = header.naxis >= 3 && header.axis(3) >= 3
         work.mkdirs()
-        val r = Run(sas, rc, header, colour, work, log, progress)
+        val r = Run(sas, rc, header, colour, work, log, progress, wf.rcValues)
         r.shotDir = stepsDir?.also { d -> d.deleteRecursively() }
+        r.openCache(cacheDir, input)
         try {
             if (earlier.isEmpty()) r.shot("Stack", "the stack as FitsMate made it (linear, shown auto-stretched)", "input", input)
             else {
@@ -469,21 +634,26 @@ object SasProWorkflows {
                 if (starless == null) {
                     current = r.steps(wf.starless, current)
                 } else {
-                    progress("Stars only (the image minus its starless version)")
-                    val stars = r.temp()
-                    // Unscreened, so a screen blend of the untouched starless and these stars gives back the image exactly.
-                    combine(current, starless, stars, header) { o, sl ->
-                        val oc = o.coerceIn(0f, 1f); val sc = sl.coerceIn(0f, 1f)
-                        ((oc - sc) / maxOf(1f - sc, 1e-6f)).coerceIn(0f, 1f)
-                    }
+                    val whole = current
+                    val stars = r.cached("Stars only", "unscreened") {
+                        progress("Stars only (the image minus its starless version)")
+                        // Unscreened, so a screen blend of the untouched starless and these stars gives back the image exactly.
+                        r.temp().also { o -> combine(whole, starless, o, header) { a, sl ->
+                            val oc = a.coerceIn(0f, 1f); val sc = sl.coerceIn(0f, 1f)
+                            ((oc - sc) / maxOf(1f - sc, 1e-6f)).coerceIn(0f, 1f)
+                        } }
+                    }.first!!
                     r.shot("Stars only", "the image minus its starless version (unscreened)", "split", stars)
                     val finishedStarless = r.steps(wf.starless, starless, " (starless)")
                     val finishedStars = r.steps(wf.stars, stars, " (stars)")
-                    progress("Putting the stars back")
-                    val combined = r.temp()
-                    combine(finishedStarless, finishedStars, combined, header) { a, b -> 1f - (1f - a.coerceIn(0f, 1f)) * (1f - b.coerceIn(0f, 1f)) }
+                    val amount = wf.starAmount.toFloat()
+                    val how = "screen blend, 1 - (1 - starless)(1 - stars × ${"%.2f".format(amount)})"
+                    val combined = r.cached(PUT_BACK, how) {
+                        progress("Putting the stars back")
+                        r.temp().also { o -> combine(finishedStarless, finishedStars, o, header) { a, b -> 1f - (1f - a.coerceIn(0f, 1f)) * (1f - (b * amount).coerceIn(0f, 1f)) } }
+                    }.first!!
                     r.done += "Stars put back (screen blend)"
-                    r.shot("Stars put back", "screen blend, 1 - (1 - starless)(1 - stars)", "split", combined)
+                    r.shot(PUT_BACK, how, "split", combined, knobs = JSONArray(listOf(starAmountKnob.json(wf.starAmount))))
                     current = combined
                     // The halves go in a Parts folder beside the picture, so the Final folder shows one result.
                     val base = output.name.substringBeforeLast('.')
@@ -497,7 +667,10 @@ object SasProWorkflows {
             if (current == input) throw IOException("Nothing was done: every step was skipped (${r.skipped.joinToString("; ")}).")
             output.parentFile?.mkdirs()
             current.copyTo(output, overwrite = true)
-            stepsDir?.let { d -> runCatching { d.mkdirs(); File(d, STEPS_JSON).writeText(JSONObject().put("workflow", wf.name).put("steps", JSONArray(r.shots.map { it.json() })).toString(2)) } }
+            r.closeCache()
+            if (r.reused > 0) log("Kept from the last run: ${r.reused} step(s) before the first change.")
+            stepsDir?.let { d -> runCatching { d.mkdirs(); File(d, STEPS_JSON).writeText(JSONObject(about).put("workflow", wf.name).put("workflowId", wf.id).put("input", input.absolutePath)
+                .put("steps", JSONArray(r.shots.map { it.json() })).toString(2)) } }
             return Report(output, r.done, r.skipped, extra)
         } finally {
             r.temps.forEach { it.delete() }
@@ -505,10 +678,34 @@ object SasProWorkflows {
     }
 
     /** One step of a run, for the steps list beside the picture: [kind] is input, sas, rc, ai, split or skipped. */
-    class Shot(val label: String, val how: String, val kind: String, val picture: File?, val note: String? = null) {
+    class Shot(val label: String, val how: String, val kind: String, val picture: File?, val note: String? = null,
+               /** The step whose sliders these are (its label, without the starless/stars note), and the sliders at their values. */
+               val step: String? = null, val knobs: JSONArray? = null) {
         fun json(): JSONObject = JSONObject().put("label", label).put("settings", how).put("kind", kind)
             .put("picture", picture?.name ?: JSONObject.NULL).put("note", note ?: JSONObject.NULL)
+            .put("step", step ?: JSONObject.NULL).put("knobs", knobs ?: JSONArray())
+        /** The sliders as (key, label, min, max, value, whole). */
+        val sliders: List<Slider> get() = (0 until (knobs?.length() ?: 0)).map { knobs!!.getJSONObject(it) }.map {
+            Slider(it.optString("key"), it.optString("label"), it.optDouble("min"), it.optDouble("max"), it.optDouble("value"), it.optBoolean("whole"), it.optDouble("default", it.optDouble("value")))
+        }
     }
+    class Slider(val key: String, val label: String, val min: Double, val max: Double, val value: Double, val whole: Boolean, val default: Double) {
+        /** AstroWizard-style Light / Standard / Heavy for RC Astro: the tool's own default × [factor] (0.6, 1, 1.4); settings that default to 0 (automatic) stay. */
+        fun level(factor: Double): Double = if (whole || default == 0.0) default else (default * factor).coerceIn(min, max)
+    }
+    /** Light, Standard and Heavy for an RC Astro box, as multiples of its own defaults. */
+    val LEVELS = listOf("Light" to 0.6, "Standard" to 1.0, "Heavy" to 1.4)
+
+    /** What a steps folder says about its run: the workflow (or look) id and the file it started from. */
+    class StepsMeta(val workflowId: String, val workflowName: String, val input: File, val profile: String?, val profileWhy: String?, val objectName: String?)
+    fun readMeta(f: File): StepsMeta? {
+        val j = runCatching { JSONObject(File(stepsFolder(f), STEPS_JSON).readText()) }.getOrNull() ?: return null
+        val id = j.optString("workflowId").takeIf { it.isNotEmpty() } ?: return null
+        val input = j.optString("input").takeIf { it.isNotEmpty() }?.let(::File) ?: return null
+        fun opt(k: String) = j.optString(k).takeIf { it.isNotEmpty() }
+        return StepsMeta(id, j.optString("workflow"), input, opt("profile"), opt("profileWhy"), opt("object"))
+    }
+    fun anyWorkflow(id: String): Workflow? = (all + adjustments).firstOrNull { it.id == id }
 
     /** The file in a steps folder that lists the steps ([Shot]s) in order. */
     const val STEPS_JSON = "steps.json"
@@ -523,7 +720,7 @@ object SasProWorkflows {
         val a = j.optJSONArray("steps") ?: return emptyList()
         return (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
             Shot(o.optString("label"), o.optString("settings"), o.optString("kind"), o.optString("picture").takeIf { it.isNotEmpty() && it != "null" }?.let { File(dir, it) },
-                o.optString("note").takeIf { it.isNotEmpty() && it != "null" })
+                o.optString("note").takeIf { it.isNotEmpty() && it != "null" }, o.optString("step").takeIf { it.isNotEmpty() && it != "null" }, o.optJSONArray("knobs"))
         }
     }
 

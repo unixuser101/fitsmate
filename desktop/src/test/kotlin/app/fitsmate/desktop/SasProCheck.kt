@@ -62,8 +62,24 @@ fun main(args: Array<String>) {
     args.getOrNull(3)?.takeIf { it.isNotBlank() }?.let { path ->
         val real = File(path)
         val res = File(out, real.nameWithoutExtension + "_SASpro_OSCRC.fits")
+        val cache = File(out, "cache")
         val rep = SasProWorkflows.run(sas, SasProWorkflows.byId("osc_rc")!!, real, res, File(out, "work"), log = {}, progress = { println("   step: $it") }, rc = rc,
-            stepsDir = SasProWorkflows.stepsFolder(res))
+            stepsDir = SasProWorkflows.stepsFolder(res), cacheDir = cache)
+        // Sliders: a change near the end re-runs only from there; a change at the stretch re-runs from the stretch.
+        for ((what, o) in listOf("star amount" to mapOf(SasProWorkflows.PUT_BACK to mapOf("star_amount" to 0.7)),
+                                 "stretch" to mapOf("Statistical Stretch" to mapOf("target_median" to 0.12)),
+                                 "BlurX sharpen stars" to mapOf("BlurXTerminator" to mapOf("ss" to 0.3)))) {
+            val ran = ArrayList<String>()
+            val t0 = System.currentTimeMillis()
+            SasProWorkflows.run(sas, SasProWorkflows.byId("osc_rc")!!.with(o), real, res, File(out, "work"), log = {}, progress = { ran += it }, rc = rc,
+                stepsDir = SasProWorkflows.stepsFolder(res), cacheDir = cache)
+            println("ok   re-run after changing $what: ran ${ran.size} step(s) in ${(System.currentTimeMillis() - t0) / 1000} s: $ran")
+        }
+        val sliders = SasProWorkflows.readSteps(res).filter { it.sliders.isNotEmpty() }
+        check(sliders.any { it.step == "BlurXTerminator" && it.sliders.any { s -> s.key == "ss" && kotlin.math.abs(s.value - 0.3) < 1e-9 } }) { "BlurX slider not saved" }
+        println("ok   sliders on: " + sliders.joinToString { it.step + " " + it.sliders.joinToString("/") { s -> s.key } })
+        println("ok   profile of M 1: " + SasProWorkflows.profileFor("M 1", null).let { it.key + " (" + it.why + ")" } +
+            "; M 31 LP: " + SasProWorkflows.profileFor("M 31", "LP").key + "; M 42 LP: " + SasProWorkflows.profileFor("M 42", "LP").key + "; M 45: " + SasProWorkflows.profileFor("M 45", null).key)
         println("   real stack done: ${rep.done}\n   skipped: ${rep.skipped}")
         val shots = SasProWorkflows.readSteps(res)
         check(shots.size == rep.done.size + rep.skipped.size + 2) { "steps list: ${shots.map { it.label }}" }   // + the stack and the stars-only split

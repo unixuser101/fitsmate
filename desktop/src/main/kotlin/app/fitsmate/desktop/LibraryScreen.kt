@@ -511,7 +511,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
         if (settings != null || steps.isNotEmpty()) TextButton(onClick = { showSettings = !showSettings }) { Text(if (showSettings) "Hide steps" else "Steps (${steps.size})") }
         if (!confirmDelete) TextButton(onClick = { confirmDelete = true }) { Text("🗑 Delete…", color = MaterialTheme.colorScheme.error) }
     }
-    if (showSettings && steps.isNotEmpty()) StepsStrip(state, steps)
+    if (showSettings && steps.isNotEmpty()) StepsStrip(state, f, steps, onSaved)
     else settings?.takeIf { showSettings }?.let { text ->
         Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small).padding(8.dp)) {
             androidx.compose.foundation.text.selection.SelectionContainer {
@@ -953,38 +953,84 @@ fun SasProMenu(state: AppState, stack: File, label: String = "SASpro workflow") 
 }
 
 
-/** A run's steps in order, each in a box coloured by what did it (SASpro, RC Astro, Cosmic Clarity, skipped), with its settings and a picture of the image after it. Click a picture to see it larger. */
+/**
+ * A run's steps in order, each in a box coloured by what did it (SASpro, RC Astro, Cosmic Clarity,
+ * skipped), with its settings, a picture of the image after it (click to see it larger) and its
+ * sliders. Changing a slider offers to run again from that step; the values are kept as the
+ * defaults for that kind of object (or for this object only).
+ */
 @Composable
-fun StepsStrip(state: AppState, steps: List<SasProWorkflows.Shot>) {
+fun StepsStrip(state: AppState, f: File, steps: List<SasProWorkflows.Shot>, onSaved: (File) -> Unit = {}) {
     var big by remember(steps) { mutableStateOf<SasProWorkflows.Shot?>(null) }
+    val meta = remember(f.path, steps) { state.finalFits(f)?.let { SasProWorkflows.readMeta(it) } }
+    var status by remember(f.path) { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     fun colour(kind: String) = when (kind) {
         "rc" -> Color(0xFF3B2A5C); "ai" -> Color(0xFF1F4A3A); "sas" -> Color(0xFF1E3A5F); "split" -> Color(0xFF5A4A1E)
         "skipped" -> Color(0xFF5C2626); else -> Color(0xFF333A44)
     }
     fun who(kind: String) = when (kind) { "rc" -> "RC Astro"; "ai" -> "Cosmic Clarity"; "sas" -> "SASpro"; "split" -> "FitsMate"; "skipped" -> "Skipped"; else -> "Start" }
-    Row(Modifier.fillMaxWidth().heightIn(max = 300.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (meta?.profile != null) Text("Settings for: ${SasProWorkflows.profileLabels[meta.profile] ?: meta.profile}" + (meta.profileWhy?.let { " ($it)" } ?: "") +
+        ". Slider changes become the defaults for every ${(SasProWorkflows.profileLabels[meta.profile] ?: meta.profile).lowercase()} picture, unless you tick \"only ${meta.objectName ?: "this object"}\".",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+    Row(Modifier.fillMaxWidth().heightIn(max = 400.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(steps.size) { i ->
                 val st = steps[i]
-                val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, st.picture?.path) { value = st.picture?.let { state.fileThumbnail(it) } }
-                Column(Modifier.width(190.dp).fillMaxHeight().background(colour(st.kind), MaterialTheme.shapes.small)
+                val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, st.picture?.path, st.picture?.lastModified()) { value = st.picture?.let { state.fileThumbnail(it) } }
+                val sliders = st.sliders
+                val values = remember(st) { androidx.compose.runtime.mutableStateMapOf<String, Double>().apply { sliders.forEach { put(it.key, it.value) } } }
+                var onlyThis by remember(st) { mutableStateOf(false) }
+                val changed = sliders.any { kotlin.math.abs((values[it.key] ?: it.value) - it.value) > 1e-9 }
+                Column(Modifier.width(if (sliders.isEmpty()) 190.dp else 230.dp).fillMaxHeight().background(colour(st.kind), MaterialTheme.shapes.small)
                     .then(if (big === st) Modifier.border(2.dp, Color.White, MaterialTheme.shapes.small) else Modifier)
-                    .clickable(enabled = st.picture != null) { big = if (big === st) null else st }.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    .padding(6.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("${i}. ${st.label}", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                     Text(who(st.kind) + (st.note?.let { " · $it" } ?: ""), color = Color(0xFFCCD3DD), style = MaterialTheme.typography.labelSmall, maxLines = 3)
-                    Box(Modifier.fillMaxWidth().height(110.dp).background(Color.Black), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(110.dp).background(Color.Black).clickable(enabled = st.picture != null) { big = if (big === st) null else st },
+                        contentAlignment = Alignment.Center) {
                         img?.let { Image(it, st.label, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                             ?: Text(if (st.picture == null) "—" else "…", color = Color.Gray)
                     }
+                    if (st.kind == "rc" && sliders.isNotEmpty() && meta != null) Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        for ((name, factor) in SasProWorkflows.LEVELS) androidx.compose.material3.FilledTonalButton(onClick = { sliders.forEach { values[it.key] = it.level(factor) } },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(26.dp)) {
+                            Text(name, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    for (sl in sliders) {
+                        val v = values[sl.key] ?: sl.value
+                        Text("${sl.label}: " + (if (sl.whole) Math.round(v).toString() else "%.3f".format(v).trimEnd('0').trimEnd('.')),
+                            color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        androidx.compose.material3.Slider(value = v.toFloat(), onValueChange = { values[sl.key] = it.toDouble() },
+                            valueRange = sl.min.toFloat()..sl.max.toFloat(), steps = if (sl.whole) (sl.max - sl.min).toInt() - 1 else 0,
+                            enabled = state.sasProWorking == null && meta != null, modifier = Modifier.height(24.dp))
+                    }
+                    if (changed && st.step != null && meta != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(onlyThis, { onlyThis = it }, modifier = Modifier.size(28.dp))
+                            Text("only ${meta.objectName ?: "this object"}", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Button(onClick = {
+                            val step = st.step; val v = values.toMap()
+                            status = "Running again from step $i (${st.label})… earlier steps are reused."
+                            scope.launch {
+                                runCatching { state.rerunFinal(f, step, v, onlyThis) }
+                                    .onSuccess { jpg -> status = "Done: ${jpg.name} updated. These values are now the defaults" +
+                                        (if (onlyThis) " for ${meta.objectName}." else " for ${(SasProWorkflows.profileLabels[meta.profile ?: "other"] ?: "these").lowercase()} pictures."); onSaved(jpg) }
+                                    .onFailure { status = "Couldn't run again: ${it.message ?: it}" }
+                            }
+                        }, enabled = state.sasProWorking == null) { Text("Re-run from here", style = MaterialTheme.typography.labelSmall) }
+                    }
                     androidx.compose.foundation.text.selection.SelectionContainer {
-                        Text(st.how, color = Color(0xFFE6E8EE), style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))
+                        Text(st.how, color = Color(0xFFE6E8EE), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
         }
         big?.picture?.let { p ->
-            val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.path) { value = state.fileImage(p, 1200) }
+            val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.path, p.lastModified()) { value = state.fileImage(p, 1200) }
             Box(Modifier.width(420.dp).fillMaxHeight().background(Color.Black, MaterialTheme.shapes.small).clickable { big = null }, contentAlignment = Alignment.Center) {
                 img?.let { Image(it, p.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             }

@@ -2539,7 +2539,9 @@ class AppState {
      * Runs SASpro workflow [wf] on [stack] and saves the result in the object's Final folder as
      * `<stack>_SASpro_<workflow>.fits` and `.jpg`, with a log of each step beside them.
      */
-    suspend fun finishInSasPro(stack: File, wf: SasProWorkflows.Workflow, status: (String) -> Unit = {}): SasProWorkflows.Report {
+    suspend fun finishInSasPro(stack: File, chosen: SasProWorkflows.Workflow, status: (String) -> Unit = {}): SasProWorkflows.Report {
+        val (objectName, profile) = io { profileOf(stack) }
+        val wf = tuned(chosen, profile.key, objectName)
         val sas = sasPro ?: throw IOException("SASpro isn't on this PC. In the Library, set the SASpro folder (for example D:\\Astronomy\\code\\setiastrosuitepro).")
         return sasProLock.withLock {
             try {
@@ -2550,7 +2552,8 @@ class AppState {
                 val report = io {
                     SasProWorkflows.run(sas, wf, stack, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
                         progress = { step -> sasProWorking = "${wf.name}: $step (${stack.name})"; status("SASpro: $step") }, rc = rcAstro,
-                        stepsDir = SasProWorkflows.stepsFolder(out))
+                        stepsDir = SasProWorkflows.stepsFolder(out), cacheDir = stepCache(out),
+                        about = mapOf("profile" to profile.key, "profileWhy" to profile.why, "object" to (objectName ?: "")))
                 }
                 io {
                     SasProWorkflows.writeJpg(out, File(dir, out.name.substringBeforeLast('.') + ".jpg"))
@@ -2560,6 +2563,95 @@ class AppState {
                 }
                 refreshFinals()
                 report
+            } finally { sasProWorking = null }
+        }
+    }
+
+    // ---- Sliders on the step boxes: saved per workflow, they become its defaults ----
+
+    /** The slider values saved for workflow (or look) [id]: step label → slider key → value. */
+    fun knobValues(id: String): Map<String, Map<String, Double>> {
+        val prefix = "sasknob.$id."
+        val out = HashMap<String, HashMap<String, Double>>()
+        for (k in prefs.stringPropertyNames().filter { it.startsWith(prefix) }) {
+            val rest = k.removePrefix(prefix)
+            val step = rest.substringBeforeLast('.'); val key = rest.substringAfterLast('.')
+            prefs.getProperty(k).toDoubleOrNull()?.let { out.getOrPut(step) { HashMap() }[key] = it }
+        }
+        return out
+    }
+    fun saveKnobs(id: String, step: String, values: Map<String, Double>) {
+        for ((k, v) in values) prefs.setProperty("sasknob.$id.$step.$k", v.toString())
+        savePrefs()
+    }
+    /** Forgets the slider values of [id], back to FitsMate's own. */
+    fun resetKnobs(id: String) { prefs.stringPropertyNames().filter { it.startsWith("sasknob.$id.") }.forEach { prefs.remove(it) }; savePrefs() }
+    /**
+     * Workflow [wf] with its sliders set for [profile] and [objectName]: FitsMate's values for that kind
+     * of object, then the ones you saved for the kind, then any you saved for this object only.
+     */
+    fun tuned(wf: SasProWorkflows.Workflow, profile: String = "other", objectName: String? = null): SasProWorkflows.Workflow {
+        val layers = listOf(SasProWorkflows.profileDefaults[profile].orEmpty(), knobValues("${wf.id}.$profile"),
+            objectName?.let { knobValues("${wf.id}.obj-${objKey(it)}") }.orEmpty())
+        val merged = HashMap<String, HashMap<String, Double>>()
+        for (l in layers) for ((step, v) in l) merged.getOrPut(step) { HashMap() }.putAll(v)
+        return wf.with(merged)
+    }
+    private fun objKey(name: String) = name.uppercase().replace(Regex("[^A-Z0-9]"), "")
+
+    /** The object a stack (or picture) is of, by its folder in the archive or its OBJECT card, and the profile that goes with it. */
+    fun profileOf(file: File): Pair<String?, SasProWorkflows.Profile> {
+        val header = runCatching { file.inputStream().buffered().use { app.fitsmate.core.Fits.readHeader(it) } }.getOrNull()
+        val folder = finalFolderFor(file).parentFile?.name
+        val name = listOfNotNull(folder, header?.string("OBJECT")?.trim()).firstOrNull { app.fitsmate.core.sky.DeepSky.find(it) != null }
+            ?: header?.string("OBJECT")?.trim()?.takeIf { it.isNotEmpty() } ?: folder
+        val filter = header?.string("FILTER")?.trim()?.takeIf { it.isNotEmpty() } ?: Regex("_(LP|IRCUT|Duo|Dual)_", RegexOption.IGNORE_CASE).find(file.name)?.groupValues?.get(1)
+        return name to SasProWorkflows.profileFor(name, filter)
+    }
+
+    /** Where the step outputs of [out]'s run are kept for re-running (the 4 newest runs are kept). */
+    fun stepCache(out: File): File {
+        val root = File(sasProWork, "steps-cache")
+        root.listFiles().orEmpty().filter { it.isDirectory }.sortedByDescending { it.lastModified() }.drop(4).forEach { it.deleteRecursively() }
+        return File(root, out.absolutePath.hashCode().toUInt().toString(16) + "_" + out.name.substringBeforeLast('.').take(40)).also { it.mkdirs(); it.setLastModified(System.currentTimeMillis()) }
+    }
+
+    /**
+     * Saves slider [values] of [step] for the workflow that made Final picture [f], and runs that
+     * workflow again on the same start file, writing over [f] (FITS, JPG, log, steps). Steps before
+     * the first change reuse their kept output, so only the rest runs.
+     */
+    suspend fun rerunFinal(f: File, step: String, values: Map<String, Double>, onlyThisObject: Boolean = false): File {
+        val sas = sasPro ?: throw IOException("SASpro isn't on this PC.")
+        val out = finalFits(f) ?: throw IOException("${f.name} has no FITS beside it.")
+        val meta = SasProWorkflows.readMeta(out) ?: throw IOException("${f.name} was made before FitsMate kept its steps: run Finish in SASpro again first.")
+        val base = SasProWorkflows.anyWorkflow(meta.workflowId) ?: throw IOException("Unknown workflow ${meta.workflowId}.")
+        if (!meta.input.isFile) throw IOException("The file it started from is gone: ${meta.input.path}")
+        val profile = meta.profile ?: "other"
+        saveKnobs(if (onlyThisObject && meta.objectName != null) "${base.id}.obj-${objKey(meta.objectName)}" else "${base.id}.$profile", step, values)
+        val wf = tuned(base, profile, meta.objectName)
+        return sasProLock.withLock {
+            try {
+                val dir = out.absoluteFile.parentFile
+                val isLook = SasProWorkflows.adjustments.any { it.id == base.id }
+                val log = StringBuilder("SASpro ${if (isLook) "look" else "workflow"}: ${wf.name} (from ${wf.basedOn})\nFrom: ${meta.input.path}\nFitsMate build ${BuildInfo.BUILD}\n" +
+                    "Re-run after changing $step\n\n${wf.settings()}\nRun\n")
+                val report = io {
+                    SasProWorkflows.run(sas, wf, meta.input, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
+                        progress = { st -> sasProWorking = "${wf.name}: $st (${out.name})" }, rc = rcAstro, stepsDir = SasProWorkflows.stepsFolder(out),
+                        earlier = if (isLook) SasProWorkflows.readSteps(meta.input) else emptyList(), cacheDir = stepCache(out),
+                        about = mapOf("profile" to profile, "profileWhy" to (meta.profileWhy ?: ""), "object" to (meta.objectName ?: "")))
+                }
+                val jpg = File(dir, out.name.substringBeforeLast('.') + ".jpg")
+                io {
+                    SasProWorkflows.writeJpg(out, jpg)
+                    log.append("\nDone: ${report.done.joinToString(", ")}\n")
+                    if (report.skipped.isNotEmpty()) log.append("Skipped: ${report.skipped.joinToString("; ")}\n")
+                    runCatching { File(dir, out.name.substringBeforeLast('.') + "_log.txt").writeText(log.toString()) }
+                }
+                thumbnails.clear()
+                refreshFinals(always = true)
+                jpg
             } finally { sasProWorking = null }
         }
     }
@@ -2576,7 +2668,9 @@ class AppState {
      * new picture beside it (`<name>_<look>.fits` and `.jpg`, with a log). Its steps are [f]'s
      * steps followed by the look's. Returns the new picture's JPG.
      */
-    suspend fun adjustFinal(f: File, adj: SasProWorkflows.Workflow): File {
+    suspend fun adjustFinal(f: File, chosen: SasProWorkflows.Workflow): File {
+        val parent = finalFits(f)?.let { SasProWorkflows.readMeta(it) }
+        val adj = tuned(chosen, parent?.profile ?: "other", parent?.objectName)
         val sas = sasPro ?: throw IOException("SASpro isn't on this PC.")
         val src = finalFits(f) ?: throw IOException("${f.name} has no FITS beside it, so SASpro can't adjust it. Make it with Finish in SASpro first.")
         return sasProLock.withLock {
@@ -2587,7 +2681,8 @@ class AppState {
                 val report = io {
                     SasProWorkflows.run(sas, adj, src, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
                         progress = { step -> sasProWorking = "${adj.name}: $step (${f.name})" }, stepsDir = SasProWorkflows.stepsFolder(out),
-                        earlier = SasProWorkflows.readSteps(src))
+                        earlier = SasProWorkflows.readSteps(src), cacheDir = stepCache(out),
+                        about = mapOf("profile" to (parent?.profile ?: "other"), "profileWhy" to (parent?.profileWhy ?: ""), "object" to (parent?.objectName ?: "")))
                 }
                 val jpg = File(dir, out.name.substringBeforeLast('.') + ".jpg")
                 io {

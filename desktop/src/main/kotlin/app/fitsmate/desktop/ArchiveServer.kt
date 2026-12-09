@@ -153,8 +153,12 @@ class ArchiveServer(private val app: AppState) {
                 val steps = SasProWorkflows.readSteps(f).map { st ->
                     JSONObject().put("label", st.label).put("settings", st.how).put("kind", st.kind).put("note", st.note ?: JSONObject.NULL)
                         .put("picture", st.picture?.takeIf { it.isFile }?.path ?: JSONObject.NULL)
+                        .put("step", st.step ?: JSONObject.NULL).put("knobs", st.knobs ?: JSONArray())
                 }
-                send(ex, 200, json("settings" to app.finalSettings(f), "steps" to JSONArray(steps)))
+                val meta = app.finalFits(f)?.let { SasProWorkflows.readMeta(it) }
+                send(ex, 200, json("settings" to app.finalSettings(f), "steps" to JSONArray(steps),
+                    "profile" to meta?.profile?.let { SasProWorkflows.profileLabels[it] ?: it }, "profileWhy" to meta?.profileWhy, "object" to meta?.objectName,
+                    "canRerun" to (meta != null && app.sasPro != null)))
             }
             path == "/api/final/adjust" && method == "POST" -> {
                 val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
@@ -163,6 +167,27 @@ class ArchiveServer(private val app: AppState) {
                 val adj = SasProWorkflows.adjustments.firstOrNull { it.id == b.optString("look") } ?: return send(ex, 400, json("error" to "No such look."))
                 val r = runCatching { runBlocking(Dispatchers.Main) { app.adjustFinal(f, adj) } }
                 r.onSuccess { jpg -> app.serverActivity = "Made ${jpg.name}"; send(ex, 200, json("path" to jpg.path, "name" to jpg.name)) }
+                    .onFailure { e -> send(ex, 400, json("error" to (e.message ?: e.toString()))) }
+            }
+            path == "/api/finish" && method == "POST" -> {
+                // Finish in SASpro, started from the phone: it runs on the PC; the picture appears in the object's Final.
+                val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
+                val wf = SasProWorkflows.byId(b.optString("workflow")) ?: return send(ex, 400, json("error" to "No such workflow."))
+                if (onMain { app.sasPro == null }) return send(ex, 400, json("error" to "SASpro isn't on the PC."))
+                if (onMain { app.sasProWorking != null }) return send(ex, 409, json("error" to "SASpro is busy: ${onMain { app.sasProWorking }}"))
+                onMain { app.finishInSasProNow(f, wf) }
+                app.serverActivity = "Finishing ${f.name} in SASpro (${wf.name})"
+                send(ex, 202, json("ok" to true, "message" to "SASpro is running ${wf.name} on ${f.name} on the PC. It takes a few minutes; the picture appears under Final."))
+            }
+            path == "/api/final/rerun" && method == "POST" -> {
+                val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
+                if (targetOf(f) == null) return send(ex, 400, json("error" to "Only Final pictures can be run again."))
+                val vals = b.optJSONObject("values") ?: JSONObject()
+                val values = vals.keySet().associateWith { vals.getDouble(it) }
+                val r = runCatching { runBlocking(Dispatchers.Main) { app.rerunFinal(f, b.optString("step"), values, b.optBoolean("onlyThis")) } }
+                r.onSuccess { jpg -> app.serverActivity = "Ran ${jpg.name} again"; send(ex, 200, json("path" to jpg.path, "name" to jpg.name)) }
                     .onFailure { e -> send(ex, 400, json("error" to (e.message ?: e.toString()))) }
             }
             path == "/api/final/delete" && method == "POST" -> {
@@ -241,6 +266,7 @@ class ArchiveServer(private val app: AppState) {
             put("libraryLoaded", app.libraryTree.isNotEmpty())
             put("busy", app.busy)
             put("stacking", app.batchRunning)
+            put("sasPro", app.sasProWorking ?: JSONObject.NULL)
             put("filing", filing.get())
             put("filingStatus", filingStatus ?: JSONObject.NULL)
             put("lastFiled", lastFiled ?: JSONObject.NULL)
@@ -280,6 +306,9 @@ class ArchiveServer(private val app: AppState) {
                 put("archive", app.serverArchive?.path ?: JSONObject.NULL)
                 put("stacking", app.batchRunning)
                 put("objects", JSONArray(app.libraryTree.map { t -> target(t) }))
+                // Finish in SASpro from the phone: the workflows the PC can run.
+                put("sasWorkflows", JSONArray(if (app.sasPro == null) emptyList() else SasProWorkflows.all.filter { !it.needsRcAstro || app.rcAstro != null }
+                    .map { JSONObject().put("id", it.id).put("name", it.name) }))
                 val secs = app.librarySections
                 put("sections", JSONArray(secs.order(app.libraryTree.map { it.name })))
                 put("ownSections", JSONArray(secs.sections))
@@ -303,6 +332,8 @@ class ArchiveServer(private val app: AppState) {
                     JSONObject().put("id", app.libraryId(t, s, n)).put("night", n.night?.toString() ?: "Undated").put("subs", n.subs).put("describe", n.describe)
                 }))
         }))
+        // The newest stack, which Finish in SASpro starts from.
+        put("finishFrom", (app.libraryOutputs[t.name].orEmpty().map { it.file } + t.stacks.map { it.file }).filter { it.isFile }.maxByOrNull { it.lastModified() }?.path ?: JSONObject.NULL)
         put("earlierStacks", JSONArray(t.stacks.map { st ->
             JSONObject().put("id", app.libraryStackId(t, st)).put("name", st.file.name).put("own", app.isOwnStack(st)).put("path", st.file.path)
         }))

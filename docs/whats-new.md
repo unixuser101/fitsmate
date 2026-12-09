@@ -5,6 +5,33 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Sliders on every step, and defaults by kind of object (Windows, phone)
+
+The step boxes of a Finish in SASpro picture now have sliders:
+- **Stretch:** brightness (sky median), highlight protection, sky darkness.
+- **Remove Green**, **Curves** (contrast) and **Saturation** (colour).
+- **Star reduction:** halos, star size, star brightness, and **Stars put back:** star amount.
+- **Make it pop / warmer / cooler:** each look's own sliders.
+- **BlurXTerminator, NoiseXTerminator, StarXTerminator:** RC Astro's own settings, read from
+  `rc-astro <tool> --json`, with **Light / Standard / Heavy** buttons (0.6×, 1× and 1.4× RC Astro's
+  defaults; settings that default to 0, meaning automatic, stay automatic).
+
+Move a slider and press **Re-run from here**. FitsMate keeps every step's output, so only the steps
+from the change on run again: a star amount change takes seconds, a stretch change skips gradient
+removal, BlurX and NoiseX. The picture is updated in place.
+
+**Defaults by kind of object.** Each finish picks a profile from the object (FitsMate's catalogue)
+and the filter (the FITS FILTER card or the file name): **Galaxy**, **Nebula (broadband)**,
+**Nebula (dual-band filter)**, **Reflection nebula**, **Star cluster** or **Other**. Each has its
+own starting values (galaxies protect highlights more; dual-band nebulae get more green removal and
+colour; clusters keep all their stars). The values you re-run with become the defaults for that
+kind of object, or, with **only <object>** ticked, for that object alone. The step boxes say which
+profile was used and why.
+
+**From the phone.** Each object has **✨ Finish in SASpro…** (it starts from the newest stack, on the
+PC), and the sliders and **Re-run from here** work in the phone's **📝 Steps** too. While SASpro is
+working, the status at the top says what it's doing.
+
 ## Make it pop, warmer or cooler (Windows, phone)
 
 **Adjust ▾** on a Final picture made by Finish in SASpro (in the Final pictures window, or
