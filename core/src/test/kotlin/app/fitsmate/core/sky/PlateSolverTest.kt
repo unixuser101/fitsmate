@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 
 class PlateSolverTest {
     /** A synthetic Seestar-like frame of the real sky (catalogue stars), seen through [wcs]. */
-    private fun render(wcs: Wcs, w: Int, h: Int, seed: Int = 1): FloatArray {
+    private fun render(wcs: Wcs, w: Int, h: Int, seed: Int = 1, faint: Int = 40, faintFlux: ClosedFloatingPointRange<Double> = 2000.0..15000.0): FloatArray {
         val r = Random(seed)
         val img = FloatArray(w * h) { 500f + r.nextDouble(-8.0, 8.0).toFloat() }
         val (ra, dec) = wcs.sky(w / 2.0, h / 2.0)
@@ -30,7 +30,7 @@ class PlateSolverTest {
             blob(x, y, 40000 * 10.0.pow(-0.4 * (st.mag - 9)))
         }
         // Fainter stars the catalogue doesn't have, and a hot pixel or two.
-        repeat(40) { blob(r.nextDouble(0.0, w.toDouble()), r.nextDouble(0.0, h.toDouble()), r.nextDouble(2000.0, 15000.0)) }
+        repeat(faint) { blob(r.nextDouble(0.0, w.toDouble()), r.nextDouble(0.0, h.toDouble()), r.nextDouble(faintFlux.start, faintFlux.endInclusive)) }
         return img
     }
 
@@ -57,6 +57,28 @@ class PlateSolverTest {
             assertEquals(2.39, s.wcs.scaleArcsec, 0.01)
             assertEquals(truth.mirrored, s.wcs.mirrored)
             assertTrue(s.objects.any { it.name == "M 31" }, s.objects.toString())
+        }
+    }
+
+    /**
+     * Galaxy fields far from the Milky Way, a Seestar's favourite targets, hold only 2 or 3 stars
+     * to magnitude 10. Tycho-2 to 12.5 gives the triangles enough to go on, among the hundreds of
+     * fainter stars a stack shows.
+     */
+    @Test fun solvesSparseGalaxyFields() {
+        val w = 1080; val h = 1920
+        for ((name, at) in listOf("M 51" to (202.47 to 47.2), "M 101" to (210.80 to 54.35), "M 64" to (194.18 to 21.68))) {
+            val (ra0, dec0) = at
+            val truth = wcsAt(ra0, dec0, w, h, 2.39, 65.0, false)
+            val bright = StarCatalog.cone(ra0, dec0, 1.2).count { st -> st.mag <= 10 && truth.pixel(st.ra, st.dec)?.let { (x, y) -> x in 0.0..w.toDouble() && y in 0.0..h.toDouble() } == true }
+            val all = StarCatalog.cone(ra0, dec0, 1.2).count { st -> truth.pixel(st.ra, st.dec)?.let { (x, y) -> x in 0.0..w.toDouble() && y in 0.0..h.toDouble() } == true }
+            // Plenty of stars fainter than the catalogue (magnitude 12.3 to 14.5), as a stack of a few minutes shows.
+            val img = render(truth, w, h, 5, faint = 300, faintFlux = 200.0..2000.0)
+            val s = PlateSolver.solve(img, w, h, ra0 + 0.1, dec0 - 0.1, 2.4) { println(it) }
+            println("$name: $bright catalogue stars to G 10 and $all in all in the frame; " + s?.describe())
+            assertNotNull(s, name)
+            assertTrue(separation(s.centre.first, s.centre.second, ra0, dec0) * 3600 < 3, name)
+            assertTrue(s.objects.any { it.name == name }, s.objects.toString())
         }
     }
 

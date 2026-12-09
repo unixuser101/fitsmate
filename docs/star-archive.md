@@ -162,7 +162,8 @@ before.
 
 When a stack is finished, FitsMate finds where it is on the sky. It starts from where the subs say
 the telescope pointed and matches the stack's stars to a star catalogue that comes with FitsMate
-(Gaia DR3 to magnitude 10), so it works offline. The stack's FITS then holds its exact centre, scale
+(Gaia DR3 to magnitude 10 and Tycho-2 on to 12.5), so it works offline, even on the sparse
+fields around galaxies. The stack's FITS then holds its exact centre, scale
 and rotation as a standard WCS, which Siril, PixInsight and ASTAP use for annotation and photometric
 colour calibration. The result shows what is in the field, for example **On the sky: M 31, M 110,
 M 32**, and the log has the details. A very sparse field (fewer than six catalogue stars) may not

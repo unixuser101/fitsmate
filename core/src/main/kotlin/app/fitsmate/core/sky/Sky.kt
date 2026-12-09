@@ -43,45 +43,53 @@ class Tangent(val ra0: Double, val dec0: Double) {
 
 /**
  * The plate-solving star catalogue bundled with FitsMate: Gaia DR3 to magnitude 10 (with
- * Hipparcos 2 for the brightest), about 480,000 stars, sorted by declination. See
- * tools/make_star_catalog.py.
+ * Hipparcos 2 for the brightest), and Tycho-2 (from AT-HYG) on to V = 12.5 for the sparse fields
+ * of small telescopes: about 2.4 million stars, sorted by declination. See tools/make_star_catalog.py.
  */
 object StarCatalog {
     /** A catalogue star: position (epoch 2026.0), Gaia G magnitude, and B-V colour (null when unknown). */
     class Star(val ra: Double, val dec: Double, val mag: Double, val bv: Double? = null)
 
-    private class Data(val ra: IntArray, val dec: IntArray, val mag: ByteArray, val bv: ByteArray?)
+    /** The records as stored, read in place: version 3 packs a star in 8 bytes. */
+    private class Data(val bytes: ByteArray, val version: Int, val n: Int) {
+        private val size = when (version) { 1 -> 9; 2 -> 10; else -> 8 }
+        private fun int(o: Int) = (bytes[o].toInt() shl 24) or ((bytes[o + 1].toInt() and 0xFF) shl 16) or ((bytes[o + 2].toInt() and 0xFF) shl 8) or (bytes[o + 3].toInt() and 0xFF)
+        private fun u24(o: Int) = ((bytes[o].toInt() and 0xFF) shl 16) or ((bytes[o + 1].toInt() and 0xFF) shl 8) or (bytes[o + 2].toInt() and 0xFF)
+        private fun at(i: Int) = 12 + i * size
+        fun ra(i: Int): Double = if (version < 3) int(at(i)) / 1e6 else u24(at(i)) * (360.0 / (1 shl 24))
+        fun dec(i: Int): Double = if (version < 3) int(at(i) + 4) / 1e6 else u24(at(i) + 3) * (180.0 / (1 shl 24)) - 90
+        fun mag(i: Int): Double = (bytes[at(i) + (if (version < 3) 8 else 6)].toInt() and 0xFF) / 10.0 - 2
+        fun bv(i: Int): Double? {
+            if (version < 2) return null
+            val c = bytes[at(i) + (if (version == 2) 9 else 7)].toInt() and 0xFF
+            return if (c == 255) null else c / 50.0 - 0.5
+        }
+    }
 
     private val data: Data by lazy {
         val input = StarCatalog::class.java.getResourceAsStream("/stars.bin") ?: throw IOException("Star catalogue missing")
-        DataInputStream(input.buffered(1 shl 16)).use { d ->
-            val magic = ByteArray(4); d.readFully(magic)
-            if (String(magic, Charsets.US_ASCII) != "FMST") throw IOException("Not a FitsMate star catalogue")
-            // Version 1: position and magnitude; version 2 adds B-V.
-            val version = d.readInt()
-            val n = d.readInt()
-            val ra = IntArray(n); val dec = IntArray(n); val mag = ByteArray(n)
-            val bv = if (version >= 2) ByteArray(n) else null
-            for (i in 0 until n) { ra[i] = d.readInt(); dec[i] = d.readInt(); mag[i] = d.readByte(); if (bv != null) bv[i] = d.readByte() }
-            Data(ra, dec, mag, bv)
-        }
+        val bytes = input.use { it.readBytes() }
+        if (bytes.size < 12 || String(bytes, 0, 4, Charsets.US_ASCII) != "FMST") throw IOException("Not a FitsMate star catalogue")
+        // Version 1: position and magnitude; 2 adds B-V; 3 packs positions in 24 bits.
+        val head = DataInputStream(bytes.inputStream(4, 8))
+        val version = head.readInt(); val n = head.readInt()
+        Data(bytes, version, n)
     }
 
     /** Stars within [radius] degrees of [ra], [dec], brightest first. */
     fun cone(ra: Double, dec: Double, radius: Double): List<Star> {
         val d = data
-        val lo = ((dec - radius) * 1e6).toInt(); val hi = ((dec + radius) * 1e6).toInt()
+        val lo = dec - radius; val hi = dec + radius
         // First star at or above [lo].
-        var a = 0; var b = d.dec.size
-        while (a < b) { val m = (a + b) ushr 1; if (d.dec[m] < lo) a = m + 1 else b = m }
+        var a = 0; var b = d.n
+        while (a < b) { val m = (a + b) ushr 1; if (d.dec(m) < lo) a = m + 1 else b = m }
         val out = ArrayList<Star>()
         var i = a
-        while (i < d.dec.size && d.dec[i] <= hi) {
-            val sr = d.ra[i] / 1e6; val sd = d.dec[i] / 1e6
-            if (abs(sd - dec) <= radius && separation(ra, dec, sr, sd) <= radius) {
-                val c = d.bv?.get(i)?.toInt()?.and(0xFF)
-                out += Star(sr, sd, (d.mag[i].toInt() and 0xFF) / 10.0 - 2, if (c == null || c == 255) null else c / 50.0 - 0.5)
-            }
+        while (i < d.n) {
+            val sd = d.dec(i)
+            if (sd > hi) break
+            val sr = d.ra(i)
+            if (separation(ra, dec, sr, sd) <= radius) out += Star(sr, sd, d.mag(i), d.bv(i))
             i++
         }
         return out.sortedBy { it.mag }
