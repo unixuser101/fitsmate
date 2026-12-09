@@ -1586,6 +1586,7 @@ class AppState {
         val root = libraryRoot ?: archiveSource
         val (earlier, finals) = io { ensureObjectFolders(root); findStackFolders(root) to findFinals(root) }
         libraryTree = app.fitsmate.core.LibraryTree.withStacks(tree, earlier, ::nameKey, finals)
+        reloadSections()
         val valid = libraryTree.flatMap(::libraryIds).toSet()
         librarySelected = librarySelected.filter { it in valid }.toSet()
         libraryOutputs = io { findOutputs(libraryTree) }
@@ -1667,6 +1668,41 @@ class AppState {
 
     /** The object whose stacks are listed, and the one whose Final pictures are shown. */
     var showingStacks by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
+    // ---- Library sections: catalogues and your own, collapsible ----
+
+    var librarySections by mutableStateOf(app.fitsmate.core.LibrarySections.read(null))
+    /** Open sections; closed until clicked, so the Library starts short. */
+    var librarySectionsOpen by mutableStateOf(prefs.getProperty("library.openSections", "").split('\n').filter { it.isNotBlank() }.toSet())
+    /** Asking for a new section's name; the object to move into it, or "" for none. */
+    var askNewSection by mutableStateOf<String?>(null)
+    private val sectionsArchive get() = libraryRoot ?: archiveSource
+
+    fun reloadSections() { librarySections = app.fitsmate.core.LibrarySections.read(sectionsArchive) }
+
+    fun toggleSection(sec: String) {
+        librarySectionsOpen = if (sec in librarySectionsOpen) librarySectionsOpen - sec else librarySectionsOpen + sec
+        prefs.setProperty("library.openSections", librarySectionsOpen.joinToString("\n")); savePrefs()
+    }
+
+    private fun saveSections(s: app.fitsmate.core.LibrarySections) {
+        val root = sectionsArchive ?: run { error = "Open your Library first."; return }
+        try { s.write(root); librarySections = s } catch (e: Exception) { error = "Could not save the Library sections in ${root.path}: ${e.message}" }
+    }
+
+    fun moveToSection(objectName: String, sec: String) {
+        reloadSections(); saveSections(librarySections.move(objectName, sec))
+        if (sec !in librarySectionsOpen) toggleSection(sec)
+    }
+
+    fun newSection(name: String, objectName: String?) {
+        reloadSections()
+        val s = librarySections.withSection(name)
+        saveSections(if (objectName != null) s.move(objectName, name) else s)
+        if (name.trim() !in librarySectionsOpen) toggleSection(name.trim())
+    }
+
+    fun removeSection(sec: String) { reloadSections(); saveSections(librarySections.remove(sec)) }
+
     var showingFinals by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
     /** The picture the Final pictures window opens on (from the Pictures gallery). */
     var showingFinal by mutableStateOf<File?>(null)

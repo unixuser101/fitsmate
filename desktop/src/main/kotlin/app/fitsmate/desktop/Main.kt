@@ -231,6 +231,7 @@ fun App(state: AppState) {
     FinalsWindow(state)
     ArchiveCheckDialog(state)
     BadSubsDialog(state)
+    NewSectionDialog(state)
     state.error?.let { e ->
         AlertDialog(onDismissRequest = { state.error = null }, confirmButton = { TextButton(onClick = { state.error = null }) { Text("OK") } }, title = { Text("Something went wrong") }, text = { Text(e) })
     }

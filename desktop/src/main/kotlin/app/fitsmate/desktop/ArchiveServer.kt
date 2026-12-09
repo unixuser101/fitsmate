@@ -1,5 +1,6 @@
 package app.fitsmate.desktop
 
+import app.fitsmate.core.LibrarySections
 import app.fitsmate.core.PictureInfo
 import app.fitsmate.core.ArchivePlan
 import app.fitsmate.core.DarkMatcher
@@ -122,6 +123,16 @@ class ArchiveServer(private val app: AppState) {
             path == "/api/signature" -> markImage(ex, method, app.signatureImageFile, logo = false)
             path == "/api/logo" -> markImage(ex, method, app.logoImageFile, logo = true)
             path == "/api/card/settings" -> cardSettings(ex, method)
+            path == "/api/sections" && method == "POST" -> {
+                val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                val obj = b.optString("object"); val sec = b.optString("section").trim()
+                if (sec.isEmpty() || sec.length > 60) return send(ex, 400, json("error" to "Give the section a name (up to 60 letters)."))
+                val err = onMain {
+                    if (app.libraryTree.none { it.name == obj }) "No object $obj in the Library."
+                    else { app.error = null; if (b.optBoolean("make")) app.newSection(sec, obj) else app.moveToSection(obj, sec); app.error.also { app.error = null } }
+                }
+                if (err != null) send(ex, 400, json("error" to err)) else send(ex, 200, json("ok" to true))
+            }
             path == "/api/card" && method == "GET" -> cardInfo(ex, query["path"].orEmpty())
             path == "/api/card" && method == "POST" -> makeCard(ex)
             path == "/api/preview" -> preview(ex, query["path"].orEmpty(), query["max"]?.toIntOrNull() ?: 2400)
@@ -229,6 +240,9 @@ class ArchiveServer(private val app: AppState) {
                 put("archive", app.serverArchive?.path ?: JSONObject.NULL)
                 put("stacking", app.batchRunning)
                 put("objects", JSONArray(app.libraryTree.map { t -> target(t) }))
+                val secs = app.librarySections
+                put("sections", JSONArray(secs.order(app.libraryTree.map { it.name })))
+                put("ownSections", JSONArray(secs.sections))
             }
         }
     }
@@ -239,6 +253,8 @@ class ArchiveServer(private val app: AppState) {
         put("time", LibraryTree.minutes(t.seconds))
         put("nights", t.nights)
         put("common", PictureInfo.commonName(t.name) ?: JSONObject.NULL)
+        put("section", app.librarySections.sectionOf(t.name))
+        put("catalogue", LibrarySections.catalogue(t.name))
         put("stale", app.staleReason(t) ?: JSONObject.NULL)
         put("scopes", JSONArray(t.scopes.map { s ->
             JSONObject().put("name", s.name).put("subs", s.subs).put("time", LibraryTree.minutes(s.seconds))

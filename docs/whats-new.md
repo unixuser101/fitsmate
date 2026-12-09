@@ -5,6 +5,16 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Library sections (Windows and Android)
+
+The Library is grouped into sections you open and close with a click: **Messier**, **NGC**, **IC**,
+**Caldwell**, **Sharpless**, **Barnard**, **Comets**, **Solar system** and **Other**, each with its
+number of objects and subs. They start closed, so the list is short, and FitsMate remembers which you
+opened. Make your own sections too: right-click an object on the PC (or press and hold it on the phone's
+Star Archive page) and choose **Move to a new section…** or one you made. **Move back to Messier** (or
+its own catalogue) undoes it. Sections are kept in the archive folder (`fitsmate-sections.txt`), so the
+PC and the phone show the same. Searching shows every match whatever section it is in.
+
 ## New menus (Windows and Android)
 
 **On the PC** a menu down the left side is always there: **Library** (objects, nights, stacks and
