@@ -285,10 +285,12 @@ class StackerTest {
         // The lights' dark (no dark current, no offset), which also stands for their bias.
         val dark = darkFrame(0, 220, 170).let { b -> Stacker.Input("dark0") { it(b.inputStream()) } }
         val lines = ArrayList<String>()
-        val plain = Stacker(Files.createTempDirectory("noflat").toFile()).stack(inputs(sky, poses), half)
+        // Without gradient removal, which would hide the vignetting (and is checked at the end).
+        val asStacked = half.copy(removeGradient = false)
+        val plain = Stacker(Files.createTempDirectory("noflat").toFile()).stack(inputs(sky, poses), asStacked)
         val withFlats = Stacker(Files.createTempDirectory("flat").toFile()).stack(
             poses.mapIndexed { i, p -> val b = frame(sky, p, 100 + i); Stacker.Input("f$i", dark, flats = flats, bias = bias) { it(b.inputStream()) } },
-            half, log = { lines += it })
+            asStacked, log = { lines += it })
         assertTrue(lines.any { "Master flat" in it && "median of 5 flats" in it && "bias subtracted" in it }, lines.joinToString("\n"))
         assertTrue(lines.any { "flat applied" in it }, lines.joinToString("\n"))
         // Background in a corner against the centre: vignetted without flats, even with them.
@@ -309,6 +311,12 @@ class StackerTest {
         assertTrue(dustToSky(plain) < 0.85, "the test needs a visible dust shadow")
         assertEquals(1.0, cornerToCentre(withFlats), 0.03)
         assertEquals(1.0, dustToSky(withFlats), 0.05)
+        // Without flats, gradient removal still evens out the vignetting (though not the small dust shadow).
+        val evened = Stacker(Files.createTempDirectory("grad").toFile()).stack(inputs(sky, poses), half)
+        println("gradient removal without flats: corner/centre %.3f".format(cornerToCentre(evened)))
+        assertTrue(evened.gradientRemoved != null && evened.gradientRemoved!! > 20, "gradient found: ${evened.gradientRemoved}")
+        // Vignetting dims the stars too, which subtraction can't undo, but the sky is even.
+        assertEquals(1.0, cornerToCentre(evened), 0.05)
     }
 
     @Test fun combinesTwoTelescopes() {

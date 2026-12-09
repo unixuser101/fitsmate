@@ -69,6 +69,8 @@ class Stacker(private val workDir: File) {
         val resolution: Resolution = Resolution.AUTO,
         /** Find where the stack is on the sky (needs RA/DEC in the subs' headers) and write it into the FITS. */
         val plateSolve: Boolean = true,
+        /** Take light pollution, moonlight and leftover vignetting out of the finished stack, and make its sky neutral grey. */
+        val removeGradient: Boolean = true,
         /** Fix lone hot and cold pixels in each sub (cosmetic correction), which a dark would otherwise have to take out. */
         val cosmetic: Boolean = true,
         /** Most disk space the aligned subs may take in [workDir] at full resolution before AUTO drops to half; null: half the free space, up to 50 GB. */
@@ -147,6 +149,8 @@ class Stacker(private val workDir: File) {
         val wcs: app.fitsmate.core.sky.Wcs? = null,
         /** The deep-sky objects in the field, by their usual names ("M 31", "NGC 7023"). */
         val fieldObjects: List<String> = emptyList(),
+        /** When gradient removal ran: how much the sky varied across the frame before, as a percentage of its level. */
+        val gradientRemoved: Double? = null,
     ) {
         /** The same stack with other pixels: the comet-only or stars-only image of a comet stack. */
         fun variant(planes: List<FloatArray>): Result = copy(channels = planes, comet = null)
@@ -199,6 +203,7 @@ class Stacker(private val workDir: File) {
             add("REJECT" to "'${method.name}'")
             add("STACKREF" to "'${reference.take(60).replace("'", "")}'")
             if (isMosaic) add("MOSAIC" to "T")
+            if (gradientRemoved != null) add("BKG_SUB" to "T")
             comet?.takeIf { it.found }?.let { add("COMETSTK" to "T"); add("COMETX" to it.nucleusX + 1); add("COMETY" to it.nucleusY + 1) }
             for (k in listOf("OBJECT", "TELESCOP", "INSTRUME", "DATE-OBS", "GAIN", "FOCALLEN", "XPIXSZ", "RA", "DEC")) {
                 if (wcs != null && (k == "RA" || k == "DEC")) continue
@@ -659,6 +664,15 @@ class Stacker(private val workDir: File) {
                 CometOutput(c.found, c.message, c.cometOnly?.map(::cut), c.starsOnly?.map(::cut), c.nucleusX - x0, c.nucleusY - y0, c.pixelsPerHour, c.tracked, c.angleDegrees)
             }
             log("Stacked $n subs into ${ow}×${oh}, %.0f s total exposure, %.2f%% of pixels rejected.".format(totalExposure, if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0))
+            val gradient = when {
+                !options.removeGradient -> null
+                cometOut != null -> null.also { log("Gradient removal: skipped in comet mode, where the comet's coma would be mistaken for sky.") }
+                else -> {
+                    checkCancel()
+                    onProgress(Progress("Removing gradients", 0, 1))
+                    Background.remove(cropped, ow, oh).also { log(it?.describe() ?: "Gradient removal: not enough clear sky to fit, left as it was.") }
+                }
+            }
             val solution = if (options.plateSolve) {
                 checkCancel()
                 onProgress(Progress("Plate solving", 0, 1))
@@ -670,7 +684,8 @@ class Stacker(private val workDir: File) {
                 frameWidth = (ref.w * canvasScale).toInt(), frameHeight = (ref.h * canvasScale).toInt(), panels = linkedGroups,
                 originX = ox + x0, originY = oy + y0, coverage = cov, scale = canvasScale, scopes = scopes, comet = cometOut,
                 threads = threads, subsToDisk = store.toDisk,
-                wcs = solution?.wcs, fieldObjects = solution?.objects.orEmpty().map { it.name })
+                wcs = solution?.wcs, fieldObjects = solution?.objects.orEmpty().map { it.name },
+                gradientRemoved = gradient?.gradientPercent?.max())
         } finally {
             placed.forEach { it.spill.release() }
             workDir.listFiles()?.forEach { it.delete() }

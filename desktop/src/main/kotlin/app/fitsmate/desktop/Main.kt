@@ -449,6 +449,10 @@ fun ResolutionChooser(state: AppState, enabled: Boolean = true) {
                         app.fitsmate.core.stack.Resolution.FULL -> "Every sensor pixel, interpolated as Siril and DeepSkyStacker do. Sharper stars; slower."
                         app.fitsmate.core.stack.Resolution.DRIZZLE -> "Bayer drizzle at twice the sensor's size: the sharpest, for 50+ subs that moved a little between them. Noisier with few subs."
                     }, style = MaterialTheme.typography.bodySmall)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = state.removeGradient, onCheckedChange = { state.chooseRemoveGradient(it) }, enabled = enabled)
+        Text("Remove gradients: light pollution, moonlight and vignetting, and make the sky neutral grey", style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable
