@@ -54,7 +54,8 @@ object ArchivePlan {
         }
     }
 
-    private val MOSAIC = Regex("""[ _-]+mosaic$""", RegexOption.IGNORE_CASE)
+    /** "M 31_mosaic" and "Mosaic_M31" are both the M 31 mosaic. */
+    private val MOSAIC = Regex("""^mosaic[ _-]+|[ _-]+mosaic$""", RegexOption.IGNORE_CASE)
 
     /**
      * [sessions] are every folder of the old archive (lights and calibration alike).

@@ -34,6 +34,17 @@ class ArchivePlanTest {
     )
 
     @Test
+    fun mosaicNamedFirstGoesUnderItsObject() {
+        val plan = ArchivePlan.plan(listOf(
+            set("/Mosaic_M31/DwarfMini-2026-12-01", "Mosaic_M31_15s60_Astro_20261201-200000000_10C.fits"),
+            set("/M31/DwarfMini-2026-11-30", "M 31_15s60_Astro_20261130-192001033_11C.fits"),
+        ), scopeOf = scope)
+        val paths = plan.items.map { it.relativePath }.toSet()
+        assertTrue("M 31/DwarfMini mosaic/2026-12-01/lights/Mosaic_M31_15s60_Astro_20261201-200000000_10C.fits" in paths, paths.toString())
+        assertTrue("M 31/DwarfMini/2026-11-30/lights/M 31_15s60_Astro_20261130-192001033_11C.fits" in paths)
+    }
+
+    @Test
     fun buildsTargetScopeNightLayout() {
         val plan = ArchivePlan.plan(old, ArchivePlan.parseAliases("# typos\nNGC 7032 = NGC 7023\n"), scopeOf = scope)
         val paths = plan.items.map { it.relativePath }.toSet()

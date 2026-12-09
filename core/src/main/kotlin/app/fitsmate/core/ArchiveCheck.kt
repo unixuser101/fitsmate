@@ -24,7 +24,7 @@ object ArchiveCheck {
     data class Issue(val entry: Entry, val problems: List<String>, val suggested: String?)
 
     private val KINDS = setOf("lights", "darks", "flats", "bias")
-    private val MOSAIC = Regex("""[ _-]+mosaic$""", RegexOption.IGNORE_CASE)
+    private val MOSAIC = Regex("""^mosaic[ _-]+|[ _-]+mosaic$""", RegexOption.IGNORE_CASE)
     private fun key(n: String) = n.uppercase().replace(Regex("[^A-Z0-9]"), "")
 
     /** Whether [path] is a file this check looks at. */
@@ -48,7 +48,11 @@ object ArchiveCheck {
             var newScope = scopeDir
             if (kind.lowercase() == "lights") {
                 val frame = DwarfNames.parseFrame(name)
-                val raw = (frame?.target ?: e.headerObject)?.trim()?.replace(MOSAIC, "")?.trim()?.takeIf { it.isNotEmpty() }
+                val named = (frame?.target ?: e.headerObject)?.trim()
+                // A "Mosaic_M31" folder (or sub) is the M31 mosaic: it belongs in M31, in a "<scope> mosaic" folder.
+                val raw = (named?.replace(MOSAIC, "")?.trim()?.takeIf { it.isNotEmpty() })
+                    ?: obj.trim().replace(MOSAIC, "").trim().takeIf { MOSAIC.containsMatchIn(obj.trim()) && it.isNotEmpty() }
+                val isMosaic = (named != null && MOSAIC.containsMatchIn(named)) || MOSAIC.containsMatchIn(obj.trim())
                 // Two names for one object ("C 4" and "NGC 7023") are the same object.
                 fun same(a: String, b: String) = key(a) == key(b) || app.fitsmate.core.sky.DeepSky.find(a)?.let { it == app.fitsmate.core.sky.DeepSky.find(b) } == true
                 if (raw != null) {
@@ -56,6 +60,7 @@ object ArchiveCheck {
                     if (!same(fixed, obj) && !same(raw, obj)) {
                         newObj = objectByKey[key(fixed)] ?: FolderScheme.clean(fixed)
                         problems += "is $fixed, in the $obj folder"
+                        if (isMosaic && !MOSAIC.containsMatchIn(scopeDir.trim())) newScope = "$scopeDir mosaic"
                     }
                 }
                 // Where it pointed: far from the folder's object means a mislabelled sub (or folder).
@@ -75,8 +80,18 @@ object ArchiveCheck {
                     }
                 }
             }
-            val baseScope = scopeDir.replace(MOSAIC, "").trim()
-            val mosaic = baseScope != scopeDir.trim()
+            // Darks, flats and bias in a "Mosaic_M31" folder follow its lights into M31.
+            if (kind.lowercase() != "lights" && MOSAIC.containsMatchIn(obj.trim())) {
+                val base = obj.trim().replace(MOSAIC, "").trim()
+                if (base.isNotEmpty()) {
+                    val aliased = aliases[base.lowercase()] ?: base
+                    newObj = objectByKey[key(aliased)] ?: FolderScheme.clean(aliased)
+                    if (!MOSAIC.containsMatchIn(scopeDir.trim())) newScope = "$scopeDir mosaic"
+                    problems += "belongs with the $newObj mosaic, in the $obj folder"
+                }
+            }
+            val baseScope = newScope.replace(MOSAIC, "").trim()
+            val mosaic = baseScope != newScope.trim()
             val headerKind = e.headerScope?.let(ScopeIdentity::kindOf)
             val expectedFolder = if (headerKind != null) ArchivePlan.scopeFolder(ScopeIdentity.Scope(headerKind, e.headerScope)) else null
             val nameKind = DwarfNames.parseFrame(name)?.let { if (name.startsWith("Light_", true)) ScopeIdentity.Kind.SEESTAR else ScopeIdentity.Kind.DWARF }

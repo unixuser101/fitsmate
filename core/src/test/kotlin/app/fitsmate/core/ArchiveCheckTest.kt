@@ -28,6 +28,21 @@ class ArchiveCheckTest {
     }
 
     @Test
+    fun mosaicFolderMovesIntoItsObject() {
+        val issues = ArchiveCheck.check(listOf(
+            e("M 31/DwarfMini/2026-11-30/lights/M 31_15s60_Astro_20261130-192001033_11C.fits", scope = "DWARF mini"),
+            e("Mosaic_M31/DwarfMini/2026-12-01/lights/Mosaic_M31_15s60_Astro_20261201-200000000_10C.fits", scope = "DWARF mini"),
+            e("mosaic_M 31/S50/2025-10-21/lights/sub_0001.fit", obj = "M 31", scope = "Seestar S50"),
+            e("Mosaic_M31/DwarfMini/2026-12-01/darks/dark_15s60_10C.fits", scope = "DWARF mini"),
+        ))
+        assertEquals(listOf(
+            "Mosaic_M31/DwarfMini/2026-12-01/darks/dark_15s60_10C.fits" to "M 31/DwarfMini mosaic/2026-12-01/darks/dark_15s60_10C.fits",
+            "Mosaic_M31/DwarfMini/2026-12-01/lights/Mosaic_M31_15s60_Astro_20261201-200000000_10C.fits" to "M 31/DwarfMini mosaic/2026-12-01/lights/Mosaic_M31_15s60_Astro_20261201-200000000_10C.fits",
+            "mosaic_M 31/S50/2025-10-21/lights/sub_0001.fit" to "M 31/S50 mosaic/2025-10-21/lights/sub_0001.fit",
+        ), issues.map { it.entry.path to it.suggested })
+    }
+
+    @Test
     fun nightsOfAStackIncludeThoseOfTheStacksItCombined() {
         fun sub(p: String) = StackSources.Source(p, 100, StackSources.SUB, true)
         val a = listOf(sub("D:\\Star Archive\\M 45\\S50\\2025-11-18\\lights\\a1.fit"), sub("D:\\Star Archive\\M 45\\S50\\2025-11-18\\lights\\a2.fit"),

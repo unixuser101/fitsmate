@@ -1802,6 +1802,15 @@ class AppState {
                         w.println("\"${i.entry.path}\",\"${i.suggested}\",\"$result\"")
                     }
                 } }
+                // Folders the moves left empty (a whole "Mosaic_M31" folder) go too, never the archive itself.
+                val root = j.root.canonicalFile
+                for (i in todo) {
+                    var d = File(j.root, i.entry.path.replace('/', File.separatorChar)).parentFile?.canonicalFile
+                    while (d != null && d != root && d.path.startsWith(root.path + File.separator) && d.isDirectory && d.list().isNullOrEmpty()) {
+                        if (!d.delete()) break
+                        d = d.parentFile
+                    }
+                }
             }
             archiveCheck = cur.copy(moving = false, finished = true)
         }

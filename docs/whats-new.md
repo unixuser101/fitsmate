@@ -5,6 +5,13 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Mosaic_M31 folders move into M31 (Windows)
+
+A mosaic named with "mosaic" first (`Mosaic_M31`, `mosaic_M 31`) is now treated like one named with
+"mosaic" last: it belongs to its object. Building the archive files its subs under `M 31/<scope> mosaic/…`,
+and **Check archive…** offers to move an existing `Mosaic_M31` folder's lights, darks, flats and bias
+there, then removes the folders the move left empty.
+
 ## Final pictures open on the phone (Windows and Android)
 
 Tapping a Final picture on the Star Archive page now opens it full screen on the phone, whatever its
