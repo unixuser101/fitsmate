@@ -5,6 +5,15 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Plate solving sparse fields (Windows and Android)
+
+- **Galaxy fields now plate solve and colour calibrate**: the bundled star catalogue goes on to
+  magnitude 12.5, with 1.95 million Tycho-2 stars (from AT-HYG) after the Gaia stars to magnitude 10.
+  A Seestar's M 51 field holds only 2 catalogue stars to magnitude 10, too few to solve; it now holds
+  14, and M 101 has 28. In tests M 51, M 101 and M 64 all solve to a fraction of an arcsecond.
+- Colour calibration has more stars to measure too, with their Tycho B-V colours.
+- The app is about 15 MB bigger for it.
+
 ## Straight mosaic seams through a lens (Windows and Android)
 
 - **Mosaic panels are now straightened for the lens** before they are joined. Every panel goes

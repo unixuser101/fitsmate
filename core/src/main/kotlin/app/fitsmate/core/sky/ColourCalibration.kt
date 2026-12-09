@@ -22,7 +22,7 @@ object ColourCalibration {
         /** Spread of the stars' colour after calibration, in magnitudes of B-V-like colour (0.1 is good). */
         val scatter: Double,
     ) {
-        fun describe(): String = "Colour calibrated on $stars catalogue stars (Gaia B-V): red ×%.3f, blue ×%.3f, scatter %.2f mag.".format(factors[0], factors[2], scatter)
+        fun describe(): String = "Colour calibrated on $stars catalogue stars (B-V from Gaia and Tycho-2): red ×%.3f, blue ×%.3f, scatter %.2f mag.".format(factors[0], factors[2], scatter)
     }
 
     /** The fewest measured stars to trust a calibration. */
