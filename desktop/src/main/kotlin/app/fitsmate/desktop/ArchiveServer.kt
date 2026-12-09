@@ -283,7 +283,10 @@ class ArchiveServer(private val app: AppState) {
     /** A JPG of a picture of any type (a TIFF or FITS Final), sized for a phone screen. */
     private fun preview(ex: HttpExchange, path: String, max: Int) {
         val f = servable(path) ?: return send(ex, 404, json("error" to "Not found"))
-        val jpg = app.previewJpeg(f, max.coerceIn(120, 4096)) ?: return send(ex, 415, json("error" to "Can't read ${f.name} as a picture"))
+        val jpg = app.previewJpeg(f, max.coerceIn(120, 4096))
+            // Java can't read every JPG (CMYK, some colour profiles): the phone's browser usually can.
+            ?: return if (f.extension.lowercase() in setOf("jpg", "jpeg", "png")) sendFile(ex, f, if (f.extension.lowercase() == "png") "image/png" else "image/jpeg", download = false)
+                else send(ex, 415, json("error" to "Can't read ${f.name} as a picture"))
         ex.responseHeaders.set("Cache-Control", "private, max-age=86400")
         sendFile(ex, jpg, "image/jpeg", download = false)
     }
