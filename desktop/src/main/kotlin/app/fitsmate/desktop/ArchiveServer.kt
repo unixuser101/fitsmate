@@ -1,5 +1,6 @@
 package app.fitsmate.desktop
 
+import app.fitsmate.core.PictureInfo
 import app.fitsmate.core.ArchivePlan
 import app.fitsmate.core.DarkMatcher
 import app.fitsmate.core.STACKED_FOLDER
@@ -118,6 +119,8 @@ class ArchiveServer(private val app: AppState) {
             path == "/api/thumb" -> thumb(ex, query["object"].orEmpty())
             path == "/api/live.jpg" -> live(ex)
             path == "/api/file" -> archiveFile(ex, query["path"].orEmpty(), query["download"] != null)
+            path == "/api/card" && method == "GET" -> cardInfo(ex, query["path"].orEmpty())
+            path == "/api/card" && method == "POST" -> makeCard(ex)
             path == "/api/preview" -> preview(ex, query["path"].orEmpty(), query["max"]?.toIntOrNull() ?: 2400)
             path == "/api/upload" -> upload(ex, method, query["path"].orEmpty())
             path == "/api/ingest" && method == "POST" -> {
@@ -232,6 +235,7 @@ class ArchiveServer(private val app: AppState) {
         put("subs", t.subs)
         put("time", LibraryTree.minutes(t.seconds))
         put("nights", t.nights)
+        put("common", PictureInfo.commonName(t.name) ?: JSONObject.NULL)
         put("stale", app.staleReason(t) ?: JSONObject.NULL)
         put("scopes", JSONArray(t.scopes.map { s ->
             JSONObject().put("name", s.name).put("subs", s.subs).put("time", LibraryTree.minutes(s.seconds))
@@ -289,6 +293,35 @@ class ArchiveServer(private val app: AppState) {
                 else send(ex, 415, json("error" to "Can't read ${f.name} as a picture"))
         ex.responseHeaders.set("Cache-Control", "private, max-age=86400")
         sendFile(ex, jpg, "image/jpeg", download = false)
+    }
+
+    /** The object a Final picture belongs to. */
+    private fun targetOf(f: File) = onMain { app.libraryTree.firstOrNull { t -> t.finals.any { it.canonicalFile == f } } }
+
+    /** What the signature and info box would say for a Final, for the person to edit. */
+    private fun cardInfo(ex: HttpExchange, path: String) {
+        val f = servable(path) ?: return send(ex, 404, json("error" to "Not found"))
+        val t = targetOf(f)
+        val lines = t?.let { PictureInfo.lines(it) } ?: listOf(PictureInfo.title(f.parentFile?.parentFile?.name ?: f.nameWithoutExtension))
+        send(ex, 200, json("signature" to onMain { app.signature }, "lines" to JSONArray(lines)))
+    }
+
+    /** Draws the signature and/or info box onto a Final and saves it beside it, in the Final folder. */
+    private fun makeCard(ex: HttpExchange) {
+        val body = JSONObject(ex.requestBody.readNBytes(1 shl 20).toString(Charsets.UTF_8).ifBlank { "{}" })
+        val f = servable(body.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
+        if (f.extension.lowercase() in setOf("fit", "fits", "fts")) return send(ex, 415, json("error" to "Sign a JPG, PNG or TIFF of the picture, not the FITS file."))
+        val sig = body.optString("signature").trim().takeIf { body.optBoolean("signed", false) && it.isNotEmpty() }
+        val lines = body.optJSONArray("lines")?.let { a -> (0 until a.length()).map { a.optString(it) } }?.takeIf { body.optBoolean("info", false) }.orEmpty()
+            .map { it.trim() }.filter { it.isNotEmpty() }.take(8)
+        if (sig == null && lines.isEmpty()) return send(ex, 400, json("error" to "Tick the signature or the info box."))
+        body.optString("signature").trim().takeIf { it.isNotEmpty() }?.let { s -> onMain { app.signature = s } }
+        val img = runCatching { javax.imageio.ImageIO.read(f) }.getOrNull() ?: return send(ex, 415, json("error" to "Can't read ${f.name} as a picture"))
+        val out = FinalCard.target(f, sig != null, lines.isNotEmpty())
+        try { FinalCard.writeJpeg(FinalCard.render(img, lines, sig), out) } catch (e: Exception) { return send(ex, 500, json("error" to (e.message ?: e.toString()))) }
+        runBlocking(Dispatchers.Main) { app.refreshFinals() }
+        app.serverActivity = "Made ${out.name}"
+        send(ex, 200, json("path" to out.path, "name" to out.name))
     }
 
     /** A stack, picture or sub, only from inside the archive or the stacks folder. */
