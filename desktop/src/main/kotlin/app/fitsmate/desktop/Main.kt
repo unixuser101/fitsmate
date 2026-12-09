@@ -207,6 +207,7 @@ fun App(state: AppState) {
                 is Screen.Detail -> DetailScreen(state, s.session)
                 is Screen.Review -> ReviewScreen(state, s.session, s.index)
                 is Screen.Stack -> StackScreen(state, s.session)
+                is Screen.Planetary -> PlanetaryScreen(state, s.session, s.video)
                 Screen.Batch -> BatchScreen(state)
                 Screen.Library -> LibraryScreen(state)
                 is Screen.Combine -> CombineScreen(state, s)
@@ -485,6 +486,11 @@ fun DetailScreen(state: AppState, session: Session) {
                     if (nights.isNotEmpty()) Button(onClick = { state.openStack(session, nights) }) {
                         Text("Stack all ${nights.size + 1} nights of ${session.title} together (${state.stackFrames(session).size + nights.sumOf { state.stackFrames(it).size }} frames)")
                     }
+                }
+                val videos = state.planetaryVideos(session)
+                if (videos.isNotEmpty()) {
+                    Text("Planetary videos: stack the sharpest frames (lucky imaging)", style = MaterialTheme.typography.titleSmall)
+                    for (v in videos.take(20)) OutlinedButton(onClick = { state.openPlanetary(session, v) }) { Text("Planetary stack: ${v.name} (${formatBytes(v.size)})") }
                 }
                 OutlinedButton(onClick = { state.selected = setOf(session.path); pickFolder("Copy to…", state.lastDestination)?.let { state.copySelected(it, false) } }) { Text("Copy this session to a folder…") }
                 HorizontalDivider()
@@ -1185,6 +1191,51 @@ fun CombineScreen(state: AppState, c: Screen.Combine) {
                 StackResultPanel(state, state.combineFileName(c.dir), combined = true, saveDir = c.dir)
             }
             StackPreview(state)
+        }
+    }
+}
+
+/** Lucky imaging of a planetary video: how many frames to keep, how much to sharpen, then the result. */
+@Composable
+fun PlanetaryScreen(state: AppState, session: Session, video: app.fitsmate.core.RemoteEntry) {
+    val job = state.planetary
+    Page("Planetary stack: ${video.name}", state) { mod ->
+        Row(mod.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.width(420.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("${video.name}, ${formatBytes(video.size)}", style = MaterialTheme.typography.titleSmall)
+                Text("Grades every frame on its sharpness, keeps the sharpest, aligns them on the disc (and on patches across the Moon or Sun, for the seeing's warping), averages them and sharpens the result with wavelets. Reads SER and uncompressed AVI; MP4 is too compressed for this.", style = MaterialTheme.typography.bodySmall)
+                Text("Frames to keep", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (k in listOf(5, 10, 25, 50)) FilterChip(selected = state.planetaryKeep == k, onClick = { state.choosePlanetary(keep = k) }, enabled = !job.running, label = { Text("Best $k%") })
+                }
+                Text("Fewer is sharper in steady air, more is smoother in poor seeing. 25% suits most nights.", style = MaterialTheme.typography.bodySmall)
+                Text("Sharpening", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (sh in app.fitsmate.core.planetary.Planetary.Sharpen.entries) FilterChip(selected = state.planetarySharpen == sh, onClick = { state.choosePlanetary(sharpen = sh) }, enabled = !job.running, label = { Text(sh.label) })
+                }
+                if (job.running) {
+                    val p = job.progress
+                    Text(p?.toString() ?: "Starting…")
+                    if (p != null && p.total > 0) LinearProgressIndicator(progress = { (p.done.toFloat() / p.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = { state.cancelPlanetary() }) { Text("Cancel") }
+                } else {
+                    Button(onClick = { state.startPlanetary(video) }) { Text(if (job.result == null) "Stack" else "Stack again") }
+                }
+                job.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                job.result?.let { r ->
+                    Text(r.reason, style = MaterialTheme.typography.bodySmall)
+                    Button(onClick = {
+                        val name = "FitsMate_${video.name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9 _-]"), "_")}_${r.stacked}of${r.planetary?.framesTotal ?: 0}.fits"
+                        pickSaveFile("Save planetary stack", name, state.lastStackFolder)?.let { state.savePlanetary(it) }
+                    }) { Text("Save FITS and PNG…") }
+                    job.savedTo?.let { Text("Saved in $it", style = MaterialTheme.typography.bodySmall) }
+                }
+                for (line in job.log.takeLast(12)) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                job.preview?.let { Image(it, contentDescription = "Planetary stack", modifier = Modifier.fillMaxSize()) }
+            }
         }
     }
 }
