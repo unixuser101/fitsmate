@@ -120,6 +120,19 @@ object PlateSolver {
         return null
     }
 
+    /** The frame's stars for solving, or null with too few (NaN where there's no data). */
+    fun detect(plane: FloatArray, w: Int, h: Int, max: Int = 80): List<FrameAnalyzer.Star>? {
+        val sample = FloatArray(minOf(plane.size, 20_000)) { i -> plane[(i.toLong() * plane.size / minOf(plane.size, 20_000)).toInt()] }.filter { it.isFinite() }.sorted()
+        if (sample.size < 100) return null
+        val fill = sample[sample.size / 2]
+        val img = FloatArray(plane.size) { i -> plane[i].takeIf { it.isFinite() } ?: fill }
+        return FrameAnalyzer().findStars(img, w, h, 1e12, max = max).map { FrameAnalyzer.Star(it.x, it.y, it.flux) }.takeIf { it.size >= 6 }
+    }
+
+    /** Solves already found [stars] near [ra], [dec] at about [scale] arcseconds per pixel, on the bundled catalogue. */
+    fun solveNear(stars: List<FrameAnalyzer.Star>, w: Int, h: Int, ra: Double, dec: Double, scale: Double): Solution? =
+        solveAt(stars, w, h, ra, dec, scale, StarCatalog::cone)
+
     private fun solveAt(stars: List<FrameAnalyzer.Star>, w: Int, h: Int, ra: Double, dec: Double, scale: Double, catalogue: (Double, Double, Double) -> List<StarCatalog.Star>): Solution? {
         val radius = scale * hypot(w.toDouble(), h.toDouble()) / 2 / 3600
         // The frame's own circle first (fewest stray catalogue stars), then wider in case the

@@ -221,9 +221,9 @@ fun RenameDialog(state: AppState) {
                         Text("Guess from the FITS files", style = MaterialTheme.typography.titleSmall)
                         when {
                             state.renameLooking -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp)); Text("Reading the subs' headers…", style = MaterialTheme.typography.bodySmall)
+                                androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp)); Text(state.renameStep ?: "Reading the subs' headers…", style = MaterialTheme.typography.bodySmall)
                             }
-                            guess == null -> Text("The subs' headers don't say what they are (no OBJECT and no RA/Dec).", style = MaterialTheme.typography.bodySmall)
+                            guess == null -> Text("Could not tell what the subs show.", style = MaterialTheme.typography.bodySmall)
                             else -> {
                                 Text(guess.why, style = MaterialTheme.typography.bodySmall)
                                 guess.name?.let { g ->

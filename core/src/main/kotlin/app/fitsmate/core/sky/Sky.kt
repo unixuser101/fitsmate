@@ -76,6 +76,36 @@ object StarCatalog {
         Data(bytes, version, n)
     }
 
+    /** The brightest [perCell] stars in each cell about [spacing] degrees square, over the whole sky: an even spread for star-pattern indexes. */
+    fun spread(spacing: Double, perCell: Int): List<Star> {
+        val d = data
+        val out = ArrayList<Star>()
+        var band = Int.MIN_VALUE
+        var best = Array(0) { IntArray(0) }
+        var width = 1.0
+        fun flush() { for (cell in best) for (i in cell) if (i >= 0) out += Star(d.ra(i), d.dec(i), d.mag(i), d.bv(i)) }
+        for (i in 0 until d.n) {
+            val dec = d.dec(i)
+            val b = kotlin.math.floor((dec + 90) / spacing).toInt()
+            if (b != band) {
+                flush()
+                band = b
+                val mid = (b + 0.5) * spacing - 90
+                width = spacing / kotlin.math.max(0.02, kotlin.math.cos(Math.toRadians(mid.coerceIn(-89.99, 89.99))))
+                val bins = kotlin.math.ceil(360 / width).toInt().coerceAtLeast(1)
+                best = Array(bins) { IntArray(perCell) { -1 } }
+            }
+            val cell = best[(d.ra(i) / width).toInt().coerceIn(0, best.size - 1)]
+            val m = d.mag(i)
+            // Keep the brightest: replace the faintest kept (or an empty slot).
+            var slot = -1; var worst = -1e9
+            for (k in cell.indices) { val v = if (cell[k] < 0) 1e9 else d.mag(cell[k]); if (v > worst) { worst = v; slot = k } }
+            if (m < worst) cell[slot] = i
+        }
+        flush()
+        return out
+    }
+
     /** Stars within [radius] degrees of [ra], [dec], brightest first. */
     fun cone(ra: Double, dec: Double, radius: Double): List<Star> {
         val d = data
