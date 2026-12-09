@@ -70,6 +70,7 @@ private fun tri(ids: List<String>, chosen: Set<String>) = when (ids.count { it i
  * The archive as object → telescope → night. Tick an object, a telescope or single nights, then
  * Stack selected: one stack per object from everything ticked under it.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(state: AppState) {
     val tree = state.libraryTree
@@ -82,47 +83,36 @@ fun LibraryScreen(state: AppState) {
         if (state.server.running) Text("Server on, port ${state.serverPort}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
         TextButton(onClick = { state.openLibrary() }) { Text("Refresh") }
     }) { mod ->
-        Column(mod.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Reading: ${state.archiveSource?.path ?: state.sourceName}", fontWeight = FontWeight.SemiBold)
-            Text("${tree.size} objects · ${tree.sumOf { it.nights }} nights · ${tree.sumOf { it.subs }} subs · ${LibraryTree.minutes(tree.sumOf { it.seconds })}. " +
-                "Stacks, failed subs and copies of the same sub are left out. Earlier stacks you put in an object's Stacked folder (e.g. M 1\\Stacked) are listed to combine in.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { state.startIngest() }, enabled = !state.batchRunning) { Text("Ingest new subs…") }
-                Button(onClick = { state.stackLibrarySelection() }, enabled = picked.isNotEmpty() && !state.batchRunning) {
-                    Text(when (picked.size) {
-                        0 -> "Stack selected"
-                        1 -> picked.first().let { (name, sets) ->
-                            val k = tree.firstOrNull { it.name == name }?.let(state::librarySelectedStacks)?.size ?: 0
-                            "Stack $name (" + listOfNotNull("${sets.sumOf { it.lightFrames.size }} subs".takeIf { sets.isNotEmpty() }, "$k earlier stack(s)".takeIf { k > 0 }).joinToString(" + ") + ")"
-                        }
-                        else -> "Stack ${picked.size} objects"
-                    })
+        Column(mod.fillMaxSize().padding(horizontal = 16.dp)) {
+            // One scrolling list: the summary scrolls away, the Stack buttons stay at the top.
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                item(key = "summary") {
+                    Column(Modifier.padding(top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Reading: ${state.archiveSource?.path ?: state.sourceName}", fontWeight = FontWeight.SemiBold)
+                        Text("${tree.size} objects · ${tree.sumOf { it.nights }} nights · ${tree.sumOf { it.subs }} subs · ${LibraryTree.minutes(tree.sumOf { it.seconds })}. " +
+                            "Stacks, failed subs and copies of the same sub are left out. Earlier stacks you put in an object's Stacked folder (e.g. M 1\\Stacked) are listed to combine in.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Stacks go to: " + state.batchOutput.ifBlank { "each object's own folder" } + ". Change it, the stacking options and SASpro / RC Astro, in Settings. Clean archive, check and old stacks are in Archive tools.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                OutlinedButton(onClick = { state.stackLibrarySelection(comet = true) }, enabled = picked.any { (_, sets) -> sets.sumOf { it.lightFrames.size } >= 3 } && !state.batchRunning) { Text("☄ Stack comet") }
-                if (state.librarySelected.isNotEmpty()) TextButton(onClick = { state.librarySelected = emptySet() }) { Text("Clear") }
-                Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = {
-                    pickFolder("Folder with your old stacks (only read), e.g. Star Data", state.stackImportSource)?.let(state::planStackImport)
-                }, enabled = state.isLocal && !state.batchRunning) { Text("Copy old stacks in…") }
-                OutlinedButton(onClick = { state.startArchiveCheck() }, enabled = state.isLocal && state.isCleanArchive(state.libraryRoot ?: state.archiveSource)) { Text("Check archive…") }
-                OutlinedButton(onClick = { state.startArchive() }, enabled = state.isLocal) { Text("Build clean archive…") }
-            }
-            HorizontalDivider()
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                // Stacking, SASpro and RC Astro settings: folded away by default so the objects get the
-                // room, and part of the list so they scroll away when open. (Also on the Settings page.)
-                item(key = "settings") {
-                    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-                    Column {
-                        TextButton(onClick = { open = !open }) {
-                            Text((if (open) "▾ " else "▸ ") + "Stacking, SASpro and RC Astro settings" +
-                                (if (!open) "  ·  " + listOfNotNull(
-                                    "SASpro " + (if (state.sasPro != null) "found" else "not found"),
-                                    SasProWorkflows.byId(state.sasProAutoWorkflow)?.let { "after each stack: ${it.name}" },
-                                ).joinToString(" · ") else ""), style = MaterialTheme.typography.bodySmall)
+                stickyHeader(key = "actions") {
+                    androidx.compose.material3.Surface(Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = { state.startIngest() }, enabled = !state.batchRunning) { Text("Ingest new subs…") }
+                            Button(onClick = { state.stackLibrarySelection() }, enabled = picked.isNotEmpty() && !state.batchRunning) {
+                                Text(when (picked.size) {
+                                    0 -> "Stack selected"
+                                    1 -> picked.first().let { (name, sets) ->
+                                        val k = tree.firstOrNull { it.name == name }?.let(state::librarySelectedStacks)?.size ?: 0
+                                        "Stack $name (" + listOfNotNull("${sets.sumOf { it.lightFrames.size }} subs".takeIf { sets.isNotEmpty() }, "$k earlier stack(s)".takeIf { k > 0 }).joinToString(" + ") + ")"
+                                    }
+                                    else -> "Stack ${picked.size} objects"
+                                })
+                            }
+                            OutlinedButton(onClick = { state.stackLibrarySelection(comet = true) }, enabled = picked.any { (_, sets) -> sets.sumOf { it.lightFrames.size } >= 3 } && !state.batchRunning) { Text("☄ Stack comet") }
+                            if (state.librarySelected.isNotEmpty()) TextButton(onClick = { state.librarySelected = emptySet() }) { Text("Clear") }
                         }
-                        if (open) { OutputFolders(state); HorizontalDivider(Modifier.padding(top = 6.dp)) }
                     }
                 }
                 val secs = state.librarySections
