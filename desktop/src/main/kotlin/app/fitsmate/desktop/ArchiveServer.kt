@@ -1,5 +1,6 @@
 package app.fitsmate.desktop
 
+import app.fitsmate.core.FinalCrop
 import app.fitsmate.core.LibrarySections
 import app.fitsmate.core.PictureInfo
 import app.fitsmate.core.ArchivePlan
@@ -192,6 +193,17 @@ class ArchiveServer(private val app: AppState) {
                 val r = runCatching { runBlocking(Dispatchers.Main) { app.rerunFinal(f, b.optString("step"), values, b.optBoolean("onlyThis")) } }
                 r.onSuccess { jpg -> app.serverActivity = "Ran ${jpg.name} again"; send(ex, 200, json("path" to jpg.path, "name" to jpg.name)) }
                     .onFailure { e -> send(ex, 400, json("error" to (e.message ?: e.toString()))) }
+            }
+            path == "/api/final/crop" && method == "POST" -> {
+                val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
+                if (targetOf(f) == null) return send(ex, 400, json("error" to "Only Final pictures can be cropped here."))
+                val c = FinalCrop.Fractions(b.optDouble("left", 0.0), b.optDouble("top", 0.0), b.optDouble("right", 1.0), b.optDouble("bottom", 1.0)).normalised()
+                if (c.right - c.left < 0.05 || c.bottom - c.top < 0.05) return send(ex, 400, json("error" to "Draw a bigger box to crop to."))
+                val out = try { runBlocking { app.saveFinalCrop(f, c) } } catch (e: Exception) { return send(ex, 500, json("error" to (e.message ?: e.toString()))) }
+                runBlocking(Dispatchers.Main) { app.refreshFinals(always = true) }
+                app.serverActivity = "Cropped ${f.name} to ${out.name}"
+                send(ex, 200, json("path" to out.path, "name" to out.name))
             }
             path == "/api/final/delete" && method == "POST" -> {
                 val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
