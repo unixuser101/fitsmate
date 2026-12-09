@@ -5,6 +5,42 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Seti Astro Suite Pro in place of AstroWizard (Windows)
+
+FitsMate now drives [Seti Astro Suite Pro](https://www.setiastro.com) (SASpro) as its own program,
+through SASpro's command line. None of SASpro's code is in FitsMate. FitsMate finds SASpro by
+itself in `D:\Astronomy\code\setiastrosuitepro` (a source copy set up with `.venv`), or in a folder
+named like "setiastrosuitepro" or "Seti Astro Suite Pro". The release download works too.
+
+- **Open in SASpro** replaces **Open in AstroWizard** everywhere. AstroWizard is still used when
+  SASpro isn't on the PC.
+- **Finish in SASpro ▾** on each object, and **SASpro workflow ▾** beside each stack, run one of
+  SASpro's canned workflows with no clicking. The result goes in the object's **Final** folder as
+  FITS and JPG, with a log of each step:
+  - **Beginner OSC with RC Astro**: the whole canned workflow. It runs gradient, background and
+    colour, then BlurXTerminator and NoiseXTerminator while the image is linear. StarXTerminator
+    then takes the stars off. The starless image gets stretch, curves and texture, and the stars
+    get Star Stretch. Then the stars are put back. The starless and stars-only images are kept too.
+  - **RC Astro Cleanup**: gradient, BlurXTerminator, NoiseXTerminator, stretch, curves.
+  - **Beginner OSC (Cosmic Clarity)**: gradient, background, colour, Cosmic Clarity sharpen and
+    denoise, stretch, curves, texture.
+  - **Cosmic Clarity Cleanup**: gradient, sharpen and denoise, stretch, curves.
+  - **Quick finish (no AI)**: the Beginner OSC steps that need no GPU.
+
+  The RC Astro tools run through RC Astro's own command line, `rc-astro.exe`. FitsMate finds it in
+  `D:\Astronomy\RC-Astro\CLI`, or it can be set in the Library. A tool that isn't licensed on the
+  PC is skipped, and the log says how to activate it.
+
+  White Balance is left out when FitsMate has already colour calibrated the stack. Colour steps are
+  left out on mono stacks. Crop is left out, as FitsMate has already cropped the stack. If Cosmic Clarity isn't set up in SASpro, its steps are skipped and the
+  log says how to set it up.
+- **After each new stack, run SASpro's…** (Library settings) finishes every new stack with the
+  workflow you pick.
+- **When FitsMate can't plate solve a new stack, ask SASpro:** SASpro tries its Gaia library, then
+  ASTAP, then Astrometry.net, and can solve blind. The stack is saved again with the solution.
+- **Guess from FITS** asks SASpro to plate solve a stack or sub when the headers say nothing and
+  FitsMate's own plate solve finds no match. The catalogue object in the field gives the name.
+
 ## Plate solving with no coordinates (Windows and Android)
 
 **Guess from FITS** now works even when the subs don't say where the telescope pointed: FitsMate

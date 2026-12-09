@@ -1018,7 +1018,8 @@ fun BatchScreen(state: AppState) {
                             })
                             it.output?.let { o -> Text(o, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
-                        it.output?.let { o -> TextButton(onClick = { state.sendToAstroWizard(File(o)) }) { Text("Open in AstroWizard") } }
+                        it.output?.let { o -> TextButton(onClick = { state.sendToEditor(File(o)) }) { Text("Open in ${state.editorName}") } }
+                        it.output?.let { o -> SasProMenu(state, File(o)) }
                         it.output?.let { o -> TextButton(onClick = { state.openFolder(File(o).parentFile) }) { Text("Open folder") } }
                     }
                 }

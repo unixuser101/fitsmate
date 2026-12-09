@@ -31,6 +31,19 @@ object ObjectIdentify {
         return null
     }
 
+    /**
+     * What is in a plate-solved field centred on [ra], [dec] with corners [radius] degrees out: the
+     * catalogue object nearest the centre, else the biggest well-known one in the field. [how] says
+     * where the position came from ("SASpro plate solved x.fits").
+     */
+    fun fromSky(ra: Double, dec: Double, radius: Double, how: String): Guess {
+        val where = "RA ${formatRa(ra)}, Dec ${formatDec(dec)}"
+        val near = DeepSky.nearest(ra, dec, minOf(1.0, maxOf(radius / 2, 0.1)))
+            ?: DeepSky.inField(ra, dec, radius).firstOrNull()
+        return if (near != null) Guess(near.name, "$how: the field is centred on $where, on ${near.describe()}.")
+        else Guess(null, "$how: the field is centred on $where, but no catalogue object is in it.")
+    }
+
     /** The most common guess over several subs' headers, so one odd frame doesn't decide. */
     fun fromHeaders(headers: List<FitsHeader>): Guess? {
         val guesses = headers.mapNotNull(::fromHeader)
