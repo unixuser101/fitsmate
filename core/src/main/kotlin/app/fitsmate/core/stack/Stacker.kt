@@ -69,6 +69,8 @@ class Stacker(private val workDir: File) {
         val resolution: Resolution = Resolution.AUTO,
         /** Find where the stack is on the sky (needs RA/DEC in the subs' headers) and write it into the FITS. */
         val plateSolve: Boolean = true,
+        /** Fix lone hot and cold pixels in each sub (cosmetic correction), which a dark would otherwise have to take out. */
+        val cosmetic: Boolean = true,
         /** Most disk space the aligned subs may take in [workDir] at full resolution before AUTO drops to half; null: half the free space, up to 50 GB. */
         val diskBudget: Long? = null,
     )
@@ -336,6 +338,8 @@ class Stacker(private val workDir: File) {
                 val flat = synchronized(darks) { flatFor(f) }
                 val flatOk = flat != null && Calibration.applyFlat(im.planes, im.width, im.height, flat)
                 if (flat != null && !flatOk) notes += "${f.name}: flat is ${flat.width}×${flat.height}, sub is ${im.width}×${im.height}: not used"
+                val fixed = if (options.cosmetic) im.planes.map { Cosmetic.correct(it, im.width, im.height, cfa = im.bayer != null && im.planes.size == 1) } else emptyList()
+                val hotFixed = fixed.sumOf { it.hot }; val coldFixed = fixed.sumOf { it.cold }
                 val (fw, fh, planes) = debayer(im)
                 val lum = planes[if (planes.size == 3) 1 else 0]
                 val stars = FrameAnalyzer().findStars(lum, fw, fh, im.saturation, max = 80)
@@ -350,7 +354,7 @@ class Stacker(private val workDir: File) {
                 // Keep the calibrated data as it is (the Bayer mosaic, for colour), to debayer once the resolution is chosen.
                 val spill = Spill.create(store, "raw_$idx", im.planes)
                 val p = Prepared(idx, f.name, spill, fw, fh, stars, im.header, diffNoise(lum, fw, fh), im.width, im.height, im.bayer)
-                notes += "${f.name}: ${im.width}×${im.height}${if (im.bayer != null) " ${im.bayer}" else ""}, " + (if (d != null && darkOk) "dark subtracted, " else "") + (if (b != null) "bias subtracted, " else "") + (if (flatOk) "flat applied, " else "") + "${stars.size} stars, noise %.1f".format(p.noise)
+                notes += "${f.name}: ${im.width}×${im.height}${if (im.bayer != null) " ${im.bayer}" else ""}, " + (if (d != null && darkOk) "dark subtracted, " else "") + (if (b != null) "bias subtracted, " else "") + (if (flatOk) "flat applied, " else "") + (if (hotFixed + coldFixed > 0) "$hotFixed hot and $coldFixed cold pixels fixed, " else "") + "${stars.size} stars, noise %.1f".format(p.noise)
                 Calibrated(p, planes.size, null, notes.joinToString("\n"))
             } catch (e: InterruptedException) {
                 throw e

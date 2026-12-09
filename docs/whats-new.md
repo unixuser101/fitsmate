@@ -5,6 +5,17 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Hot pixel removal (Windows and Android)
+
+- **Hot and dead pixels are fixed in every sub** before stacking, without needing darks (cosmetic
+  correction, as in Siril). A pixel well above or below its own colour's neighbours, with nothing
+  raised around it, takes their median. Stars, even very sharp ones, light the pixels beside them and
+  are left alone.
+- This stops **walking noise**: on subs that drift slowly and aren't dithered (most Seestar and DWARF
+  sessions), hot pixels used to stack into coloured streaks that rejection can't remove.
+- On real DWARF mini subs it fixes about 1,000 hot and 200 dead pixels per sub, in about 0.3 s, and no
+  star pixels. The log says how many were fixed in each sub.
+
 ## Plate solving and object names (Windows and Android)
 
 - **Every stack is plate solved**: its brightest stars are matched to a star catalogue (Gaia DR3,
