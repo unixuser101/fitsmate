@@ -47,6 +47,13 @@
   /* Sized from the viewer box, not vh: inside the phone app's WebView vh can be 0, which drew the picture at zero height. */
   .viewer { display:none; grid-template-rows:minmax(0,1fr) auto auto; justify-items:center; align-items:center; padding:8px 0 12px; box-sizing:border-box; touch-action:pinch-zoom; }
   .viewer img { max-width:100%; max-height:100%; min-height:0; object-fit:contain; }
+  .viewer { grid-template-rows:auto minmax(0,1fr) auto auto auto; }
+  .vtools { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; padding:4px 8px 8px; }
+  .vbtn { background:#1d2330; color:#e6e8ee; border:1px solid #3a4252; border-radius:8px; padding:8px 12px; font-size:14px; text-decoration:none; }
+  .vcard { background:#141922; color:#d8dbe2; border:1px solid #3a4252; border-radius:10px; padding:10px 12px; margin:6px 10px; width:calc(100% - 20px); max-width:560px; box-sizing:border-box; display:flex; flex-direction:column; gap:6px; font-size:14px; }
+  .vcard[hidden] { display:none; }
+  .vcard input[type=text], .vcard textarea { width:100%; box-sizing:border-box; background:#0b0e14; color:#e6e8ee; border:1px solid #3a4252; border-radius:6px; padding:6px; font:inherit; }
+  .common { font-weight:400; color:var(--dim); font-size:.85em; }
   .viewer .cap { color:#ccc; font-size:13px; padding:8px; }
 </style>
 </head>
@@ -75,7 +82,7 @@
     <button class="primary" id="upGo">Upload and file into the archive</button>
     <div id="upProg" style="margin-top:8px"></div>
   </details>
-  <input type="search" id="filter" placeholder="Find an object (M 31, NGC 7000…)">
+  <input type="search" id="filter" placeholder="Find an object (M 31, NGC 7000, Pleiades…)">
   <div id="list"><p class="dim">Reading the archive…</p></div>
 </main>
 <footer class="bar">
@@ -84,7 +91,20 @@
   <button id="stackComet" disabled title="Finds the comet, stacks on the stars and on the comet, and puts the sharp comet on the sharp stars">☄ Stack comet</button>
   <button class="primary" id="stack" disabled>Stack</button>
 </footer>
-<div class="viewer" id="viewer"><img id="viewImg" alt=""><div class="cap" id="viewCap"></div><button id="viewClose">Close</button></div>
+<div class="viewer" id="viewer">
+  <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button></div>
+  <img id="viewImg" alt="">
+  <div class="cap" id="viewCap"></div>
+  <div class="vcard" id="vCard" hidden>
+    <label><input type="checkbox" id="cSigned" checked> Signature</label>
+    <input type="text" id="cSig" placeholder="Your name, as you sign your pictures">
+    <label><input type="checkbox" id="cInfo" checked> Info box under the picture</label>
+    <textarea id="cLines" rows="5" spellcheck="false"></textarea>
+    <div class="dim" style="font-size:12px">One line each. The first is the title. FitsMate saves a new picture beside this one in the Final folder; this one is not changed.</div>
+    <button class="primary" id="cMake">Make the picture</button> <span id="cMsg" class="dim"></span>
+  </div>
+  <button id="viewClose">Close</button>
+</div>
 <script>
 const $ = id => document.getElementById(id);
 let objects = [], selected = new Set(), open = new Set(), stacking = false;
@@ -118,13 +138,13 @@ function ids(o) { return o.scopes.flatMap(s => s.nights.map(n => n.id)).concat(o
 
 function render() {
   const q = $('filter').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const shown = objects.filter(o => !q || o.name.toUpperCase().replace(/[^A-Z0-9]/g, '').includes(q));
+  const shown = objects.filter(o => !q || (o.name + (o.common || '')).toUpperCase().replace(/[^A-Z0-9]/g, '').includes(q));
   if (!objects.length) { $('list').innerHTML = '<p class="dim">No objects in the archive yet.</p>'; updateBar(); return; }
   $('list').innerHTML = shown.map(o => {
     const isOpen = open.has(o.name);
     let h = '<div class="obj"><div class="head" data-open="' + esc(o.name) + '">' +
       '<img class="thumb" loading="lazy" src="/api/thumb?object=' + enc(o.name) + '" onerror="this.style.visibility=\'hidden\'" alt="">' +
-      '<div style="flex:1;min-width:0"><div class="name">' + esc(o.name) + '</div>' +
+      '<div style="flex:1;min-width:0"><div class="name">' + esc(o.name) + (o.common ? ' <span class="common">' + esc(o.common) + '</span>' : '') + '</div>' +
       '<div class="meta">' + o.scopes.map(s => esc(s.name)).join(' · ') + '</div>' +
       '<div class="meta">' + o.nights + ' night(s) · ' + o.subs + ' subs · ' + esc(o.time) + '</div>' +
       (o.stale ? '<div class="meta warn">' + esc(o.stale) + '</div>' : '') +
@@ -178,7 +198,7 @@ function updateBar() {
 
 $('list').addEventListener('click', e => {
   const v = e.target.closest('[data-view]');
-  if (v) { showPicture(v.dataset.src || fileUrl(v.dataset.view), v.dataset.cap || '', fileUrl(v.dataset.view)); return; }
+  if (v) { showPicture(v.dataset.src || fileUrl(v.dataset.view), v.dataset.cap || '', fileUrl(v.dataset.view), v.dataset.view); return; }
   const head = e.target.closest('[data-open]');
   if (head) { const n = head.dataset.open; open.has(n) ? open.delete(n) : open.add(n); render(); }
 });
@@ -192,7 +212,12 @@ function finalThumbFailed(img) {
   if (img.dataset.orig && img.src.indexOf('/api/preview') >= 0 && /\.(jpe?g|png|gif|webp)$/i.test(img.dataset.cap || '')) { img.src = img.dataset.orig; return; }
   img.onerror = null; img.removeAttribute('src'); img.alt = 'No preview';
 }
-function showPicture(url, cap, original) {
+let viewPath = null;
+function showPicture(url, cap, original, path) {
+  viewPath = path || null;
+  $('vTools').style.visibility = viewPath ? 'visible' : 'hidden';
+  if (viewPath) { $('vDownload').href = fileUrl(viewPath, 1); $('vShare').hidden = !canShare(); }
+  $('vCard').hidden = true; $('vSign').hidden = !viewPath || /\.(fits?|fts)$/i.test(viewPath);
   $('viewCap').textContent = cap ? cap + ' (loading…)' : 'Loading…';
   $('viewImg').onload = () => { $('viewCap').textContent = cap; };
   $('viewImg').onerror = () => {
@@ -204,6 +229,37 @@ function showPicture(url, cap, original) {
   $('viewer').style.display = 'grid';
 }
 $('viewClose').onclick = () => { $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); };
+// Share: the phone app shares the file itself; a browser that can share files does too.
+function canShare() { return !!(window.FitsMate && FitsMate.share) || !!(navigator.canShare && navigator.share); }
+$('vShare').onclick = async () => {
+  if (!viewPath) return;
+  const name = viewPath.split(/[\\/]/).pop();
+  if (window.FitsMate && FitsMate.share) { FitsMate.share(location.origin + fileUrl(viewPath), name); return; }
+  try {
+    const blob = await (await fetch(fileUrl(viewPath))).blob();
+    const file = new File([blob], name, { type: blob.type || 'image/jpeg' });
+    if (navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: name });
+  } catch (e) { if (e.name !== 'AbortError') $('viewCap').textContent = 'Could not share: ' + e.message; }
+};
+$('vSign').onclick = async () => {
+  const card = $('vCard');
+  if (!card.hidden) { card.hidden = true; return; }
+  $('cMsg').textContent = 'Reading what the archive knows…'; card.hidden = false;
+  try {
+    const r = await api('/api/card?path=' + enc(viewPath));
+    $('cSig').value = r.signature || ''; $('cLines').value = (r.lines || []).join('\n'); $('cMsg').textContent = '';
+  } catch (e) { $('cMsg').textContent = e.message; }
+};
+$('cMake').onclick = async () => {
+  $('cMake').disabled = true; $('cMsg').textContent = 'Making it on the PC…';
+  try {
+    const r = await api('/api/card', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      path: viewPath, signed: $('cSigned').checked, signature: $('cSig').value, info: $('cInfo').checked, lines: $('cLines').value.split('\n') }) });
+    if (r.error) { $('cMsg').textContent = r.error; return; }
+    showPicture(previewUrl(r.path, 2400), r.name, fileUrl(r.path), r.path);
+    loadLibrary();
+  } catch (e) { $('cMsg').textContent = e.message; } finally { $('cMake').disabled = false; }
+};
 $('viewer').onclick = e => { if (e.target.id === 'viewer') $('viewClose').onclick(); };
 $('filter').oninput = render;
 $('clear').onclick = () => { selected.clear(); render(); };

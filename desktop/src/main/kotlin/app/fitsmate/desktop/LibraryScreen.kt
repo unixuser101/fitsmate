@@ -597,7 +597,7 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text((if (open) "▾ " else "▸ ") + t.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text((if (open) "▾ " else "▸ ") + t.name + (app.fitsmate.core.PictureInfo.commonName(t.name)?.let { " · $it" } ?: ""), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.width(8.dp))
                     for (s in t.scopes.distinctBy { it.kind }) ScopeIcon(s.kind, 20.dp, Modifier.padding(end = 4.dp))
                 }

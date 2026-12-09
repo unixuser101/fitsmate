@@ -5,6 +5,15 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Sign a Final and add an info box, share it from the phone (Windows and Android)
+
+The picture viewer on the Star Archive page has **Download**, **Share** and **Sign & info**. Sign & info
+writes your signature and an info box (the object and its friendly name, what it is, telescopes, nights,
+integration, sub length and filter) under the picture. You can edit every line first. The PC saves
+it as a new `_signed_info.jpg` beside the original in the Final folder. Share sends the picture to any
+app on the phone. Objects in the Library now show their friendly name too ("M 45 Pleiades"), and you can
+search by it.
+
 ## Mosaic_M31 folders move into M31 (Windows)
 
 A mosaic named with "mosaic" first (`Mosaic_M31`, `mosaic_M 31`) is now treated like one named with

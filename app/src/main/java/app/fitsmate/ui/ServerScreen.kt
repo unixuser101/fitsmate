@@ -81,11 +81,44 @@ fun ServerScreen(state: UiState, vm: ScopeViewModel) {
                             Toast.makeText(ctx, "Downloading $name to Downloads/FitsMate", Toast.LENGTH_SHORT).show()
                         }.onFailure { Toast.makeText(ctx, "Download failed: ${it.message}", Toast.LENGTH_LONG).show() }
                     }
+                    // Share a picture from the page: the PC's file is fetched (with the pass code) and handed to Android's share sheet.
+                    addJavascriptInterface(PictureSharer(ctx, base, state.serverKey), "FitsMate")
                     loadUrl("$base/")
                     web = this
                 }
             },
             onRelease = { it.destroy() },
         )
+    }
+}
+
+/** `FitsMate.share(url, name)` for the Star Archive page: only files from the PC's own address. */
+private class PictureSharer(private val ctx: Context, private val base: String, private val key: String) {
+    @android.webkit.JavascriptInterface
+    fun share(url: String, name: String) {
+        if (!url.startsWith("$base/")) return
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            runCatching {
+                val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
+                val safe = name.replace(Regex("""[\\/:*?"<>|]"""), "_").ifBlank { "picture.jpg" }
+                val out = java.io.File(dir, safe)
+                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                conn.setRequestProperty("X-FitsMate-Key", key)
+                conn.connectTimeout = 10_000; conn.readTimeout = 60_000
+                try {
+                    if (conn.responseCode != 200) throw java.io.IOException("the PC answered ${conn.responseCode}")
+                    conn.inputStream.use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                } finally { conn.disconnect() }
+                val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "app.fitsmate.files", out)
+                val type = if (safe.endsWith(".png", true)) "image/png" else if (safe.endsWith(".tif", true) || safe.endsWith(".tiff", true)) "image/tiff" else "image/jpeg"
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    this.type = type
+                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                main.post { ctx.startActivity(android.content.Intent.createChooser(send, "Share $safe").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }.onFailure { e -> main.post { Toast.makeText(ctx, "Could not share: ${e.message}", Toast.LENGTH_LONG).show() } }
+        }.start()
     }
 }
