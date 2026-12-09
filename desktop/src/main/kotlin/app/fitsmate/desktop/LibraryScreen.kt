@@ -514,6 +514,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
         if (settings != null || steps.isNotEmpty()) Button(onClick = { showSettings = !showSettings }) { Text(if (showSettings) "Back to the picture" else "Steps & sliders (${steps.size})") }
         if (!confirmDelete) TextButton(onClick = { confirmDelete = true }) { Text("🗑 Delete…", color = MaterialTheme.colorScheme.error) }
     }
+    SasProProgress(state)
     if (showSettings && steps.isNotEmpty()) StepsStrip(state, f, steps, onSaved)
     else settings?.takeIf { showSettings }?.let { text ->
         Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small).padding(8.dp)) {
@@ -823,7 +824,7 @@ fun OutputFolders(state: AppState) {
                     ?: "Not found: the RC Astro workflows skip their BlurX, NoiseX and StarX steps", style = MaterialTheme.typography.bodySmall,
                     color = if (rc != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             }
-            state.sasProWorking?.let { Text("SASpro: $it…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            SasProProgress(state)
         }
         if (state.sasPro == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val found = remember(exe) { findAstroWizard(exe) }
@@ -1105,5 +1106,27 @@ private fun StepCard(state: AppState, f: File, steps: List<SasProWorkflows.Shot>
                 }
             }
         }
+    }
+}
+
+
+/** While SASpro works: what it is doing, a bar of the steps done, and a running clock. Nothing when idle. */
+@Composable
+fun SasProProgress(state: AppState, modifier: Modifier = Modifier) {
+    val what = state.sasProWorking ?: return
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
+    val secs = ((now - state.sasProSince) / 1000).coerceAtLeast(0)
+    val clock = "%d:%02d".format(secs / 60, secs % 60)
+    Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.small).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text("SASpro: $what", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 2)
+            Text("⏱ $clock", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        }
+        if (state.sasProTotal > 0) {
+            androidx.compose.material3.LinearProgressIndicator(progress = { state.sasProDone.toFloat() / state.sasProTotal }, modifier = Modifier.fillMaxWidth())
+            Text("Step ${minOf(state.sasProDone + 1, state.sasProTotal)} of ${state.sasProTotal}", style = MaterialTheme.typography.labelSmall)
+        } else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
     }
 }

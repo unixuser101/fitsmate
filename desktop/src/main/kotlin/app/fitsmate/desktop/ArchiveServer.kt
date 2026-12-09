@@ -282,6 +282,10 @@ class ArchiveServer(private val app: AppState) {
             put("busy", app.busy)
             put("stacking", app.batchRunning)
             put("sasPro", app.sasProWorking ?: JSONObject.NULL)
+            if (app.sasProWorking != null) {
+                put("sasProDone", app.sasProDone); put("sasProTotal", app.sasProTotal)
+                put("sasProSeconds", (System.currentTimeMillis() - app.sasProSince) / 1000)
+            }
             put("filing", filing.get())
             put("filingStatus", filingStatus ?: JSONObject.NULL)
             put("lastFiled", lastFiled ?: JSONObject.NULL)

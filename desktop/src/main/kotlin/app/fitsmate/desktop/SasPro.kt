@@ -478,6 +478,10 @@ object SasProWorkflows {
         /** Where a small picture of the image after each step goes (null: none are kept). */
         var shotDir: File? = null
         val shots = ArrayList<Shot>()
+        /** For a progress bar: how many steps this run has ([total]) and the shots before its first one ([base]). */
+        var total = 0
+        var base = 0
+        var onCount: (Int, Int) -> Unit = { _, _ -> }
         /** False until the stretch has run: pictures of the linear image are auto-stretched to be seen. */
         var stretched = false
 
@@ -488,6 +492,7 @@ object SasProWorkflows {
                 .takeIf { runCatching { dir.mkdirs(); writeThumb(file, it, 640, autoStretch = !stretched) }.isSuccess }
             val k = knobs ?: (step as? Step.Tool)?.takeIf { it.knobs.isNotEmpty() }?.let { t -> JSONArray(t.knobs.map { it.json(t.value(it)) }) }
             shots += Shot(label, how, kind, pic, note, if (k != null) step?.label ?: label else null, k)
+            if (shots.size > base) onCount(minOf(shots.size - base, total), total)
         }
 
         // ---- Re-running from a changed slider: each step's output is kept in [cacheDir], with
@@ -633,7 +638,9 @@ object SasProWorkflows {
      * steps run on the whole image.
      */
     fun run(sas: SasPro, wf: Workflow, input: File, output: File, work: File, log: (String) -> Unit, progress: (String) -> Unit = {}, rc: RcAstro? = null,
-            stepsDir: File? = null, earlier: List<Shot> = emptyList(), cacheDir: File? = null, about: Map<String, String> = emptyMap()): Report {
+            stepsDir: File? = null, earlier: List<Shot> = emptyList(), cacheDir: File? = null, about: Map<String, String> = emptyMap(),
+            /** Steps done and the number of steps, after each step (for a progress bar). */
+            count: (Int, Int) -> Unit = { _, _ -> }): Report {
         val header = input.inputStream().buffered().use { Fits.readHeader(it) }
         val colour = header.naxis >= 3 && header.axis(3) >= 3
         work.mkdirs()
@@ -651,6 +658,10 @@ object SasProWorkflows {
                 }
                 r.shot("Start: ${input.name}", "the finished picture this look starts from", "input", input)
             }
+            r.total = wf.steps.size + (wf.starless?.let { it.size + wf.stars.size + 3 } ?: 0)
+            r.base = r.shots.size
+            r.onCount = count
+            count(0, r.total)
             var current = r.steps(wf.steps, input)
             val extra = ArrayList<File>()
             if (wf.starless != null) {

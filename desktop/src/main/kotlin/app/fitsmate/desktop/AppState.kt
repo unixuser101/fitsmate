@@ -2506,7 +2506,19 @@ class AppState {
     fun chooseSasProAutoWorkflow(id: String) { sasProAutoWorkflow = id; prefs.setProperty("sasProAutoWorkflow", id); savePrefs() }
 
     /** What SASpro is doing now, shown in the Library; null when idle. */
-    var sasProWorking by mutableStateOf<String?>(null)
+    private var sasProNow by mutableStateOf<String?>(null)
+    var sasProWorking: String?
+        get() = sasProNow
+        set(v) {
+            if (v != null && sasProNow == null) { sasProSince = System.currentTimeMillis(); sasProDone = 0; sasProTotal = 0 }
+            sasProNow = v
+        }
+    /** When the SASpro job began, and its steps done out of its steps, for the progress bar and clock. */
+    var sasProSince by mutableStateOf(0L)
+        private set
+    var sasProDone by mutableStateOf(0)
+    var sasProTotal by mutableStateOf(0)
+    val sasProCount: (Int, Int) -> Unit = { d, t -> sasProDone = d; sasProTotal = t }
     private val sasProLock = Mutex()
     private val sasProWork: File get() = File(System.getProperty("java.io.tmpdir"), "FitsMate-SASpro").apply { mkdirs() }
 
@@ -2551,7 +2563,7 @@ class AppState {
                 val log = StringBuilder("SASpro workflow: ${wf.name} (from SASpro's ${wf.basedOn})\nStack: ${stack.path}\nFitsMate build ${BuildInfo.BUILD}\n\n${wf.settings()}\nRun\n")
                 val report = io {
                     SasProWorkflows.run(sas, wf, stack, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
-                        progress = { step -> sasProWorking = "${wf.name}: $step (${stack.name})"; status("SASpro: $step") }, rc = rcAstro,
+                        count = sasProCount, progress = { step -> sasProWorking = "${wf.name}: $step (${stack.name})"; status("SASpro: $step") }, rc = rcAstro,
                         stepsDir = SasProWorkflows.stepsFolder(out), cacheDir = stepCache(out),
                         about = mapOf("profile" to profile.key, "profileWhy" to profile.why, "object" to (objectName ?: "")))
                 }
@@ -2638,7 +2650,7 @@ class AppState {
                     "Re-run after changing $step\n\n${wf.settings()}\nRun\n")
                 val report = io {
                     SasProWorkflows.run(sas, wf, meta.input, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
-                        progress = { st -> sasProWorking = "${wf.name}: $st (${out.name})" }, rc = rcAstro, stepsDir = SasProWorkflows.stepsFolder(out),
+                        count = sasProCount, progress = { st -> sasProWorking = "${wf.name}: $st (${out.name})" }, rc = rcAstro, stepsDir = SasProWorkflows.stepsFolder(out),
                         earlier = if (isLook) SasProWorkflows.readSteps(meta.input) else emptyList(), cacheDir = stepCache(out),
                         about = mapOf("profile" to profile, "profileWhy" to (meta.profileWhy ?: ""), "object" to (meta.objectName ?: "")))
                 }
@@ -2680,7 +2692,7 @@ class AppState {
                 val log = StringBuilder("SASpro look: ${adj.name} (${adj.basedOn})\nPicture: ${src.path}\nFitsMate build ${BuildInfo.BUILD}\n\n${adj.settings()}\nRun\n")
                 val report = io {
                     SasProWorkflows.run(sas, adj, src, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
-                        progress = { step -> sasProWorking = "${adj.name}: $step (${f.name})" }, stepsDir = SasProWorkflows.stepsFolder(out),
+                        count = sasProCount, progress = { step -> sasProWorking = "${adj.name}: $step (${f.name})" }, stepsDir = SasProWorkflows.stepsFolder(out),
                         earlier = SasProWorkflows.readSteps(src), cacheDir = stepCache(out),
                         about = mapOf("profile" to (parent?.profile ?: "other"), "profileWhy" to (parent?.profileWhy ?: ""), "object" to (parent?.objectName ?: "")))
                 }
