@@ -5,6 +5,13 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Mosaics listed under their object (Windows and Android)
+
+The Library no longer shows **Mosaic_M31** (or **M 31_mosaic**) as an object of its own: its subs are
+listed under **M 31** as a separate **S50 mosaic** (or DWARF… mosaic) telescope entry, with its own
+nights to tick and stack. The mosaic folder's stacks and Final pictures show under M 31 too. Your
+folders are not moved; **Build clean archive** or **Check archive** still files them into M 31 for good.
+
 ## Library sections (Windows and Android)
 
 The Library is grouped into sections you open and close with a click: **Messier**, **NGC**, **IC**,
