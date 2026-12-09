@@ -75,7 +75,7 @@ class LibrarySections(val sections: List<String>, val moved: Map<String, String>
                 Regex("^(B|BARNARD)\\s*-?\\d+\\b.*").matches(n) -> "Barnard"
                 Regex("^(ABELL|ARP)\\s*-?\\d+.*").matches(n) -> "Abell"
                 Regex("^(LDN|LBN)\\s*-?\\d+.*").matches(n) -> "LDN / LBN"
-                Regex("^(C|P)/\\d{4}.*|^\\d+P\\b.*|^COMET\\b.*|.*\\bCOMET$").matches(n) -> "Comets"
+                Regex("^(C|P|I)/\\d{4}.*|^\\d+[PI]\\b.*|^COMET\\b.*|.*\\bCOMET$|.*\\bATLAS\\b.*").matches(n) -> "Comets"
                 n.split(' ', '-').first() in PLANETS -> "Solar system"
                 else -> "Other"
             }

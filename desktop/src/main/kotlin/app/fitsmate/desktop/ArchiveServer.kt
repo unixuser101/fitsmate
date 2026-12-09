@@ -243,6 +243,7 @@ class ArchiveServer(private val app: AppState) {
                 val secs = app.librarySections
                 put("sections", JSONArray(secs.order(app.libraryTree.map { it.name })))
                 put("ownSections", JSONArray(secs.sections))
+                put("catalogues", JSONArray(LibrarySections.CATALOGUES))
             }
         }
     }
