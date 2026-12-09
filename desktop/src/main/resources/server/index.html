@@ -64,7 +64,7 @@
     <p><label><input type="checkbox" id="pullStack" checked> Stack each new night when they're filed</label></p>
     <button class="primary" id="pullGo">Pull from the telescope</button>
   </details>
-  <details class="upload">
+  <details class="upload" id="uploadBox">
     <summary>Upload subs from this device</summary>
     <p class="dim" style="font-size:13px">Pick FITS subs (and darks). FitsMate on the PC files them into the archive as Object\Scope\Date\lights. On the FitsMate phone app you can also copy straight from the telescope: select nights, then Copy to Star Archive on PC.</p>
     <p><label>Telescope:
@@ -288,7 +288,7 @@ $('upGo').onclick = async () => {
 };
 
 // In the FitsMate phone app, subs are sent from the telescope screens instead.
-if (/FitsMateApp/.test(navigator.userAgent)) document.querySelector('details.upload').outerHTML =
+if (/FitsMateApp/.test(navigator.userAgent)) $('uploadBox').outerHTML =
   '<p class="dim" style="font-size:13px">To add subs: go back, connect your telescope (or open a phone or USB folder), select nights and choose Star Archive on PC.</p>';
 // FitsMate on the PC can update itself from here: it downloads the new build, restarts, and this page reconnects.
 async function checkUpdate(fresh) {
