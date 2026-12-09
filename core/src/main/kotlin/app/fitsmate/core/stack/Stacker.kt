@@ -293,19 +293,30 @@ class Stacker(private val workDir: File) {
     /**
      * From canvas pixels to a sub's pixels: [pre] to the sub's half-size star coordinates, its lens
      * [distortion] correction there (if any), then [post] to the stored data (the raw mosaic).
+     * In a mosaic straightened for its [lens], [pre] ends in the panel reference's undistorted
+     * frame instead: the lens puts that back where the panel saw it, then [inner] takes it on to
+     * the sub.
      */
-    class Mapping(val pre: Transform, val distortion: Distortion? = null, val post: Transform = Transform.IDENTITY) {
-        val isIdentity: Boolean get() = distortion == null && pre == Transform.IDENTITY && post == Transform.IDENTITY
-        /** How far the distortion can move a point, in [post]'s pixels. */
-        val slack: Double get() = (distortion?.largest ?: 0.0) * post.scale + 1
+    class Mapping(
+        val pre: Transform, val distortion: Distortion? = null, val post: Transform = Transform.IDENTITY,
+        val lens: Lens? = null, val inner: Transform = Transform.IDENTITY,
+    ) {
+        val isIdentity: Boolean get() = distortion == null && lens == null && pre == Transform.IDENTITY && inner == Transform.IDENTITY && post == Transform.IDENTITY
+        /** How far the distortions can move a point, in [post]'s pixels. */
+        val slack: Double get() = ((lens?.largest ?: 0.0) * inner.scale + (distortion?.largest ?: 0.0)) * post.scale + 1
         fun map(x: Double, y: Double, out: DoubleArray) {
-            val px = pre.x(x, y); val py = pre.y(x, y)
+            var px = pre.x(x, y); var py = pre.y(x, y)
+            if (lens != null) {
+                lens.distort(px, py, out)
+                val u = out[0]; val v = out[1]
+                px = inner.x(u, v); py = inner.y(u, v)
+            }
             if (distortion != null) distortion.apply(px, py, out) else { out[0] = px; out[1] = py }
             val u = out[0]; val v = out[1]
             out[0] = post.x(u, v); out[1] = post.y(u, v)
         }
-        /** Where the map sends [x], [y] without the distortion. */
-        fun affineY(x: Double, y: Double): Double = pre.then(post).y(x, y)
+        /** Where the map sends [x], [y] without the distortions. */
+        fun affineY(x: Double, y: Double): Double = pre.then(inner).then(post).y(x, y)
     }
 
     private class Drizzle(val raw: Spill, val w: Int, val h: Int, val toRaw: Mapping, val cfa: IntArray?)
@@ -481,10 +492,42 @@ class Stacker(private val workDir: File) {
             links[b to a] = l.first.inverse() to l.second
         }
         val toGroup = HashMap<Group, Transform>() // main-reference coords -> group-reference coords
-        toGroup[main] = Transform.IDENTITY
-        while (true) {
-            val best = links.entries.filter { (k, _) -> k.first in toGroup && k.second !in toGroup }.maxByOrNull { it.value.second } ?: break
-            toGroup[best.key.second] = toGroup[best.key.first]!!.then(best.value.first)
+        fun spanningTree() {
+            toGroup.clear()
+            toGroup[main] = Transform.IDENTITY
+            while (true) {
+                val best = links.entries.filter { (k, _) -> k.first in toGroup && k.second !in toGroup }.maxByOrNull { it.value.second } ?: break
+                toGroup[best.key.second] = toGroup[best.key.first]!!.then(best.value.first)
+            }
+        }
+        spanningTree()
+        // A mosaic through one lens: straighten the panels with a shared radial distortion fitted
+        // on their overlaps, so the seams line up all along. Panels of one camera and lens only.
+        var lens: Lens? = null
+        val sameLens = toGroup.keys.all { it.ref.w == main.ref.w && it.ref.h == main.ref.h } &&
+            links.values.all { abs(it.first.scale - 1) < 0.03 && !it.first.mirrored }
+        if (options.distortion && toGroup.size >= 2 && sameLens) {
+            val pairs = links.keys.filter { (a, b) -> a in toGroup && b in toGroup && linkable.indexOf(a) < linkable.indexOf(b) }
+            onProgress(Progress("Joining groups", linkable.size, linkable.size))
+            Lens.fit(pairs.map { (a, b) -> Lens.Link(a.ref.stars, b.ref.stars, links[a to b]!!.first) }, main.ref.w, main.ref.h)?.let { fit ->
+                lens = fit.lens
+                for ((i, k) in pairs.withIndex()) {
+                    val n = links[k]!!.second
+                    links[k] = fit.links[i] to n
+                    links[k.second to k.first] = fit.links[i].inverse() to n
+                }
+                spanningTree()
+                log("Mosaic lens distortion corrected: star misfit where panels overlap %.2f → %.2f px (half-size pixels, %d stars), up to %.1f px in the corners.".format(
+                    fit.lens.rmsBefore, fit.lens.rmsAfter, fit.lens.stars, fit.lens.largest))
+            }
+        }
+        // Each sub's transform from its panel reference, for the lens to go between.
+        val memberOf = java.util.IdentityHashMap<Prepared, Transform>()
+        if (lens != null) for (g in groups) for ((p, t) in g.members) memberOf[p] = t
+        /** The map from canvas to sub [p], whose linear part is [t]; [post] on to its stored data. */
+        fun mappingOf(p: Prepared, t: Transform, post: Transform = Transform.IDENTITY): Mapping {
+            val l = lens; val m = memberOf[p]
+            return if (l != null && m != null) Mapping(t.then(m.inverse()), distortions[p], post, l, m) else Mapping(t, distortions[p], post)
         }
         // Canvas at the finest pixel scale among the groups.
         val baseScale = toGroup.values.maxOf { it.scale }.coerceAtLeast(1.0)
@@ -508,9 +551,21 @@ class Stacker(private val workDir: File) {
 
         // Canvas: the union of every frame's footprint.
         fun footprint(p: Prepared, t: Transform): DoubleArray {
-            val inv = t.inverse()
-            val xs = listOf(0.0, p.w - 1.0, 0.0, p.w - 1.0); val ys = listOf(0.0, 0.0, p.h - 1.0, p.h - 1.0)
-            val px = xs.indices.map { inv.x(xs[it], ys[it]) }; val py = xs.indices.map { inv.y(xs[it], ys[it]) }
+            // Corners and edge middles, which a lens bows out.
+            val xs = listOf(0.0, p.w - 1.0, 0.0, p.w - 1.0, (p.w - 1) / 2.0, (p.w - 1) / 2.0, 0.0, p.w - 1.0)
+            val ys = listOf(0.0, 0.0, p.h - 1.0, p.h - 1.0, 0.0, p.h - 1.0, (p.h - 1) / 2.0, (p.h - 1) / 2.0)
+            val l = lens; val m = memberOf[p]
+            val px = DoubleArray(xs.size); val py = DoubleArray(xs.size)
+            if (l != null && m != null) {
+                val mi = m.inverse(); val inv = t.then(mi).inverse(); val o = DoubleArray(2)
+                for (i in xs.indices) {
+                    l.undistort(mi.x(xs[i], ys[i]), mi.y(xs[i], ys[i]), o)
+                    px[i] = inv.x(o[0], o[1]); py[i] = inv.y(o[0], o[1])
+                }
+            } else {
+                val inv = t.inverse()
+                for (i in xs.indices) { px[i] = inv.x(xs[i], ys[i]); py[i] = inv.y(xs[i], ys[i]) }
+            }
             return doubleArrayOf(px.min(), py.min(), px.max(), py.max())
         }
         val baseFps = baseFrames.map { footprint(it.first, it.second) }
@@ -558,7 +613,11 @@ class Stacker(private val workDir: File) {
         val lf = if (drizzle) res else 1
 
         // Reference stars on the canvas (the half-size grid for drizzle), for matching each frame's brightness to the reference.
-        val refStars = ref.stars.take(40).map { ((it.x * canvasScale - ox) / lf) to ((it.y * canvasScale - oy) / lf) }
+        val refStars = ref.stars.take(40).map { s ->
+            val o = doubleArrayOf(s.x, s.y)
+            lens?.undistort(s.x, s.y, o)
+            ((o[0] * canvasScale - ox) / lf) to ((o[1] * canvasScale - oy) / lf)
+        }
         val aperture = 5.0 * canvasScale / lf
         val lw = (cw + lf - 1) / lf; val lh = (chh + lf - 1) / lf
 
@@ -576,16 +635,15 @@ class Stacker(private val workDir: File) {
             val bx1 = (kotlin.math.ceil(fp[2]).toInt() - ox).coerceAtMost(cw - 1); val by1 = (kotlin.math.ceil(fp[3]).toInt() - oy).coerceAtMost(chh - 1)
             val bw = bx1 - bx0 + 1; val bh = by1 - by0 + 1
             val raw = p.spill.read()
-            val dist = distortions[p]
             val half = if (p.bayer != null) debayerRaw(raw[0], p.dw, p.dh, p.bayer) else raw
             // The planes brightness is matched on, and on what grid: the canvas, or half-size for drizzle.
             val mx0 = bx0 / lf; val my0 = by0 / lf; val mw = minOf(lw - mx0, (bw + lf - 1) / lf + 1); val mh = minOf(lh - my0, (bh + lf - 1) / lf + 1)
             val warped: List<FloatArray> = when {
-                drizzle -> { val tl = Mapping(Transform.scaling(lf.toDouble()).then(t), dist); half.map { warp(it, p.w, p.h, tl, mx0 + ox / lf, my0 + oy / lf, mw, mh) } }
-                resolution == Resolution.HALF || p.bayer == null && p.dw == p.w -> half.map { warp(it, p.w, p.h, Mapping(t, dist), bx0 + ox, by0 + oy, bw, bh) }
+                drizzle -> { val tl = mappingOf(p, Transform.scaling(lf.toDouble()).then(t)); half.map { warp(it, p.w, p.h, tl, mx0 + ox / lf, my0 + oy / lf, mw, mh) } }
+                resolution == Resolution.HALF || p.bayer == null && p.dw == p.w -> half.map { warp(it, p.w, p.h, mappingOf(p, t), bx0 + ox, by0 + oy, bw, bh) }
                 else -> {
                     val full = if (p.bayer != null) debayerFull(raw[0], p.dw, p.dh, p.bayer) else raw
-                    val td = Mapping(t, dist, toRaw(p))
+                    val td = mappingOf(p, t, toRaw(p))
                     full.map { warp(it, p.dw, p.dh, td, bx0 + ox, by0 + oy, bw, bh) }
                 }
             }
@@ -617,7 +675,7 @@ class Stacker(private val workDir: File) {
             if (drizzle) {
                 // The raw sub stays where it is; the combine samples it.
                 val cfa = p.bayer?.let { b -> IntArray(4) { k -> when (b[k]) { 'R' -> 0; 'G' -> 1; else -> 2 } } }
-                val fromCanvas = Mapping(Transform(1.0, 0.0, 0.0, 1.0, ox.toDouble(), oy.toDouble()).then(t), dist, toRaw(p))
+                val fromCanvas = mappingOf(p, Transform(1.0, 0.0, 0.0, 1.0, ox.toDouble(), oy.toDouble()).then(t), toRaw(p))
                 return Aligned(Placed(p.spill, bx0, by0, bw, bh, Drizzle(p.spill, p.dw, p.dh, fromCanvas, cfa)), nm)
             }
             p.spill.release()

@@ -299,3 +299,137 @@ class Distortion private constructor(
         }
     }
 }
+
+/**
+ * Radial lens distortion shared by every panel of a mosaic: all panels go through the same lens,
+ * so one model about the frame centre straightens them all. A point seen at frame position p (r
+ * from the centre, in half-frame units) is really at p (1 + k1 r² + k2 r⁴). Within a panel the subs
+ * barely move, so the distortion cancels; across an overlap a star sits on opposite sides of two
+ * panels' lenses, and a rotation, scale and shift alone leave it doubled at the seam.
+ */
+class Lens private constructor(
+    private val cx: Double, private val cy: Double, private val s: Double,
+    val k1: Double, val k2: Double,
+    /** Star misfit in the overlaps, in pixels, before and after the correction. */
+    val rmsBefore: Double, val rmsAfter: Double, val stars: Int,
+    /** Largest correction in the frame (its corners), in pixels. */
+    val largest: Double,
+) {
+    /** Where the frame position [x], [y] really is, without the lens. */
+    fun undistort(x: Double, y: Double, out: DoubleArray) {
+        val u = (x - cx) / s; val v = (y - cy) / s
+        val r2 = u * u + v * v
+        val f = 1 + r2 * (k1 + k2 * r2)
+        out[0] = cx + (x - cx) * f; out[1] = cy + (y - cy) * f
+    }
+
+    /** Where the lens shows a point that really is at [x], [y]: [undistort] run backwards. */
+    fun distort(x: Double, y: Double, out: DoubleArray) {
+        val u = (x - cx) / s; val v = (y - cy) / s
+        val ideal = sqrt(u * u + v * v)
+        // Solve r (1 + k1 r² + k2 r⁴) = ideal by Newton's method.
+        var r = ideal
+        repeat(6) {
+            val r2 = r * r
+            val g = r * (1 + r2 * (k1 + k2 * r2)) - ideal
+            val dg = 1 + r2 * (3 * k1 + 5 * k2 * r2)
+            if (dg > 0.1) r -= g / dg
+        }
+        val f = if (ideal > 1e-12) r / ideal else 1.0
+        out[0] = cx + (x - cx) * f; out[1] = cy + (y - cy) * f
+    }
+
+    /** A link between two panels: their reference stars and the transform from [a]'s frame to [b]'s. */
+    class Link(val a: List<Star>, val b: List<Star>, val t: Transform)
+
+    /** The lens, and each link's transform redone without it (from [a]'s undistorted frame to [b]'s). */
+    class Fit(val lens: Lens, val links: List<Transform>)
+
+    companion object {
+        /** The fewest overlap stars to fit on. */
+        const val MIN_STARS = 20
+
+        /**
+         * Fits the lens of [w]×[h] frames from the stars two linked panels share. Null when the
+         * overlaps hold too few stars, or the fit doesn't clearly straighten the seams.
+         */
+        fun fit(links: List<Link>, w: Int, h: Int, tolerancePx: Double = 4.0): Fit? {
+            // Matched pairs per link: each star nearest to where the link puts it, both ways.
+            var pairs: List<List<Pair<Star, Star>>> = links.map { l ->
+                l.a.mapNotNull { a ->
+                    val px = l.t.x(a.x, a.y); val py = l.t.y(a.x, a.y)
+                    val b = l.b.minByOrNull { hypot(it.x - px, it.y - py) } ?: return@mapNotNull null
+                    if (hypot(b.x - px, b.y - py) < tolerancePx) a to b else null
+                }.distinctBy { it.second }
+            }
+            if (pairs.sumOf { it.size } < MIN_STARS) return null
+            val cx = w / 2.0; val cy = h / 2.0; val s = maxOf(w, h) / 2.0
+
+            fun lensOf(k1: Double, k2: Double) = Lens(cx, cy, s, k1, k2, 0.0, 0.0, 0, 0.0)
+            /** Residuals of every pair once undistorted and each link refitted; and the refitted links. */
+            fun residuals(k1: Double, k2: Double): Pair<DoubleArray, List<Transform>> {
+                val lens = lensOf(k1, k2)
+                val o = DoubleArray(2)
+                fun und(p: Star): Star { lens.undistort(p.x, p.y, o); return Star(o[0], o[1], p.flux) }
+                val res = ArrayList<Double>()
+                val ts = pairs.mapIndexed { i, ps ->
+                    val u = ps.map { (a, b) -> und(a) to und(b) }
+                    val t = (if (u.size >= 3) Transform.fit(u) else null) ?: links[i].t
+                    for ((a, b) in u) { res += t.x(a.x, a.y) - b.x; res += t.y(a.x, a.y) - b.y }
+                    t
+                }
+                return res.toDoubleArray() to ts
+            }
+            fun rms(r: DoubleArray) = sqrt(r.sumOf { it * it } / (r.size / 2).coerceAtLeast(1))
+
+            var k = doubleArrayOf(0.0, 0.0)
+            val withK2 = pairs.sumOf { it.size } >= 60
+            repeat(2) { pass ->
+                val start = residuals(0.0, 0.0).first
+                k = doubleArrayOf(0.0, 0.0)
+                // Gauss-Newton on k1 (and k2), each link's transform refitted at every step.
+                val np = if (withK2) 2 else 1
+                var lambda = 1e-3
+                var cur = start; var curRms = rms(cur)
+                for (iter in 0 until 30) {
+                    val h = 1e-4
+                    val jac = Array(np) { j -> val kk = k.copyOf(); kk[j] += h; val r = residuals(kk[0], kk[1]).first; DoubleArray(r.size) { (r[it] - cur[it]) / h } }
+                    val a = Array(np) { i -> DoubleArray(np) { j -> jac[i].indices.sumOf { jac[i][it] * jac[j][it] } } }
+                    val g = DoubleArray(np) { i -> jac[i].indices.sumOf { jac[i][it] * cur[it] } }
+                    val step = if (np == 1) doubleArrayOf(-g[0] / (a[0][0] * (1 + lambda)))
+                    else {
+                        val a00 = a[0][0] * (1 + lambda); val a11 = a[1][1] * (1 + lambda); val det = a00 * a11 - a[0][1] * a[1][0]
+                        if (abs(det) < 1e-300) break
+                        doubleArrayOf(-(a11 * g[0] - a[0][1] * g[1]) / det, -(a00 * g[1] - a[1][0] * g[0]) / det)
+                    }
+                    if (step.any { !it.isFinite() }) break
+                    val next = doubleArrayOf(k[0] + step[0], k[1] + (if (np == 2) step[1] else 0.0))
+                    val r = residuals(next[0], next[1]).first
+                    if (rms(r) < curRms) {
+                        k = next; cur = r; val gain = curRms - rms(r); curRms = rms(r); lambda /= 3
+                        if (gain < 1e-5) break
+                    } else { lambda *= 10; if (lambda > 1e6) break }
+                }
+                if (pass == 1) return@repeat
+                // Drop mismatched pairs (beyond 3× the fit's spread) and fit once more.
+                val cut = maxOf(3 * curRms, 0.5)
+                var idx = 0
+                val kept = pairs.map { ps -> ps.filter { val d = hypot(cur[idx], cur[idx + 1]); idx += 2; d <= cut } }
+                if (kept.sumOf { it.size } < MIN_STARS) return null
+                pairs = kept
+            }
+            val (r, ts) = residuals(k[0], k[1])
+            val after = rms(r)
+            val before = rms(residuals(0.0, 0.0).first)
+            val probe = lensOf(k[0], k[1])
+            val o = DoubleArray(2)
+            var largest = 0.0
+            for ((x, y) in listOf(0.0 to 0.0, w - 1.0 to 0.0, 0.0 to h - 1.0, w - 1.0 to h - 1.0)) {
+                probe.undistort(x, y, o); largest = maxOf(largest, hypot(o[0] - x, o[1] - y))
+            }
+            // Worth it, and sane: a clear gain on a visible misfit, and no more than a few percent at the corners.
+            if (before < 0.15 || after >= 0.75 * before || largest > 0.05 * s) return null
+            return Fit(Lens(cx, cy, s, k[0], k[1], before, after, pairs.sumOf { it.size }, largest), ts)
+        }
+    }
+}

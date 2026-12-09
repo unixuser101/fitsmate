@@ -5,6 +5,16 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Straight mosaic seams through a lens (Windows and Android)
+
+- **Mosaic panels are now straightened for the lens** before they are joined. Every panel goes
+  through the same lens, so one radial distortion model is fitted on the stars the panels share,
+  and each panel is corrected with it. Without it, a star in an overlap sits near the edge of two
+  panels, pushed out opposite ways, and comes out doubled at the seam.
+- In a test with 4.3 px of barrel distortion in the corners, the star misfit across the overlaps went
+  from 0.62 to 0.10 px, and the residual at the seams from 74.6 to 21.9. The stacking log shows the
+  line "Mosaic lens distortion corrected".
+
 ## Planetary stacking (Windows)
 
 - **Lucky imaging of the Moon, Sun and planets**, as AutoStakkert and Siril do: open a folder with a
