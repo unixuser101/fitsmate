@@ -72,9 +72,12 @@ class ArchiveServerClient(address: String, private val key: String) {
 
     fun delete(path: String) { open("/api/upload?path=" + q(path), "DELETE").apply { responseCode; disconnect() } }
 
-    /** Asks the PC to file the uploads into the archive (it runs on the PC in the background). */
-    fun fileUploads() {
-        val c = open("/api/ingest", "POST")
+    /**
+     * Asks the PC to file the uploads into the archive (it runs on the PC in the background), and
+     * with [stack] to stack the nights that came in; null leaves that to the PC's setting.
+     */
+    fun fileUploads(stack: Boolean? = null) {
+        val c = open("/api/ingest" + (stack?.let { "?stack=" + (if (it) "1" else "0") } ?: ""), "POST")
         try { if (c.responseCode !in setOf(202, 409)) c.fail() } finally { c.disconnect() }
     }
 
@@ -82,6 +85,8 @@ class ArchiveServerClient(address: String, private val key: String) {
 
     companion object {
         const val DEFAULT_PORT = 8642
+        /** Inbox folder for the phone's own stacks (Phone stacks/Object/file), which the PC files into each object's Stacked folder. */
+        const val PHONE_STACKS = "Phone stacks"
 
         /** `192.168.1.20` → `http://192.168.1.20:8642`; keeps a scheme and port the user typed. */
         fun normalise(address: String): String {

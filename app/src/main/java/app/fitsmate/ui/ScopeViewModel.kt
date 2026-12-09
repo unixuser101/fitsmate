@@ -83,6 +83,8 @@ data class StackState(
     /** The live view while stacking: the sub being prepared, then the stack as it grows. */
     val live: android.graphics.Bitmap? = null,
     val liveCaption: String? = null,
+    /** Sending the subs and this stack to the PC for its full stack: how it is going, or how it went. */
+    val sentToPc: String? = null,
 )
 
 data class CopyState(
@@ -729,6 +731,49 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         val source = app.fitsmate.core.FolderScheme.clean(repo.brand)
         prefs.edit().putString("destKind", "server").apply()
         transfer("Star Archive on PC", move, after = { r -> if (r.copied + r.skipped > 0) withContext(Dispatchers.IO) { s.fileUploads() } }) { ServerDestination(s, source) }
+    }
+
+    /**
+     * Field to home: sends this stack's subs (with their darks) and the phone's own stack to the PC,
+     * which files them into the Star Archive and makes the full stack. The phone's stack goes into
+     * the object's Stacked folder as `…_phone…`, beside the PC's.
+     */
+    fun sendStackToServer(session: Session) {
+        val s = server() ?: run { _state.update { it.copy(error = "Set up the Star Archive server first: on the first screen, under Star Archive on PC.") }; return }
+        fun say(msg: String) = _state.update { it.copy(stack = it.stack.copy(sentToPc = msg)) }
+        viewModelScope.launch {
+            try {
+                say("Sending the phone's stack to the PC…")
+                val dir = File(getApplication<Application>().cacheDir, "tosend").apply { deleteRecursively(); mkdirs() }
+                val files = ArrayList<File>()
+                writeStack(session) { name, _, body -> File(dir, name).also { f -> f.outputStream().buffered().use(body); files += f } }
+                val target = app.fitsmate.core.FolderScheme.clean(session.title)
+                withContext(Dispatchers.IO) {
+                    for (f in files) {
+                        // FitsMate_M 31_120x_winsorized_v2.fits -> FitsMate_M 31_120x_winsorized_phone_v2.fits
+                        val tag = app.fitsmate.core.stack.Stacker.VERSION_TAG
+                        val base = f.name.substringBeforeLast('.')
+                        val named = (if (base.endsWith(tag)) base.removeSuffix(tag) + "_phone" + tag else base + "_phone") + "." + f.name.substringAfterLast('.')
+                        f.inputStream().use { s.upload("${ArchiveServerClient.PHONE_STACKS}/$target/$named", f.length(), it) {} }
+                    }
+                }
+                // The subs (left-out ones stay behind) and their darks.
+                val sessions = stackSessions(session)
+                val darks = sessions.mapNotNull { x -> matchDark(x)?.let { x.path to listOf(it.dark) } }.toMap()
+                val lights = sessions.flatMap { stackFrames(it) }.map { it.path }.toSet()
+                val darkPaths = darks.values.flatten().map { it.path }.toSet()
+                val plan = CopyPlan(CopyPlan.of(sessions, includeThumbnails = false, darks = darks).items.filter { it.entry.path in lights || it.entry.path in darkPaths })
+                val source = app.fitsmate.core.FolderScheme.clean(repo.brand)
+                val r = repo.copy(plan, { ServerDestination(s, source) }, emptySet()) { p -> say("Sending subs to the PC: ${p.filesDone} of ${p.filesTotal}…") }
+                withContext(Dispatchers.IO) { s.fileUploads(stack = true) }
+                say("Sent the stack and ${r.copied + r.skipped} subs" + (if (r.failed.isNotEmpty()) " (${r.failed.size} failed)" else "") +
+                    ". The PC is filing and stacking them: follow it under Star Archive on PC.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Sending to the PC stopped: ${e.message}. Send again to carry on; what arrived is skipped.")
+            }
+        }
     }
 
     fun cancelCopy() {

@@ -2,6 +2,9 @@ package app.fitsmate.desktop
 
 import app.fitsmate.core.ArchivePlan
 import app.fitsmate.core.DarkMatcher
+import app.fitsmate.core.STACKED_FOLDER
+import app.fitsmate.core.STACKS_FOLDER_NAMES
+import app.fitsmate.core.sky.DeepSky
 import app.fitsmate.core.FtpScopeClient
 import app.fitsmate.core.ScopeClient
 import app.fitsmate.core.ScopePull
@@ -468,7 +471,8 @@ class ArchiveServer(private val app: AppState) {
         val filedLog = File(inbox, FILED_LIST)
         // Each top folder is one source (the phone names it after the telescope), scanned on its own
         // so a Seestar's MyWorks layout is recognised under it.
-        for (source in inbox.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("_") && !it.name.startsWith(".") }) {
+        val phoneStacks = filePhoneStacks(inbox, archive, existing)
+        for (source in inbox.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("_") && !it.name.startsWith(".") && it.name != PHONE_STACKS }) {
             val sessions = SessionScanner(client).scan("/" + source.name)
             val brandKind = ScopeIdentity.kindOf(source.name)
             val plan = ArchivePlan.plan(sessions, aliases, existing) { s ->
@@ -507,10 +511,35 @@ class ArchiveServer(private val app: AppState) {
         val left = inbox.walkTopDown().count { it.isFile && it.name != FILED_LIST }
         return buildString {
             if (moved + already == 0) append("No new subs to file.") else append("Filed ${moved + already} subs and darks into ${objects.joinToString()}.")
+            if (phoneStacks > 0) append(" The phone's stack is in the object's Stacked folder.")
             if (already > 0) append(" $already were already in the archive.")
             if (failed > 0) append(" $failed could not be moved.")
             if (left > 0) append(" $left other files (stacks, pictures) stay in ${inbox.path}.")
         }
+    }
+
+    /**
+     * Moves the phone's own stacks (inbox `Phone stacks\Object\…`) into each object's Stacked
+     * folder in the archive, joining an existing object folder of the same object. Returns how many.
+     */
+    private fun filePhoneStacks(inbox: File, archive: File, existing: List<String>): Int {
+        val root = File(inbox, PHONE_STACKS).takeIf { it.isDirectory } ?: return 0
+        fun key(n: String) = n.uppercase().replace(Regex("[^A-Z0-9]"), "")
+        var n = 0
+        for (dir in root.listFiles().orEmpty().filter { it.isDirectory }) {
+            val obj = DeepSky.find(dir.name)
+            val folder = existing.firstOrNull { key(it) == key(dir.name) }
+                ?: obj?.let { o -> existing.firstOrNull { DeepSky.find(it)?.id == o.id } }
+                ?: obj?.name ?: dir.name
+            val objectDir = File(archive, FolderScheme.clean(folder))
+            val stacked = objectDir.listFiles().orEmpty().firstOrNull { it.isDirectory && it.name.trim().lowercase() in STACKS_FOLDER_NAMES }
+                ?: File(objectDir, STACKED_FOLDER)
+            for (f in dir.listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".part") }) {
+                stacked.mkdirs()
+                runCatching { Files.move(f.toPath(), File(stacked, f.name).toPath(), StandardCopyOption.REPLACE_EXISTING); n++ }
+            }
+        }
+        return n
     }
 
     // ---- Helpers ----
@@ -570,6 +599,8 @@ try {
         const val INBOX_NAME = "FitsMate Incoming"
         const val COOKIE = "fitsmate_key"
         private const val FILED_LIST = ".filed.tsv"
+        /** Where the phone puts its own stacks in the inbox (as ArchiveServerClient.PHONE_STACKS). */
+        const val PHONE_STACKS = "Phone stacks"
 
         /** Eight letters and digits, without ones that look alike. */
         fun newKey(): String {

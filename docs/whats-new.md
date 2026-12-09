@@ -5,6 +5,15 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Send the phone's stack to the PC for full processing (Android and Windows)
+
+- After stacking on the phone, **Send subs and stack to PC for full processing** sends the stack's
+  subs (with their darks, without the subs you left out) and the phone's stack to FitsMate on the PC.
+  The PC files the subs into the Star Archive and makes the full stack; the phone's stack goes into
+  the object's Stacked folder as `…_phone_v2.fits`, beside it.
+- In the field, back the subs up to a phone or USB folder and stack from there; at home, open that
+  folder and send it.
+
 ## The PC stacks what the phone sends (Windows)
 
 - **Subs sent from the phone are stacked by themselves** once the PC has filed them into the archive:
