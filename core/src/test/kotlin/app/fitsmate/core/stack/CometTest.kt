@@ -94,7 +94,7 @@ class CometTest {
         val dir = Files.createTempDirectory("comet").toFile()
         val speed = 0.9
         val log = ArrayList<String>()
-        val plain = Stacker(dir).stack(inputs(20, speed), Stacker.Options())
+        val plain = Stacker(dir).stack(inputs(20, speed), Stacker.Options(resolution = Resolution.HALF))
         val r = Stacker(dir).stack(inputs(20, speed), Stacker.Options(comet = true), log = { log += it })
         log.filter { it.startsWith("Comet") }.forEach(::println)
         val c = assertNotNull(r.comet)

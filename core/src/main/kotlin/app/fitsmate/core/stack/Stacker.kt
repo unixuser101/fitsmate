@@ -18,8 +18,9 @@ import kotlin.math.floor
 import kotlin.math.sqrt
 
 /**
- * Stacks light frames: dark subtraction, flat-field division, superpixel debayer, star alignment, additive-with-
- * scaling normalisation, noise weighting and pixel rejection. Frames are spilled to [workDir]
+ * Stacks light frames: dark subtraction, flat-field division, debayering (full resolution, half
+ * size, or Bayer drizzle), star alignment, additive-with-scaling normalisation, noise weighting and
+ * pixel rejection. Frames are spilled to [workDir]
  * so memory stays at a few frames regardless of how many are stacked.
  */
 class Stacker(private val workDir: File) {
@@ -64,6 +65,10 @@ class Stacker(private val workDir: File) {
         val threads: Int = 0,
         /** Bytes of subs kept in memory between passes (the rest go to [workDir]); null: [SpillStore.defaultBudget]. */
         val memoryBudget: Long? = null,
+        /** How finely colour subs are debayered and stacked. */
+        val resolution: Resolution = Resolution.AUTO,
+        /** Most disk space the aligned subs may take in [workDir] at full resolution before AUTO drops to half; null: half the free space, up to 50 GB. */
+        val diskBudget: Long? = null,
     )
 
     /**
@@ -192,10 +197,28 @@ class Stacker(private val workDir: File) {
         })
     }
 
-    private class Prepared(val index: Int, val name: String, val spill: Spill, val w: Int, val h: Int, val stars: List<FrameAnalyzer.Star>, val header: FitsHeader, val noise: Double)
+    /**
+     * A calibrated sub between passes. [w]×[h] is its half-size (superpixel) frame, where its
+     * [stars] were found and aligned; [spill] holds the calibrated data itself, [dw]×[dh] (the raw
+     * Bayer mosaic for a colour camera, so it can be debayered any way in pass 2).
+     */
+    private class Prepared(
+        val index: Int, val name: String, val spill: Spill, val w: Int, val h: Int, val stars: List<FrameAnalyzer.Star>, val header: FitsHeader, val noise: Double,
+        val dw: Int = w, val dh: Int = h, val bayer: String? = null,
+    )
 
-    /** An aligned frame's footprint on the canvas; its file holds only that box. */
-    private class Placed(val spill: Spill, val x0: Int, val y0: Int, val w: Int, val h: Int)
+    /**
+     * An aligned frame's footprint on the canvas; its file holds only that box. A drizzled frame
+     * holds no aligned copy: [drizzle] samples its raw data straight onto the canvas.
+     */
+    private class Placed(val spill: Spill, val x0: Int, val y0: Int, val w: Int, val h: Int, val drizzle: Drizzle? = null)
+
+    /** A raw sub for Bayer drizzle: [toRaw] maps canvas pixels to raw pixels; [cfa] gives each raw pixel's colour. */
+    /** From a sub's half-size (star) coordinates to its stored data: the raw mosaic is twice as fine, its 2×2 cell centred on the half-size pixel. */
+    private fun toRaw(p: Prepared): Transform =
+        if (p.dw == p.w && p.dh == p.h) Transform.IDENTITY else Transform(p.dw.toDouble() / p.w, 0.0, 0.0, p.dh.toDouble() / p.h, 0.5, 0.5)
+
+    private class Drizzle(val raw: Spill, val w: Int, val h: Int, val toRaw: Transform, val cfa: IntArray?)
 
     private class Group(val ref: Prepared) {
         val members = ArrayList<Pair<Prepared, Transform>>()
@@ -289,8 +312,9 @@ class Stacker(private val workDir: File) {
                         runCatching { onPreview(LivePreview.of(planes, fw, fh, "Sub ${idx + 1} of ${frames.size}: ${f.name}", 0, frames.size)) }
                     }
                 }
-                val spill = Spill.create(store, "raw_$idx", planes)
-                val p = Prepared(idx, f.name, spill, fw, fh, stars, im.header, diffNoise(lum, fw, fh))
+                // Keep the calibrated data as it is (the Bayer mosaic, for colour), to debayer once the resolution is chosen.
+                val spill = Spill.create(store, "raw_$idx", im.planes)
+                val p = Prepared(idx, f.name, spill, fw, fh, stars, im.header, diffNoise(lum, fw, fh), im.width, im.height, im.bayer)
                 notes += "${f.name}: ${im.width}×${im.height}${if (im.bayer != null) " ${im.bayer}" else ""}, " + (if (d != null && darkOk) "dark subtracted, " else "") + (if (b != null) "bias subtracted, " else "") + (if (flatOk) "flat applied, " else "") + "${stars.size} stars, noise %.1f".format(p.noise)
                 Calibrated(p, planes.size, null, notes.joinToString("\n"))
             } catch (e: InterruptedException) {
@@ -353,23 +377,23 @@ class Stacker(private val workDir: File) {
             toGroup[best.key.second] = toGroup[best.key.first]!!.then(best.value.first)
         }
         // Canvas at the finest pixel scale among the groups.
-        val canvasScale = toGroup.values.maxOf { it.scale }.coerceAtLeast(1.0)
-        val canvasToMain = Transform.scaling(1 / canvasScale)
+        val baseScale = toGroup.values.maxOf { it.scale }.coerceAtLeast(1.0)
         val scopes = toGroup.values.map { (if (it.mirrored) "m" else "") + "%.2f".format(it.scale) }.distinct().size
-        val placedFrames = ArrayList<Pair<Prepared, Transform>>()
+        // Transforms from the half-size canvas to each frame's half-size (star) coordinates.
+        val baseFrames = ArrayList<Pair<Prepared, Transform>>()
         for (g in groups) {
             val base = toGroup[g]
             if (base == null) {
                 for ((p, _) in g.members) { skipped += "${p.name} (could not align)"; p.spill.release() }
                 continue
             }
-            for ((p, t) in g.members) placedFrames += p to canvasToMain.then(base).then(t)
+            for ((p, t) in g.members) baseFrames += p to Transform.scaling(1 / baseScale).then(base).then(t)
         }
-        log("Linked ${toGroup.size} of ${groups.size} group(s), $scopes pixel scale(s). ${placedFrames.size} subs placed" + (if (placedFrames.size < prepared.size) ", ${prepared.size - placedFrames.size} could not be aligned" else "") + ".")
-        if (placedFrames.size < 2) throw IOException("Not enough frames could be aligned (${placedFrames.size}). " + skipped.joinToString("; "))
+        log("Linked ${toGroup.size} of ${groups.size} group(s), $scopes pixel scale(s). ${baseFrames.size} subs placed" + (if (baseFrames.size < prepared.size) ", ${prepared.size - baseFrames.size} could not be aligned" else "") + ".")
+        if (baseFrames.size < 2) throw IOException("Not enough frames could be aligned (${baseFrames.size}). " + skipped.joinToString("; "))
         // Reference first, so the others can be matched to its star brightness.
         val ref = main.ref
-        placedFrames.sortWith(compareBy<Pair<Prepared, Transform>> { it.first !== ref }.thenBy { it.first.index })
+        baseFrames.sortWith(compareBy<Pair<Prepared, Transform>> { it.first !== ref }.thenBy { it.first.index })
         val linkedGroups = groups.count { it in toGroup }
 
         // Canvas: the union of every frame's footprint.
@@ -379,23 +403,61 @@ class Stacker(private val workDir: File) {
             val px = xs.indices.map { inv.x(xs[it], ys[it]) }; val py = xs.indices.map { inv.y(xs[it], ys[it]) }
             return doubleArrayOf(px.min(), py.min(), px.max(), py.max())
         }
+        val baseFps = baseFrames.map { footprint(it.first, it.second) }
+        val bw0 = kotlin.math.ceil(baseFps.maxOf { it[2] }).toInt() - floor(baseFps.minOf { it[0] }).toInt() + 1
+        val bh0 = kotlin.math.ceil(baseFps.maxOf { it[3] }).toInt() - floor(baseFps.minOf { it[1] }).toInt() + 1
+        if (bw0.toLong() * bh0 > options.maxCanvasPixels) throw IOException("The frames spread over ${bw0}×${bh0} pixels, which is too big to stack on the phone. Stack fewer panels or telescopes at a time.")
+
+        // Resolution: output pixels per half-size pixel. A colour camera's raw mosaic has twice the
+        // half-size resolution; drizzle doubles that again.
+        val colour = ref.bayer != null
+        val wanted = when {
+            options.average -> Resolution.HALF
+            // Comet tracking is tuned for half-size pixels.
+            options.comet -> Resolution.HALF.also { if (options.resolution != Resolution.HALF && colour) log("Comet mode stacks at half size.") }
+            else -> options.resolution
+        }
+        fun resOf(r: Resolution) = when (r) { Resolution.HALF -> 1; Resolution.FULL, Resolution.AUTO -> if (colour) 2 else 1; Resolution.DRIZZLE -> if (colour) 4 else 2 }
+        val diskBudget = options.diskBudget ?: minOf(workDir.usableSpace / 2, 50_000_000_000L)
+        val memBudget = options.memoryBudget ?: SpillStore.defaultBudget()
+        var resolution = if (wanted == Resolution.AUTO) Resolution.FULL else wanted
+        while (resolution != Resolution.HALF) {
+            val r = resOf(resolution)
+            val pixels = bw0.toLong() * bh0 * r * r
+            // Drizzle keeps no aligned copies; the others keep one per sub.
+            val aligned = if (resolution == Resolution.DRIZZLE) 0L else baseFps.sumOf { ((it[2] - it[0] + 2) * (it[3] - it[1] + 2)).toLong() } * r * r * channels * 4
+            val why = when {
+                pixels > options.maxCanvasPixels -> "the canvas would be ${bw0 * r}×${bh0 * r} pixels"
+                aligned > memBudget + diskBudget -> "the aligned subs would need %.1f GB".format(aligned / 1e9)
+                else -> null
+            } ?: break
+            val lower = if (resolution == Resolution.DRIZZLE) Resolution.FULL else Resolution.HALF
+            log("${resolution.label} left out: $why. Using ${lower.label} instead.")
+            resolution = lower
+        }
+        val res = resOf(resolution)
+        val canvasScale = baseScale * res
+        val placedFrames = baseFrames.map { (p, t) -> p to Transform.scaling(1.0 / res).then(t) }
         val fps = placedFrames.map { footprint(it.first, it.second) }
         val ox = floor(fps.minOf { it[0] }).toInt(); val oy = floor(fps.minOf { it[1] }).toInt()
         val cw = kotlin.math.ceil(fps.maxOf { it[2] }).toInt() - ox + 1
         val chh = kotlin.math.ceil(fps.maxOf { it[3] }).toInt() - oy + 1
-        log("Canvas ${cw}×${chh} pixels, scale %.2f.".format(canvasScale))
-        if (cw.toLong() * chh > options.maxCanvasPixels) throw IOException("The frames spread over ${cw}×${chh} pixels, which is too big to stack on the phone. Stack fewer panels or telescopes at a time.")
+        log("Resolution: ${resolution.label}. Canvas ${cw}×${chh} pixels, scale %.2f.".format(canvasScale))
+        val drizzle = resolution == Resolution.DRIZZLE
+        // Drizzle matches brightness on a half-size copy of each sub ([lf] canvas pixels to one of its pixels).
+        val lf = if (drizzle) res else 1
 
-        // Reference stars on the canvas, for matching each frame's brightness to the reference.
-        val refStars = ref.stars.take(40).map { (it.x * canvasScale - ox) to (it.y * canvasScale - oy) }
-        val aperture = 5.0 * canvasScale
+        // Reference stars on the canvas (the half-size grid for drizzle), for matching each frame's brightness to the reference.
+        val refStars = ref.stars.take(40).map { ((it.x * canvasScale - ox) / lf) to ((it.y * canvasScale - oy) / lf) }
+        val aperture = 5.0 * canvasScale / lf
+        val lw = (cw + lf - 1) / lf; val lh = (chh + lf - 1) / lf
 
-        // Pass 2: warp onto the canvas, normalise, weight. The reference goes first, as every other
-        // sub is matched to its brightness; the rest are done several at a time.
+        // Pass 2: debayer, warp onto the canvas, normalise, weight. The reference goes first, as every
+        // other sub is matched to its brightness; the rest are done several at a time.
         class Aligned(val placed: Placed, val norm: Array<DoubleArray>)
         var refLoc: List<Pair<Double, Double>> = emptyList()
         var refFlux: List<DoubleArray> = emptyList()
-        val live = if (onPreview != null) LiveStack(cw, chh, channels) else null
+        val live = if (onPreview != null) LiveStack(lw, lh, channels) else null
         val alignedCount = java.util.concurrent.atomic.AtomicInteger()
         fun align(idx: Int, p: Prepared, t: Transform): Aligned {
             onProgress(Progress("Aligning and matching brightness", alignedCount.getAndIncrement(), placedFrames.size, item = p.name))
@@ -403,11 +465,23 @@ class Stacker(private val workDir: File) {
             val bx0 = (floor(fp[0]).toInt() - ox).coerceAtLeast(0); val by0 = (floor(fp[1]).toInt() - oy).coerceAtLeast(0)
             val bx1 = (kotlin.math.ceil(fp[2]).toInt() - ox).coerceAtMost(cw - 1); val by1 = (kotlin.math.ceil(fp[3]).toInt() - oy).coerceAtMost(chh - 1)
             val bw = bx1 - bx0 + 1; val bh = by1 - by0 + 1
-            val src = p.spill.read()
-            val warped = src.map { warp(it, p.w, p.h, t, bx0 + ox, by0 + oy, bw, bh) }
-            p.spill.release()
+            val raw = p.spill.read()
+            val half = if (p.bayer != null) debayerRaw(raw[0], p.dw, p.dh, p.bayer) else raw
+            // The planes brightness is matched on, and on what grid: the canvas, or half-size for drizzle.
+            val mx0 = bx0 / lf; val my0 = by0 / lf; val mw = minOf(lw - mx0, (bw + lf - 1) / lf + 1); val mh = minOf(lh - my0, (bh + lf - 1) / lf + 1)
+            val warped: List<FloatArray> = when {
+                drizzle -> { val tl = Transform.scaling(lf.toDouble()).then(t); half.map { warp(it, p.w, p.h, tl, mx0 + ox / lf, my0 + oy / lf, mw, mh) } }
+                resolution == Resolution.HALF || p.bayer == null && p.dw == p.w -> half.map { warp(it, p.w, p.h, t, bx0 + ox, by0 + oy, bw, bh) }
+                else -> {
+                    val full = if (p.bayer != null) debayerFull(raw[0], p.dw, p.dh, p.bayer) else raw
+                    val td = t.then(toRaw(p))
+                    full.map { warp(it, p.dw, p.dh, td, bx0 + ox, by0 + oy, bw, bh) }
+                }
+            }
+            val ww = if (drizzle) mw else bw; val wh = if (drizzle) mh else bh
+            val wx0 = if (drizzle) mx0 else bx0; val wy0 = if (drizzle) my0 else by0
             val loc = warped.map { locScale(it) }
-            val flux = warped.map { pl -> DoubleArray(refStars.size) { i -> starFlux(pl, bw, bh, refStars[i].first - bx0, refStars[i].second - by0, aperture) } }
+            val flux = warped.map { pl -> DoubleArray(refStars.size) { i -> starFlux(pl, ww, wh, refStars[i].first - wx0, refStars[i].second - wy0, aperture) } }
             val k = DoubleArray(channels) { 1.0 }
             if (idx == 0) {
                 refLoc = loc; refFlux = flux
@@ -426,9 +500,16 @@ class Stacker(private val workDir: File) {
             val nm = Array(channels) { c -> doubleArrayOf(k[c], refLoc[c].first - loc[c].first * k[c]) }
             if (live != null && onPreview != null) {
                 val wn = p.noise * k[if (channels == 3) 1 else 0]
-                live.add(warped, nm, bx0, by0, bw, bh, if (wn > 0) 1.0 / (wn * wn) else 1.0)
+                live.add(warped, nm, wx0, wy0, ww, wh, if (wn > 0) 1.0 / (wn * wn) else 1.0)
                 live.maybeShow(placedFrames.size, false, onPreview)
             }
+            if (drizzle) {
+                // The raw sub stays where it is; the combine samples it.
+                val cfa = p.bayer?.let { b -> IntArray(4) { k -> when (b[k]) { 'R' -> 0; 'G' -> 1; else -> 2 } } }
+                val fromCanvas = Transform(1.0, 0.0, 0.0, 1.0, ox.toDouble(), oy.toDouble()).then(t).then(toRaw(p))
+                return Aligned(Placed(p.spill, bx0, by0, bw, bh, Drizzle(p.spill, p.dw, p.dh, fromCanvas, cfa)), nm)
+            }
+            p.spill.release()
             return Aligned(Placed(Spill.create(store, "al_$idx", warped), bx0, by0, bw, bh), nm)
         }
         checkCancel()
@@ -508,13 +589,14 @@ class Stacker(private val workDir: File) {
                         onProgress(Progress(label, c * strips + s, channels * strips, percent = true))
                         val y0 = s * stripRows; val y1 = minOf(chh, y0 + stripRows)
                         val buf = readStrip(set, norm, c, cw, y0, y1)
-                        combineRows(buf, n, cw, y0, y1, frameWeights, method, gesd, result[c], rj, tt, if (c == 0) coverage else null, reject = !options.average, median = median)
+                        combineRows(buf, n, cw, y0, y1, frameWeights, method, gesd, result[c], rj, tt, coverage, reject = !options.average, median = median)
                     }
                     return result to coverage
                 }
             }
 
             val (stars, coverage) = combineAll(placed, "Combining $n subs", true)
+            if (drizzle) fillHoles(stars, cw, chh).let { if (it > 0) log("Drizzle: $it pixel(s) that no sub covered in some colour were filled from their neighbours.") }
             val comet = if (options.comet && !options.average) {
                 cometStack(CometJob(placed, norm, frameTimes, placedFrames.map { it.first.index }, channels, cw, chh, ::checkCancel, onProgress, log, store, threads), stars) { set, stage, median -> combineAll(set, stage, false, median).first }
             } else null
@@ -781,6 +863,8 @@ class Stacker(private val workDir: File) {
             val pl = placed[i]
             val a = maxOf(y0, pl.y0); val b = minOf(y1, pl.y0 + pl.h)
             if (a >= b) return@forEach
+            val dz = pl.drizzle
+            if (dz != null) { drizzleRows(dz, pl, c, norm[i][c], cw, y0, a, b, n, i, buf); return@forEach }
             val fb = pl.spill.range(c, (a - pl.y0) * pl.w, (b - a) * pl.w)
             val k = norm[i][c][0]; val add = norm[i][c][1]
             for (y in a until b) {
@@ -795,6 +879,33 @@ class Stacker(private val workDir: File) {
         return buf
     }
 
+    /**
+     * Bayer drizzle, rows [a, b) of channel [c] for one sub: each canvas pixel takes the raw pixel
+     * it falls on, if that pixel is of colour [c] (with a mono sub, any pixel). No interpolation, so
+     * nothing is blurred; other subs, dithered a little, fill the colours this one lacks.
+     */
+    private fun drizzleRows(dz: Drizzle, pl: Placed, c: Int, nm: DoubleArray, cw: Int, y0: Int, a: Int, b: Int, n: Int, i: Int, buf: FloatArray) {
+        val t = dz.toRaw
+        // The raw rows these canvas rows can reach (an affine map: its extremes are at the corners).
+        val ys = listOf(t.y(pl.x0.toDouble(), a.toDouble()), t.y((pl.x0 + pl.w).toDouble(), a.toDouble()), t.y(pl.x0.toDouble(), b.toDouble()), t.y((pl.x0 + pl.w).toDouble(), b.toDouble()))
+        val r0 = (floor(ys.min()).toInt() - 1).coerceIn(0, dz.h - 1); val r1 = (kotlin.math.ceil(ys.max()).toInt() + 1).coerceIn(0, dz.h - 1)
+        if (r1 < r0) return
+        val rows = dz.raw.range(0, r0 * dz.w, (r1 - r0 + 1) * dz.w)
+        val k = nm[0]; val add = nm[1]
+        val cfa = dz.cfa
+        for (y in a until b) {
+            val dst = (y - y0) * cw
+            for (x in pl.x0 until pl.x0 + pl.w) {
+                val sx = t.x(x.toDouble(), y.toDouble()); val sy = t.y(x.toDouble(), y.toDouble())
+                val ix = kotlin.math.round(sx).toInt(); val iy = kotlin.math.round(sy).toInt()
+                if (ix < 0 || iy < r0 || ix >= dz.w || iy > r1) continue
+                if (cfa != null && cfa[(iy and 1) * 2 + (ix and 1)] != c) continue
+                val v = rows.get((iy - r0) * dz.w + ix)
+                if (v.isFinite()) buf[(dst + x) * n + i] = (v * k + add).toFloat()
+            }
+        }
+    }
+
     private fun combineRows(buf: FloatArray, n: Int, w: Int, y0: Int, y1: Int, weights: DoubleArray, method: RejectMethod, gesd: GesdTable, out: FloatArray, rejected: AtomicLong, total: AtomicLong, coverage: IntArray?, reject: Boolean = true, median: Boolean = false) {
         IntStream.range(0, y1 - y0).parallel().forEach { r ->
             val comb = Combiner(n, gesd)
@@ -806,7 +917,8 @@ class Stacker(private val workDir: File) {
                 out[i] = comb.combine(vals, weights, n, method, reject, median)
                 rej += comb.lastRejected
                 tot += comb.lastCount
-                if (coverage != null) coverage[i] = comb.lastCount
+                // The most subs any colour had here (drizzle fills each colour from different subs).
+                if (coverage != null && comb.lastCount > coverage[i]) coverage[i] = comb.lastCount
             }
             rejected.addAndGet(rej); total.addAndGet(tot)
         }
@@ -816,21 +928,95 @@ class Stacker(private val workDir: File) {
         /** Floats for one strip of every sub: a sixth of the heap, between 16 MB and 1.6 GB. */
         fun stripBudgetFloats(): Long = (Runtime.getRuntime().maxMemory() / 6 / 4).coerceIn(4_000_000L, 400_000_000L)
 
-        /** Superpixel debayer: one RGB pixel per 2x2 Bayer cell (greens averaged). */
-        fun debayer(im: Fits.Image): Triple<Int, Int, List<FloatArray>> {
-            val bayer = im.bayer ?: return Triple(im.width, im.height, im.planes)
-            val w = im.width; val ow = w / 2; val oh = im.height / 2
-            val src = im.planes[0]
+        /** Half-size (superpixel) planes from a raw Bayer mosaic. */
+        fun debayerRaw(raw: FloatArray, w: Int, h: Int, bayer: String): List<FloatArray> {
+            val ow = w / 2; val oh = h / 2
             val r = FloatArray(ow * oh); val g = FloatArray(ow * oh); val b = FloatArray(ow * oh)
             for (y in 0 until oh) for (x in 0 until ow) {
                 var gs = 0f
                 for (k in 0 until 4) {
-                    val v = src[(2 * y + k / 2) * w + 2 * x + k % 2]
+                    val v = raw[(2 * y + k / 2) * w + 2 * x + k % 2]
                     when (bayer[k]) { 'R' -> r[y * ow + x] = v; 'B' -> b[y * ow + x] = v; else -> gs += v }
                 }
                 g[y * ow + x] = gs / 2
             }
-            return Triple(ow, oh, listOf(r, g, b))
+            return listOf(r, g, b)
+        }
+
+        /**
+         * Full-resolution debayer (Malvar, He and Cutler's gradient-corrected interpolation): each
+         * missing colour is interpolated from its neighbours and corrected by the local change in the
+         * colour that is there, which keeps detail and avoids colour fringes on stars.
+         */
+        fun debayerFull(raw: FloatArray, w: Int, h: Int, bayer: String): List<FloatArray> {
+            val r = FloatArray(w * h); val g = FloatArray(w * h); val b = FloatArray(w * h)
+            // Mirror at the edges, two pixels at a time so the Bayer colours stay in step.
+            fun px(x: Int, y: Int): Float {
+                var xx = x; var yy = y
+                if (xx < 0) xx = -xx else if (xx >= w) xx = 2 * (w - 1) - xx
+                if (yy < 0) yy = -yy else if (yy >= h) yy = 2 * (h - 1) - yy
+                xx = xx.coerceIn(0, w - 1); yy = yy.coerceIn(0, h - 1)
+                return raw[yy * w + xx]
+            }
+            val colourAt = IntArray(4) { k -> when (bayer[k]) { 'R' -> 0; 'G' -> 1; else -> 2 } }
+            IntStream.range(0, h).parallel().forEach { y ->
+                for (x in 0 until w) {
+                    val i = y * w + x
+                    val c = colourAt[(y and 1) * 2 + (x and 1)]
+                    val v = raw[i]
+                    val inner = x >= 2 && y >= 2 && x < w - 2 && y < h - 2
+                    fun p(dx: Int, dy: Int) = if (inner) raw[i + dy * w + dx] else px(x + dx, y + dy)
+                    val cross = p(-1, 0) + p(1, 0) + p(0, -1) + p(0, 1)
+                    val far = p(-2, 0) + p(2, 0) + p(0, -2) + p(0, 2)
+                    if (c == 1) {
+                        g[i] = v
+                        // Green pixel: red and blue sit left/right in one direction and above/below in the other.
+                        val rowIsRed = colourAt[(y and 1) * 2 + ((x + 1) and 1)] == 0
+                        val diag = p(-1, -1) + p(1, -1) + p(-1, 1) + p(1, 1)
+                        val horiz = (5 * v + 4 * (p(-1, 0) + p(1, 0)) - (p(-2, 0) + p(2, 0)) - diag + 0.5f * (p(0, -2) + p(0, 2))) / 8
+                        val vert = (5 * v + 4 * (p(0, -1) + p(0, 1)) - (p(0, -2) + p(0, 2)) - diag + 0.5f * (p(-2, 0) + p(2, 0))) / 8
+                        if (rowIsRed) { r[i] = horiz; b[i] = vert } else { b[i] = horiz; r[i] = vert }
+                    } else {
+                        val green = (4 * v + 2 * cross - far) / 8
+                        val diag = p(-1, -1) + p(1, -1) + p(-1, 1) + p(1, 1)
+                        val other = (6 * v + 2 * diag - 1.5f * far) / 8
+                        g[i] = green
+                        if (c == 0) { r[i] = v; b[i] = other } else { b[i] = v; r[i] = other }
+                    }
+                }
+            }
+            return listOf(r, g, b)
+        }
+
+        /**
+         * Fills pixels no sub covered in one colour (with drizzle and few subs) from the mean of
+         * that colour around them, where the pixel has data in another colour. Returns how many.
+         */
+        fun fillHoles(planes: List<FloatArray>, w: Int, h: Int): Int {
+            var filled = 0
+            val inside = BooleanArray(w * h) { i -> planes.any { it[i].isFinite() } }
+            for (p in planes) for (pass in 0 until 3) {
+                val src = p.copyOf()
+                val rad = pass + 1
+                for (y in 0 until h) for (x in 0 until w) {
+                    val i = y * w + x
+                    if (src[i].isFinite() || !inside[i]) continue
+                    var sum = 0.0; var m = 0
+                    for (dy in -rad..rad) for (dx in -rad..rad) {
+                        val xx = x + dx; val yy = y + dy
+                        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue
+                        val v = src[yy * w + xx]; if (v.isFinite()) { sum += v; m++ }
+                    }
+                    if (m >= 2) { p[i] = (sum / m).toFloat(); filled++ }
+                }
+            }
+            return filled
+        }
+
+        /** Superpixel debayer: one RGB pixel per 2x2 Bayer cell (greens averaged). */
+        fun debayer(im: Fits.Image): Triple<Int, Int, List<FloatArray>> {
+            val bayer = im.bayer ?: return Triple(im.width, im.height, im.planes)
+            return Triple(im.width / 2, im.height / 2, debayerRaw(im.planes[0], im.width, im.height, bayer))
         }
 
         /** Bilinear resample of [src] onto the reference grid; outside pixels become NaN. */
@@ -1023,4 +1209,16 @@ internal class LiveStack(private val cw: Int, private val ch: Int, private val c
         }
         runCatching { show(Stacker.LivePreview.of(avg, w, h, "Live stack: $n of $total subs added", n, total)) }
     }
+}
+
+/** How finely colour subs are debayered and stacked. */
+enum class Resolution(val label: String) {
+    /** Full where there is room, else half size. */
+    AUTO("Auto"),
+    /** One pixel per 2×2 Bayer cell: half the width and height, fastest. */
+    HALF("Half size"),
+    /** Every sensor pixel, interpolated (Malvar-He-Cutler), as Siril and DeepSkyStacker do. */
+    FULL("Full resolution"),
+    /** Bayer drizzle at twice the sensor's resolution: needs many subs that moved a little between them. */
+    DRIZZLE("Drizzle ×2"),
 }
