@@ -118,6 +118,7 @@ class ArchiveServer(private val app: AppState) {
             path == "/api/thumb" -> thumb(ex, query["object"].orEmpty())
             path == "/api/live.jpg" -> live(ex)
             path == "/api/file" -> archiveFile(ex, query["path"].orEmpty(), query["download"] != null)
+            path == "/api/preview" -> preview(ex, query["path"].orEmpty(), query["max"]?.toIntOrNull() ?: 2400)
             path == "/api/upload" -> upload(ex, method, query["path"].orEmpty())
             path == "/api/ingest" && method == "POST" -> {
                 // The phone says whether to stack what it sent; else the PC's own setting.
@@ -271,11 +272,25 @@ class ArchiveServer(private val app: AppState) {
         if (!ex.requestMethod.equals("HEAD", true)) ex.responseBody.use { it.write(bytes) }
     }
 
-    /** A stack, picture or sub, only from inside the archive or the stacks folder. */
-    private fun archiveFile(ex: HttpExchange, path: String, download: Boolean) {
+    /** [path] if it is a file inside the archive or the stacks folder, else null. */
+    private fun servable(path: String): File? {
+        if (path.isBlank()) return null
         val f = File(path).canonicalFile
         val roots = listOfNotNull(app.serverArchive, app.batchOutput.takeIf { it.isNotBlank() }?.let(::File)).map { it.canonicalFile }
-        if (roots.none { r -> f.path.startsWith(r.path + File.separator) } || !f.isFile) return send(ex, 404, json("error" to "Not found"))
+        return f.takeIf { roots.any { r -> f.path.startsWith(r.path + File.separator) } && f.isFile }
+    }
+
+    /** A JPG of a picture of any type (a TIFF or FITS Final), sized for a phone screen. */
+    private fun preview(ex: HttpExchange, path: String, max: Int) {
+        val f = servable(path) ?: return send(ex, 404, json("error" to "Not found"))
+        val jpg = app.previewJpeg(f, max.coerceIn(120, 4096)) ?: return send(ex, 415, json("error" to "Can't read ${f.name} as a picture"))
+        ex.responseHeaders.set("Cache-Control", "private, max-age=86400")
+        sendFile(ex, jpg, "image/jpeg", download = false)
+    }
+
+    /** A stack, picture or sub, only from inside the archive or the stacks folder. */
+    private fun archiveFile(ex: HttpExchange, path: String, download: Boolean) {
+        val f = servable(path) ?: return send(ex, 404, json("error" to "Not found"))
         val type = when (f.extension.lowercase()) { "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "tif", "tiff" -> "image/tiff"; "fits", "fit", "fts" -> "application/fits"; else -> "application/octet-stream" }
         sendFile(ex, f, type, download)
     }

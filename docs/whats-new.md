@@ -5,6 +5,12 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Final pictures open on the phone (Windows and Android)
+
+Tapping a Final picture on the Star Archive page now opens it full screen on the phone, whatever its
+type. The PC turns TIFF, PNG and FITS edits into a phone-sized JPG on the fly (cached, so it is quick
+the second time), each Final has its own Download link for the full file, and you can pinch to zoom.
+
 ## Field backups reach the PC by themselves (Android)
 
 - **Phone/USB copies: also send to the PC when back on home WiFi**: in the field, back the night up
