@@ -231,7 +231,11 @@ fun Page(title: String, state: AppState, back: Boolean = true, actions: @Composa
         TopAppBar(
             title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { if (back) IconButton(onClick = { state.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            actions = { actions() },
+            actions = {
+                actions()
+                // On every screen, as on the phone: signature, logo and info box for Final pictures.
+                TextButton(onClick = { state.openPictureSettings() }) { Text("⚙ Picture settings") }
+            },
         )
     }) { pad -> content(Modifier.padding(pad)) }
 }
