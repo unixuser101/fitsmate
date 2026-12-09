@@ -115,8 +115,10 @@ object Registration {
         maxStars: Int = 25,
         scales: ClosedFloatingPointRange<Double> = 0.95..1.05,
         allowMirror: Boolean = false,
+        /** Reference stars to use, when [ref] covers more sky than [frame] (a catalogue cone around a frame). */
+        maxRefStars: Int = maxStars,
     ): Pair<Transform, Int>? {
-        val r = ref.take(maxStars)
+        val r = ref.take(maxRefStars)
         val f = frame.take(maxStars)
         if (r.size < 4 || f.size < 4) return null
         val local = maxStars > 30

@@ -458,6 +458,11 @@ fun ResolutionChooser(state: AppState, enabled: Boolean = true) {
         Checkbox(checked = state.colourCalibrate, onCheckedChange = { state.chooseColourCalibrate(it) }, enabled = enabled)
         Text("Calibrate colours on the stars: plate solve, then match the stars' colours to the Gaia catalogue", style = MaterialTheme.typography.bodySmall)
     }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = state.gaiaDownload, onCheckedChange = { state.chooseGaiaDownload(it) }, enabled = enabled)
+        Text("Download deeper Gaia stars for each stack (to magnitude 16, needs internet)", style = MaterialTheme.typography.bodySmall)
+    }
+    Text("The built-in catalogue (to magnitude 12.5) solves fields of about 1° and wider: smart telescopes, and refractors up to about 400 mm with a typical camera. Turn this on for smaller fields (long focal lengths, small sensors or crops), for a field that would not plate solve, or for finer colour calibration on many more stars, each with Gaia's own colour. Each field downloads up to 2 MB once from ESA's Gaia archive (or CDS) and is kept for next time; without internet the built-in catalogue is used.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 48.dp))
 }
 
 @Composable

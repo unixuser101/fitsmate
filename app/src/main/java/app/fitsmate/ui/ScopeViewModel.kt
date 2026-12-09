@@ -128,6 +128,8 @@ data class UiState(
     val removeGradient: Boolean = true,
     /** Calibrate each new colour stack's colours on the catalogue's star colours (needs plate solving). */
     val colourCalibrate: Boolean = true,
+    /** Download deeper Gaia stars for each new stack's field (plate solving small fields, colour calibration). */
+    val gaiaDownload: Boolean = false,
     /** Other sessions (nights) of the same target to stack together with the open one. */
     val stackExtra: Set<String> = emptySet(),
     /** Phone or USB folders added to the stack, e.g. another telescope's frames. */
@@ -154,7 +156,8 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         // "app" is the Application here, so the package is reached through an import.
         stackResolution = runCatching { StackResolution.valueOf(prefs.getString("resolution", "AUTO") ?: "AUTO") }.getOrDefault(StackResolution.AUTO),
         removeGradient = prefs.getBoolean("removeGradient", true),
-        colourCalibrate = prefs.getBoolean("colourCalibrate", true)))
+        colourCalibrate = prefs.getBoolean("colourCalibrate", true),
+        gaiaDownload = prefs.getBoolean("gaiaDownload", false)))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var copyJob: Job? = null
 
@@ -318,6 +321,10 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("colourCalibrate", on).apply()
         _state.update { it.copy(colourCalibrate = on) }
     }
+    fun setGaiaDownload(on: Boolean) {
+        prefs.edit().putBoolean("gaiaDownload", on).apply()
+        _state.update { it.copy(gaiaDownload = on) }
+    }
     fun setRemoveGradient(on: Boolean) {
         prefs.edit().putBoolean("removeGradient", on).apply()
         _state.update { it.copy(removeGradient = on) }
@@ -414,6 +421,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         val resolution = _state.value.stackResolution
         val removeGradient = _state.value.removeGradient
         val colourCalibrate = _state.value.colourCalibrate
+        val gaia = if (_state.value.gaiaDownload) app.fitsmate.core.sky.GaiaDownload(File(getApplication<Application>().filesDir, "gaia")) else null
         stackCancelled = false
         stackJob = viewModelScope.launch {
             _state.update { it.copy(stack = StackState(running = true, frames = stackFrameCount(session), nights = sessions.size + it.stackFolders.sumOf { f -> f.sessions })) }
@@ -439,7 +447,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                     val work = File(getApplication<Application>().cacheDir, "stackwork")
                     app.fitsmate.core.stack.Stacker(work).stack(
                         inputs,
-                        app.fitsmate.core.stack.Stacker.Options(method, comet = comet, resolution = resolution, removeGradient = removeGradient, colourCalibrate = colourCalibrate),
+                        app.fitsmate.core.stack.Stacker.Options(method, comet = comet, resolution = resolution, removeGradient = removeGradient, colourCalibrate = colourCalibrate, gaia = gaia),
                         onProgress = { p -> _state.update { it.copy(stack = it.stack.copy(progress = p)) } },
                         isCancelled = { stackCancelled },
                         onPreview = { lp ->

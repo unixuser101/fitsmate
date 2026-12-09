@@ -5,6 +5,18 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Deeper Gaia stars on request (Windows and Android)
+
+- **Download deeper Gaia stars for each stack** (off by default): when a stack is finished, Gaia DR3
+  stars to magnitude 16 for its field are downloaded from ESA's Gaia archive (or the CDS copy) and
+  kept, so the same target needs no download next time. Up to 2 MB a field.
+- Turn it on for small fields (long focal lengths, small sensors, crops), for a field that would not
+  plate solve on the built-in catalogue, or for colour calibration on many more stars, each with
+  Gaia's own colour. Smart telescopes and short refractors don't need it.
+- Without internet the built-in catalogue is used as before.
+- Plate solving also matches small fields better: it compares as many catalogue stars as the
+  searched circle holds more sky than the frame.
+
 ## Stacking engine version (Windows and Android)
 
 - **Every stack now says which stacking engine made it**: its file name ends in `_v2` (for example
