@@ -53,6 +53,8 @@ object LibraryTree {
         val nights: Int get() = scopes.sumOf { it.nights.size }
     }
 
+    private val MOSAIC = Regex("""^mosaic[ _-]+|[ _-]+mosaic$""", RegexOption.IGNORE_CASE)
+
     fun minutes(seconds: Double): String =
         if (seconds >= 5400) "%.1f h".format(seconds / 3600) else "%.0f min".format(seconds / 60)
 
@@ -78,14 +80,21 @@ object LibraryTree {
             val lights = s.lightFrames
             if (lights.isEmpty()) continue
             val scope = scopeOf(s)
-            val scopeName = scope?.label?.let { l -> ArchivePlan.scopeFolder(scope) + if ("mosaic" in l.lowercase()) " mosaic" else "" } ?: "Unknown scope"
-            val schemeNight = FolderScheme.parse(s.path)?.night
-            val tk = targetKey(s)
+            // A "Mosaic_M31" (or "M 31_mosaic") set is the M 31 mosaic: listed under M 31 as its own "<scope> mosaic" entry.
+            val parts = FolderScheme.parse(s.path)
+            val mosaic = MOSAIC.containsMatchIn(s.title.trim()) || parts?.target?.let { MOSAIC.containsMatchIn(it.trim()) } == true ||
+                parts?.scope?.let { MOSAIC.containsMatchIn(it.trim()) } == true
+            val base = s.title.trim().replace(MOSAIC, "").trim().ifEmpty { s.title }
+            val keyed = if (mosaic && base != s.title) s.copy(info = s.info.copy(target = base)) else s
+            val scopeName = (scope?.let { ArchivePlan.scopeFolder(it) } ?: "Unknown scope") +
+                if (mosaic || scope?.label?.lowercase()?.contains("mosaic") == true) " mosaic" else ""
+            val schemeNight = parts?.night
+            val tk = targetKey(keyed)
             for (f in lights) {
                 if (!seen.add(f.name.lowercase() + "|" + f.size)) continue
                 val frame = DwarfNames.parseFrame(f.name)
                 val night = schemeNight ?: frame?.takenAt?.let(FolderScheme::nightOf) ?: s.info.takenAt?.let(FolderScheme::nightOf)
-                val a = acc.getOrPut(Key(tk, scopeName, night)) { Acc(s.title, scope?.kind ?: ScopeIdentity.Kind.OTHER) }
+                val a = acc.getOrPut(Key(tk, scopeName, night)) { Acc(keyed.title, scope?.kind ?: ScopeIdentity.Kind.OTHER) }
                 a.pieces.getOrPut(s.path) { s to ArrayList() }.second += f
                 val exp = frame?.exposureSeconds ?: s.info.exposureSeconds
                 if (exp != null) { a.seconds += exp; a.exposures += exp }
@@ -93,7 +102,8 @@ object LibraryTree {
             }
         }
         return acc.entries.groupBy { it.key.target }.map { (_, byTarget) ->
-            val title = byTarget.first().value.title
+            // The object's own name, not a mosaic's ("M 31", not "Mosaic_M31").
+            val title = byTarget.firstOrNull { !it.key.scope.endsWith(" mosaic") }?.value?.title ?: byTarget.first().value.title
             val scopes = byTarget.groupBy { it.key.scope }.map { (scopeName, list) ->
                 val nights = list.map { (k, a) ->
                     val sets = a.pieces.values.map { (s, files) ->
@@ -122,8 +132,10 @@ object LibraryTree {
     ): List<Target> {
         class Found(val folder: String) { val stacks = ArrayList<java.io.File>(); val finals = ArrayList<java.io.File>() }
         val byKey = LinkedHashMap<String, Found>()
-        for ((folder, files) in stacks) if (files.isNotEmpty()) byKey.getOrPut(key(folder)) { Found(folder) }.stacks += files
-        for ((folder, files) in finals) if (files.isNotEmpty()) byKey.getOrPut(key(folder)) { Found(folder) }.finals += files
+        // A "Mosaic_M31" folder's stacks and pictures belong to M 31.
+        fun base(folder: String) = folder.trim().replace(MOSAIC, "").trim().ifEmpty { folder }
+        for ((folder, files) in stacks) if (files.isNotEmpty()) byKey.getOrPut(key(base(folder))) { Found(base(folder)) }.stacks += files
+        for ((folder, files) in finals) if (files.isNotEmpty()) byKey.getOrPut(key(base(folder))) { Found(base(folder)) }.finals += files
         fun Target.plus(f: Found) = copy(
             stacks = (this.stacks.map { s: OldStack -> s.file } + f.stacks).distinctBy { it.absolutePath }.sortedBy { it.name.lowercase() }.map(::OldStack),
             finals = (this.finals + f.finals).distinctBy { it.absolutePath }.sortedByDescending { it.lastModified() },
