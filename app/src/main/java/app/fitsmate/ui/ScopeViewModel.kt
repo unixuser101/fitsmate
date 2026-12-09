@@ -25,6 +25,7 @@ import app.fitsmate.data.DriveDestination
 import app.fitsmate.data.DriveQueue
 import app.fitsmate.data.DriveUploadWorker
 import androidx.work.WorkInfo
+import app.fitsmate.core.stack.Resolution as StackResolution
 import androidx.work.WorkManager
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
@@ -146,7 +147,8 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true), uploadLater = prefs.getBoolean("uploadLater", false),
         badFrames = prefs.getStringSet("badFrames", emptySet())!!.toSet(),
         serverAddress = prefs.getString("serverAddress", "") ?: "", serverKey = prefs.getString("serverKey", "") ?: "",
-        stackResolution = runCatching { app.fitsmate.core.stack.Resolution.valueOf(prefs.getString("resolution", "AUTO") ?: "AUTO") }.getOrDefault(app.fitsmate.core.stack.Resolution.AUTO)))
+        // "app" is the Application here, so the package is reached through an import.
+        stackResolution = runCatching { StackResolution.valueOf(prefs.getString("resolution", "AUTO") ?: "AUTO") }.getOrDefault(StackResolution.AUTO)))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var copyJob: Job? = null
 
