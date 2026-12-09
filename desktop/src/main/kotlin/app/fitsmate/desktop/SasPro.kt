@@ -16,7 +16,20 @@ import java.util.concurrent.TimeUnit
  * From a source copy (`D:\Astronomy\code\setiastrosuitepro`, set up with `.venv`) both run
  * `.venv\Scripts\python.exe setiastrosuitepro.py`; from the release download, its own .exe.
  */
-class SasPro(val home: File, val cli: List<String>, val gui: List<String>) {
+class SasPro(val home: File, val cli: List<String>, val gui: List<String>, private val src: File? = null) {
+    /**
+     * A source copy's `src` folder goes on PYTHONPATH, so SASpro's own code is found even when it
+     * was never `pip install -e .`-ed into its .venv (its run script only works from an activated
+     * shell then). Child processes SASpro starts inherit it.
+     */
+    private fun environment(pb: ProcessBuilder): ProcessBuilder {
+        val env = pb.environment()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
+        if (src != null) env["PYTHONPATH"] = (listOf(src.absolutePath) + listOfNotNull(env["PYTHONPATH"]?.takeIf { it.isNotBlank() })).joinToString(File.pathSeparator)
+        return pb
+    }
+
     /** What a SASpro command printed and how it ended. [json] is its `--json` answer, when it gave one. */
     class Run(val exit: Int, val output: String, val json: JSONObject?) {
         val ok: Boolean get() = exit == 0 && json?.optBoolean("ok", true) != false
@@ -27,10 +40,7 @@ class SasPro(val home: File, val cli: List<String>, val gui: List<String>) {
 
     /** Runs SASpro's command line with [args]; each line it prints goes to [log]. */
     fun run(args: List<String>, timeoutMinutes: Long = 60, log: (String) -> Unit = {}): Run {
-        val pb = ProcessBuilder(cli + args).directory(home).redirectErrorStream(true)
-        pb.environment()["PYTHONIOENCODING"] = "utf-8"
-        pb.environment()["PYTHONUTF8"] = "1"
-        val p = pb.start()
+        val p = environment(ProcessBuilder(cli + args).directory(home).redirectErrorStream(true)).start()
         p.outputStream.close()
         val out = StringBuilder()
         val reader = Thread {
@@ -48,7 +58,7 @@ class SasPro(val home: File, val cli: List<String>, val gui: List<String>) {
     }
 
     /** Opens [file] in SASpro's window (or in the SASpro that is already open). */
-    fun open(file: File): Process = ProcessBuilder(gui + file.absolutePath).directory(home)
+    fun open(file: File): Process = environment(ProcessBuilder(gui + file.absolutePath).directory(home))
         .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
 
     /** A plate solution from SASpro: its linear WCS (no distortion terms) for an image [width] × [height]. */
@@ -130,7 +140,8 @@ class SasPro(val home: File, val cli: List<String>, val gui: List<String>) {
             if (f.isFile && f.name.endsWith(".py", true)) {
                 val dir = f.absoluteFile.parentFile
                 val python = venvPython(dir, gui = false) ?: return null
-                return SasPro(dir, listOf(python.path, f.absolutePath), listOf((venvPython(dir, gui = true) ?: python).path, f.absolutePath))
+                return SasPro(dir, listOf(python.path, f.absolutePath), listOf((venvPython(dir, gui = true) ?: python).path, f.absolutePath),
+                    File(dir, "src").takeIf { File(it, "setiastro").isDirectory })
             }
             if (f.isFile && isSasProgram(f)) return SasPro(f.absoluteFile.parentFile, listOf(f.absolutePath), listOf(f.absolutePath))
             if (!f.isDirectory) return null
