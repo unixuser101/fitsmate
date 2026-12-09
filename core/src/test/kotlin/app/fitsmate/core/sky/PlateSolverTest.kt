@@ -139,4 +139,21 @@ class PlateSolverTest {
         assertTrue(issues.any { "NGC 7380" in it.entry.path && "points at" in it.problems.single() })
         assertEquals("IC 1396/S50/2025-10-01/lights/Light_Unknown_10.0s_IRCUT_20251001-203015.fit", issues.single { "Unknown" in it.entry.path }.suggested)
     }
+
+    /** No pointing at all: the star patterns alone find the field (Guess from FITS on an "Unknown" folder). */
+    @Test fun solvesBlindWithNoPointing() {
+        val w = 1080; val h = 1920
+        for ((name, at, rot) in listOf(Triple("M 31", 10.9 to 41.0, 30.0), Triple("M 13", 250.42 to 36.46, 65.0), Triple("IC 2118", 76.4 to -7.2, 179.0))) {
+            val (ra0, dec0) = at
+            for (mirror in listOf(false, true)) {
+                val truth = wcsAt(ra0, dec0, w, h, 2.39, rot, mirror)
+                val img = render(truth, w, h, 3, faint = 150, faintFlux = 300.0..3000.0)
+                val t0 = System.currentTimeMillis()
+                val s = BlindSolver.solve(img, w, h, null) { println(it) }
+                println("$name mirror $mirror: ${s?.describe()} in ${System.currentTimeMillis() - t0} ms")
+                assertNotNull(s, "$name mirror $mirror")
+                assertTrue(separation(s.centre.first, s.centre.second, ra0, dec0) * 3600 < 5, name)
+            }
+        }
+    }
 }

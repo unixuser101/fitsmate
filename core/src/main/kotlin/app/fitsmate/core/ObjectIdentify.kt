@@ -50,4 +50,25 @@ object ObjectIdentify {
         val named = guesses.filter { it.name != null }
         return named.groupBy { it.name }.maxByOrNull { it.value.size }?.value?.first() ?: guesses.firstOrNull()
     }
+
+    /**
+     * Plate solves a sub or stack with no pointing ([app.fitsmate.core.sky.BlindSolver]) and names
+     * what is in the field. For subs whose headers don't say where the telescope pointed. Slow:
+     * seconds, more the first time.
+     */
+    fun fromImage(input: java.io.InputStream, log: (String) -> Unit = {}): Guess? {
+        val im = Fits.readImage(input)
+        val (w, h, planes) = app.fitsmate.core.stack.Stacker.debayer(im)
+        val plane = if (planes.size == 1) planes[0] else FloatArray(w * h) { i -> planes.sumOf { it[i].toDouble() }.toFloat() / planes.size }
+        // Superpixel debayer halves the size: twice the sensor's pixel scale.
+        val scale = PlateSolver.sensorScale(im.header)?.times(if (im.bayer != null) 2.0 else 1.0)
+        val s = app.fitsmate.core.sky.BlindSolver.solve(plane, w, h, scale, log) ?: return null
+        val (ra, dec) = s.centre
+        val where = "RA ${formatRa(ra)}, Dec ${formatDec(dec)}"
+        val inField = s.objects.firstOrNull()
+        if (inField != null) return Guess(inField.name, "Plate solved from the stars: the picture is centred on $where, with ${s.objects.take(4).joinToString("; ") { it.describe() }} in the field.")
+        val near = DeepSky.nearest(ra, dec, 2.0)
+        return Guess(near?.name, "Plate solved from the stars: the picture is centred on $where." +
+            (near?.let { " No catalogue object is in the frame itself; the nearest is ${it.describe()}." } ?: " No catalogue object is near."))
+    }
 }

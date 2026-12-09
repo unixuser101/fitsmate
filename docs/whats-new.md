@@ -38,8 +38,14 @@ named like "setiastrosuitepro" or "Seti Astro Suite Pro". The release download w
   workflow you pick.
 - **When FitsMate can't plate solve a new stack, ask SASpro:** SASpro tries its Gaia library, then
   ASTAP, then Astrometry.net, and can solve blind. The stack is saved again with the solution.
-- **Guess from FITS** asks SASpro to plate solve a stack or sub when the headers say nothing, then
-  names the catalogue object in the field.
+- **Guess from FITS** asks SASpro to plate solve a stack or sub when the headers say nothing and
+  FitsMate's own plate solve finds no match. The catalogue object in the field gives the name.
+
+## Plate solving with no coordinates (Windows and Android)
+
+**Guess from FITS** now works even when the subs don't say where the telescope pointed: FitsMate
+finds the field from the pattern of its stars alone, offline, with its built-in star catalogue, and
+names what is in it. It takes a few seconds (up to a minute the first time, while it builds its index).
 
 ## Rename an object, with a guess from its FITS files (Windows and Android)
 

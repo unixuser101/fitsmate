@@ -322,7 +322,7 @@ async function moveTo(section, make) {
 $('moveOpts').addEventListener('click', e => { const b = e.target.closest('[data-to]'); if (b) moveTo(b.dataset.to); });
 $('newSecGo').addEventListener('click', () => { const n = $('newSec').value.trim(); if (n) moveTo(n, true); });
 async function guess() {
-  const name = moving; $('guessBox').textContent = 'Reading the subs\' FITS headers on the PC…';
+  const name = moving; $('guessBox').textContent = 'Reading the subs\' FITS headers on the PC, and plate solving from the stars if they don\'t say (up to a minute)…';
   try {
     const g = await api('/api/identify?object=' + enc(name));
     if (moving !== name) return;
