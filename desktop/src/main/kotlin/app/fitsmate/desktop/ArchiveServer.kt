@@ -1,6 +1,12 @@
 package app.fitsmate.desktop
 
 import app.fitsmate.core.ArchivePlan
+import app.fitsmate.core.DarkMatcher
+import app.fitsmate.core.FtpScopeClient
+import app.fitsmate.core.ScopeClient
+import app.fitsmate.core.ScopePull
+import app.fitsmate.core.ShotsInfo
+import app.fitsmate.core.SmbScopeClient
 import app.fitsmate.core.FileScopeClient
 import app.fitsmate.core.Fits
 import app.fitsmate.core.FolderScheme
@@ -46,6 +52,12 @@ class ArchiveServer(private val app: AppState) {
     @Volatile private var filingStatus: String? = null
     @Volatile private var lastFiled: String? = null
     @Volatile private var uploading: String? = null
+    private val pulling = AtomicBoolean(false)
+    @Volatile private var pullCancel = false
+    @Volatile private var pullStatus: String? = null
+    @Volatile private var lastPull: String? = null
+    /** Object\Scope\Date folders (as "Object/Scope/Date") the last filing put subs into. */
+    @Volatile private var lastFiledFolders: Set<String> = emptySet()
 
     val running: Boolean get() = http != null
 
@@ -105,6 +117,12 @@ class ArchiveServer(private val app: AppState) {
             path == "/api/file" -> archiveFile(ex, query["path"].orEmpty(), query["download"] != null)
             path == "/api/upload" -> upload(ex, method, query["path"].orEmpty())
             path == "/api/ingest" && method == "POST" -> send(ex, if (startFiling()) 202 else 409, status())
+            path == "/api/scope/pull" && method == "POST" -> {
+                val body = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                val why = startPull(body.optBoolean("stack", true))
+                send(ex, if (why == null) 202 else 409, if (why == null) status() else json("error" to why))
+            }
+            path == "/api/scope/pull/cancel" && method == "POST" -> { pullCancel = true; send(ex, 200, json("ok" to true)) }
             path == "/api/update" && method == "GET" -> send(ex, 200, updateInfo(check = query["check"] != null))
             path == "/api/update" && method == "POST" -> {
                 val why = onMain { app.updateForServer() }
@@ -162,6 +180,10 @@ class ArchiveServer(private val app: AppState) {
             put("filingStatus", filingStatus ?: JSONObject.NULL)
             put("lastFiled", lastFiled ?: JSONObject.NULL)
             put("uploading", uploading ?: JSONObject.NULL)
+            put("scopeHost", app.host)
+            put("pulling", pulling.get())
+            put("pullStatus", pullStatus ?: JSONObject.NULL)
+            put("lastPull", lastPull ?: JSONObject.NULL)
             put("analysing", app.analysing?.let { "${it.first} of ${it.second}" } ?: JSONObject.NULL)
             put("stackProgress", app.stack.progress?.let { p -> p.toString() } ?: JSONObject.NULL)
             // The live view of the stack being made: fetch /api/live.jpg?v=<liveVersion> when it changes.
@@ -298,6 +320,99 @@ class ArchiveServer(private val app: AppState) {
         return f.useLines { lines -> lines.lastOrNull { it.startsWith(key) }?.substringAfter('\t')?.toLongOrNull() }
     }
 
+    // ---- Pulling from the telescope ----
+
+    /**
+     * Copies the telescope's new subs (and their darks) into the inbox, files them into the archive
+     * and, with [stack], stacks each night that came in: the whole night's work from the phone,
+     * with the PC on the telescope's network. Runs in the background; returns why it can't start.
+     */
+    fun startPull(stack: Boolean): String? {
+        val inbox = inbox() ?: return "Open your Star Archive in the Library on the PC first."
+        if (onMain { app.batchRunning || app.stack.running }) return "A stack is running on the PC. Pull from the telescope when it has finished."
+        if (filing.get()) return "The PC is filing uploads into the archive. Try again when it has finished."
+        if (!pulling.compareAndSet(false, true)) return "Already pulling from the telescope."
+        pullCancel = false
+        pullStatus = "Connecting to the telescope"
+        Thread({
+            try {
+                lastPull = pull(inbox, stack)
+            } catch (e: InterruptedException) {
+                lastPull = "Stopped. Pull again to carry on; files already copied are skipped."
+            } catch (e: Exception) {
+                lastPull = "Pulling stopped: ${e.message ?: e}"
+            } finally {
+                pullStatus = null
+                pulling.set(false)
+            }
+            app.serverActivity = lastPull
+        }, "fitsmate-pull").apply { isDaemon = true }.start()
+        return null
+    }
+
+    private fun pull(inbox: File, stack: Boolean): String {
+        val host = onMain { app.host }.trim()
+        val client: ScopeClient = connectScope(host)
+        val (plan, brand) = client.use { c ->
+            pullStatus = "Reading the telescope's folders"
+            val sessions = SessionScanner(c).scan("/")
+            // Each light session's dark, matched as when copying from the PC.
+            val darkFiles = DarkMatcher.darkFiles(sessions)
+            val darks = sessions.filter { it.kind == SessionKind.ASTRO }.associate { s ->
+                val shots = s.files.firstOrNull { it.name.equals("shotsInfo.json", true) }?.let { e ->
+                    runCatching { ShotsInfo.parse(c.read(e.path) { it.readBytes() }.toString(Charsets.UTF_8)) }.getOrNull()
+                }
+                s.path to listOfNotNull(DarkMatcher.target(s, shots)?.let { DarkMatcher.match(it, darkFiles) }?.dark)
+            }
+            val filedFile = File(inbox, FILED_LIST)
+            val filed = if (filedFile.isFile) filedFile.useLines { ScopePull.filedLookup(it.toList().asSequence()) } else { _, _ -> false }
+            val plan = ScopePull.plan(sessions, darks, c.brand, filed)
+            if (plan.items.isNotEmpty()) {
+                inbox.mkdirs()
+                val r = Copier(c).copy(plan, inbox, emptySet(), { pullCancel }) { p ->
+                    pullStatus = "Copying ${p.filesDone + 1} of ${p.filesTotal} from the telescope (%.1f of %.1f GB)".format(p.bytesDone / 1e9, p.bytesTotal / 1e9)
+                }
+                if (r.failed.isNotEmpty()) throw IOException("${r.failed.size} files could not be copied, e.g. ${r.failed.first()}")
+            }
+            plan to c.brand
+        }
+        if (plan.items.isEmpty()) return "No new subs on the $brand: everything there is in the archive already."
+        val copied = "Copied ${plan.items.size} files (%.1f GB) from the $brand.".format(plan.totalBytes / 1e9)
+        // File them, as the phone's uploads are.
+        if (!filing.compareAndSet(false, true)) return "$copied The PC is filing other uploads; they will be filed with them."
+        val filedSummary = try {
+            filingStatus = "Filing the subs into the archive"; pullStatus = filingStatus
+            fileInbox().also { lastFiled = it }
+        } finally { filingStatus = null; filing.set(false) }
+        pullStatus = "Reading the archive"
+        if (!onMain { app.reloadLibraryForServer() }) return "$copied $filedSummary The Library refreshes when the running job finishes."
+        waitForLibrary()
+        if (!stack) return "$copied $filedSummary"
+        val ids = onMain { app.libraryIdsUnder(lastFiledFolders) }
+        if (ids.isEmpty()) return "$copied $filedSummary No night to stack."
+        val started = onMain { app.stackForServer(ids) }
+        return "$copied $filedSummary " + (if (started) "Stacking ${ids.size} night(s)." else "Could not start stacking: a stack is already running.")
+    }
+
+    /** The telescope at [host]: a DWARF over FTP, else a Seestar over its network share. */
+    private fun connectScope(host: String): ScopeClient {
+        if (host.isBlank()) throw IOException("No telescope address yet. Connect to the telescope once in FitsMate on the PC.")
+        val ftp = FtpScopeClient(host = host, timeoutMillis = 5000)
+        val ftpError = try { ftp.connect(); return ftp } catch (e: IOException) { ftp.close(); e }
+        val smb = SmbScopeClient(host, timeoutSeconds = 8)
+        try { smb.connect(); return smb } catch (e: Exception) {
+            smb.close()
+            throw IOException("The PC could not reach a telescope at $host. Is the PC on the telescope's WiFi, or the telescope on your home WiFi? (DWARF: ${ftpError.message}; Seestar: ${e.message})", e)
+        }
+    }
+
+    /** Waits (up to two minutes) for the Library to finish loading after a reload. */
+    private fun waitForLibrary() {
+        Thread.sleep(300)
+        val until = System.currentTimeMillis() + 120_000
+        while (System.currentTimeMillis() < until && onMain { app.busy || app.screen != Screen.Library }) Thread.sleep(200)
+    }
+
     /** Starts filing the inbox into the archive in the background; false when it is already running. */
     fun startFiling(): Boolean {
         if (!filing.compareAndSet(false, true)) return false
@@ -336,6 +451,7 @@ class ArchiveServer(private val app: AppState) {
         val client = FileScopeClient(inbox)
         var moved = 0; var already = 0; var failed = 0
         val objects = LinkedHashSet<String>()
+        val folders = LinkedHashSet<String>()
         val filedLog = File(inbox, FILED_LIST)
         // Each top folder is one source (the phone names it after the telescope), scanned on its own
         // so a Seestar's MyWorks layout is recognised under it.
@@ -364,12 +480,14 @@ class ArchiveServer(private val app: AppState) {
                         moved++
                     }
                     objects += item.target
+                    folders += item.folders.filter { it != "lights" && it != "darks" }.joinToString("/")
                     filedLog.appendText(from.relativeTo(inbox).invariantSeparatorsPath + "\t" + item.source.size + "\n")
                 } catch (e: Exception) {
                     failed++
                 }
             }
         }
+        lastFiledFolders = folders
         // Folders the filing emptied.
         inbox.walkBottomUp().filter { it.isDirectory && it != inbox && it.listFiles().isNullOrEmpty() }.forEach { it.delete() }
         val left = inbox.walkTopDown().count { it.isFile && it.name != FILED_LIST }

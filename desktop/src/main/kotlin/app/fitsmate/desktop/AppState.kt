@@ -2255,6 +2255,14 @@ class AppState {
         return true
     }
 
+    /** The Library's nights whose subs are in [folders] ("Object/Scope/Date", relative to the archive). */
+    fun libraryIdsUnder(folders: Collection<String>): Set<String> {
+        val keys = folders.map { it.trim('/').lowercase() }.filter { it.isNotEmpty() }
+        return libraryTree.flatMap { t -> t.scopes.flatMap { s -> s.nights.filter { n ->
+            n.sets.any { set -> val p = set.path.trim('/').lowercase(); keys.any { k -> p == k || p.startsWith("$k/") } }
+        }.map { n -> libraryId(t, s, n) } } }.toSet()
+    }
+
     /** Stacks [ids] (Library tick ids) as the window's Stack selected does. False when a stack is already running. */
     fun stackForServer(ids: Set<String>, comet: Boolean = false): Boolean {
         if (batchRunning || stack.running) return false

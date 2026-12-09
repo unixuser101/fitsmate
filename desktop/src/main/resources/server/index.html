@@ -58,6 +58,12 @@
 <main>
   <div id="update"></div>
   <div id="status"></div>
+  <details class="upload" id="pullBox" open>
+    <summary>Pull tonight's subs from the telescope</summary>
+    <p class="dim" style="font-size:13px">The PC copies the telescope's new subs and their darks, files them into the archive, and stacks each night that came in. Subs already in the archive are skipped. The PC needs to reach the telescope: on its WiFi, or with the telescope on your home WiFi. Telescope: <span id="pullHost"></span></p>
+    <p><label><input type="checkbox" id="pullStack" checked> Stack each new night when they're filed</label></p>
+    <button class="primary" id="pullGo">Pull from the telescope</button>
+  </details>
   <details class="upload">
     <summary>Upload subs from this device</summary>
     <p class="dim" style="font-size:13px">Pick FITS subs (and darks). FitsMate on the PC files them into the archive as Object\Scope\Date\lights. On the FitsMate phone app you can also copy straight from the telescope: select nights, then Copy to Star Archive on PC.</p>
@@ -205,10 +211,14 @@ async function pollStatus() {
   let st;
   try { st = await api('/api/status'); } catch (e) { timer = setTimeout(pollStatus, 5000); return; }
   stacking = st.stacking;
-  const busy = st.stacking || st.filing;
+  const busy = st.stacking || st.filing || st.pulling;
   let h = '';
   if (note) h += '<div class="banner err">' + esc(note) + '</div>';
-  if (st.filing) h += '<div class="banner busy">' + esc(st.filingStatus || 'Filing uploads into the archive…') + '</div>';
+  if (st.pulling) h += '<div class="banner busy"><b>Pulling from the telescope</b><div class="dim">' + esc(st.pullStatus || '') + '</div><button id="cancelPull" style="margin-top:6px">Stop</button></div>';
+  else if (st.lastPull) h += '<div class="banner">' + esc(st.lastPull) + '</div>';
+  $('pullHost').textContent = st.scopeHost || 'not set yet (connect once in FitsMate on the PC)';
+  $('pullGo').disabled = !!(st.pulling || st.stacking || st.filing);
+  if (st.filing && !st.pulling) h += '<div class="banner busy">' + esc(st.filingStatus || 'Filing uploads into the archive…') + '</div>';
   else if (st.lastFiled) h += '<div class="banner">' + esc(st.lastFiled) + '</div>';
   if (st.batch && st.batch.length) {
     h += '<div class="banner' + (st.stacking ? ' busy' : '') + '"><b>' + (st.stacking ? 'Stacking on the PC' : 'Last stack') + '</b>' +
@@ -227,12 +237,20 @@ async function pollStatus() {
     slot.appendChild(liveImg);
   }
   const c = $('cancelStack'); if (c) c.onclick = () => api('/api/stack/cancel', { method: 'POST' });
+  const cp = $('cancelPull'); if (cp) cp.onclick = () => api('/api/scope/pull/cancel', { method: 'POST' });
   $('status').querySelectorAll('[data-view]').forEach(i => i.onclick = () => { $('viewImg').src = fileUrl(i.dataset.view); $('viewCap').textContent = ''; $('viewer').style.display = 'flex'; });
   updateBar();
   if (wasBusy && !busy) setTimeout(loadLibrary, 1500);
   wasBusy = busy;
   timer = setTimeout(pollStatus, busy ? 2000 : 8000);
 }
+
+$('pullGo').onclick = async () => {
+  $('pullGo').disabled = true;
+  const r = await api('/api/scope/pull', { method: 'POST', body: JSON.stringify({ stack: $('pullStack').checked }) }).catch(e => ({ error: e.message, _status: 0 }));
+  if (r._status !== 202) alertBanner(r.error || 'Could not start pulling from the telescope.');
+  else { note = ''; wasBusy = true; pollStatus(); }
+};
 
 $('upGo').onclick = async () => {
   const files = [...$('upFiles').files];
