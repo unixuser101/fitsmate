@@ -44,7 +44,9 @@
   details.upload summary { cursor:pointer; font-weight:600; }
   progress { width:100%; height:14px; }
   .viewer { position:fixed; inset:0; background:rgba(0,0,0,.92); z-index:10; display:none; align-items:center; justify-content:center; flex-direction:column; }
-  .viewer img { max-width:100%; max-height:85vh; }
+  /* Sized from the viewer box, not vh: inside the phone app's WebView vh can be 0, which drew the picture at zero height. */
+  .viewer { display:none; grid-template-rows:minmax(0,1fr) auto auto; justify-items:center; align-items:center; padding:8px 0 12px; box-sizing:border-box; touch-action:pinch-zoom; }
+  .viewer img { max-width:100%; max-height:100%; min-height:0; object-fit:contain; }
   .viewer .cap { color:#ccc; font-size:13px; padding:8px; }
 </style>
 </head>
@@ -64,7 +66,7 @@
     <p><label><input type="checkbox" id="pullStack" checked> Stack each new night when they're filed</label></p>
     <button class="primary" id="pullGo">Pull from the telescope</button>
   </details>
-  <details class="upload">
+  <details class="upload" id="uploadBox">
     <summary>Upload subs from this device</summary>
     <p class="dim" style="font-size:13px">Pick FITS subs (and darks). FitsMate on the PC files them into the archive as Object\Scope\Date\lights. On the FitsMate phone app you can also copy straight from the telescope: select nights, then Copy to Star Archive on PC.</p>
     <p><label>Telescope:
@@ -153,7 +155,7 @@ function render() {
         // Every Final shows as a JPG made on the PC, so TIFF and FITS edits open on a phone too.
         h += '<h3>Final</h3><div class="outputs">' + o.finals.map(f =>
           '<div class="output"><img loading="lazy" src="' + previewUrl(f.path, 480) + '" data-src="' + esc(previewUrl(f.path, 2400)) + '" data-view="' + esc(f.path) +
-          '" data-cap="' + esc(f.name) + '" alt="' + esc(f.name) + '" onerror="this.replaceWith(Object.assign(document.createElement(\'span\'),{className:\'dim\',textContent:\'No preview. \'}))">' +
+          '" data-cap="' + esc(f.name) + '" data-orig="' + esc(fileUrl(f.path)) + '" alt="' + esc(f.name) + '" onerror="finalThumbFailed(this)">' +
           esc(f.name) + '<br><a href="' + fileUrl(f.path, 1) + '">Download</a></div>').join('') + '</div>';
       }
       h += '</div>';
@@ -176,7 +178,7 @@ function updateBar() {
 
 $('list').addEventListener('click', e => {
   const v = e.target.closest('[data-view]');
-  if (v) { showPicture(v.dataset.src || fileUrl(v.dataset.view), v.dataset.cap || ''); return; }
+  if (v) { showPicture(v.dataset.src || fileUrl(v.dataset.view), v.dataset.cap || '', fileUrl(v.dataset.view)); return; }
   const head = e.target.closest('[data-open]');
   if (head) { const n = head.dataset.open; open.has(n) ? open.delete(n) : open.add(n); render(); }
 });
@@ -185,12 +187,21 @@ $('list').addEventListener('change', e => {
   if (t.dataset.id) { t.checked ? selected.add(t.dataset.id) : selected.delete(t.dataset.id); render(); }
   if (t.dataset.group) { for (const i of JSON.parse(t.dataset.group)) t.checked ? selected.add(i) : selected.delete(i); render(); }
 });
-function showPicture(url, cap) {
+// A Final's small picture failed: show the file itself if the browser can, else say so (the tile still opens).
+function finalThumbFailed(img) {
+  if (img.dataset.orig && img.src.indexOf('/api/preview') >= 0 && /\.(jpe?g|png|gif|webp)$/i.test(img.dataset.cap || '')) { img.src = img.dataset.orig; return; }
+  img.onerror = null; img.removeAttribute('src'); img.alt = 'No preview';
+}
+function showPicture(url, cap, original) {
   $('viewCap').textContent = cap ? cap + ' (loading…)' : 'Loading…';
   $('viewImg').onload = () => { $('viewCap').textContent = cap; };
-  $('viewImg').onerror = () => { $('viewCap').textContent = "Couldn't show this picture. Use Download instead."; };
+  $('viewImg').onerror = () => {
+    // The phone-sized copy failed: try the file itself once.
+    if (original && $('viewImg').src.indexOf('/api/preview') >= 0) { $('viewImg').src = original; return; }
+    $('viewCap').textContent = "Couldn't show this picture. Use Download instead.";
+  };
   $('viewImg').src = url;
-  $('viewer').style.display = 'flex';
+  $('viewer').style.display = 'grid';
 }
 $('viewClose').onclick = () => { $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); };
 $('viewer').onclick = e => { if (e.target.id === 'viewer') $('viewClose').onclick(); };
@@ -288,7 +299,7 @@ $('upGo').onclick = async () => {
 };
 
 // In the FitsMate phone app, subs are sent from the telescope screens instead.
-if (/FitsMateApp/.test(navigator.userAgent)) document.querySelector('details.upload').outerHTML =
+if (/FitsMateApp/.test(navigator.userAgent)) $('uploadBox').outerHTML =
   '<p class="dim" style="font-size:13px">To add subs: go back, connect your telescope (or open a phone or USB folder), select nights and choose Star Archive on PC.</p>';
 // FitsMate on the PC can update itself from here: it downloads the new build, restarts, and this page reconnects.
 async function checkUpdate(fresh) {
@@ -307,7 +318,7 @@ async function checkUpdate(fresh) {
       if (r._status !== 202) { box.innerHTML = '<div class="banner err">' + esc(r.error || 'Could not start the update.') + '</div>'; return; }
       waitForRestart(u.build, u.latest);
     };
-  } else box.innerHTML = '';
+  } else box.innerHTML = '<div class="dim" style="font-size:12px;margin-bottom:6px">FitsMate on the PC: build ' + esc(String(u.build)) + ' (up to date)</div>';
 }
 async function waitForRestart(from, to) {
   const box = $('update');

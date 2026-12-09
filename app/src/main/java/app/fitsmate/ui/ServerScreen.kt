@@ -58,6 +58,8 @@ fun ServerScreen(state: UiState, vm: ScopeViewModel) {
                 cookies.setCookie(base, cookie)
                 cookies.flush()
                 WebView(ctx).apply {
+                    // Fill the screen: a wrap-content WebView reports a zero-height viewport (CSS vh), so pictures drew at zero height.
+                    layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     // Pinch to zoom into a Final picture.
