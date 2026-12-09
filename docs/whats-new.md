@@ -5,6 +5,14 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## The PC stacks what the phone sends (Windows)
+
+- **Subs sent from the phone are stacked by themselves** once the PC has filed them into the archive:
+  each night with new subs is stacked, as Pull from the telescope does. Turn it off under Star
+  Archive server (**Stack each night the phone uploads**).
+- The folder each finished stack's FITS is also copied to (Library) is now described as a processing
+  folder: AstroWizard's, or the one you open in PixInsight with RC Astro.
+
 ## Pull from the telescope, from the phone (Windows)
 
 - **Pull tonight's subs from the telescope** on the Star Archive web page: the PC copies the

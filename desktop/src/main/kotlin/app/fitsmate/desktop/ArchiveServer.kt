@@ -116,7 +116,11 @@ class ArchiveServer(private val app: AppState) {
             path == "/api/live.jpg" -> live(ex)
             path == "/api/file" -> archiveFile(ex, query["path"].orEmpty(), query["download"] != null)
             path == "/api/upload" -> upload(ex, method, query["path"].orEmpty())
-            path == "/api/ingest" && method == "POST" -> send(ex, if (startFiling()) 202 else 409, status())
+            path == "/api/ingest" && method == "POST" -> {
+                // The phone says whether to stack what it sent; else the PC's own setting.
+                val stack = query["stack"]?.let { it == "1" || it == "true" } ?: onMain { app.stackUploads }
+                send(ex, if (startFiling(stack)) 202 else 409, status())
+            }
             path == "/api/scope/pull" && method == "POST" -> {
                 val body = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
                 val why = startPull(body.optBoolean("stack", true))
@@ -387,11 +391,8 @@ class ArchiveServer(private val app: AppState) {
         pullStatus = "Reading the archive"
         if (!onMain { app.reloadLibraryForServer() }) return "$copied $filedSummary The Library refreshes when the running job finishes."
         waitForLibrary()
-        if (!stack) return "$copied $filedSummary"
-        val ids = onMain { app.libraryIdsUnder(lastFiledFolders) }
-        if (ids.isEmpty()) return "$copied $filedSummary No night to stack."
-        val started = onMain { app.stackForServer(ids) }
-        return "$copied $filedSummary " + (if (started) "Stacking ${ids.size} night(s)." else "Could not start stacking: a stack is already running.")
+        if (!stack || lastFiledFolders.isEmpty()) return "$copied $filedSummary"
+        return "$copied $filedSummary " + stackFiled()
     }
 
     /** The telescope at [host]: a DWARF over FTP, else a Seestar over its network share. */
@@ -414,12 +415,13 @@ class ArchiveServer(private val app: AppState) {
     }
 
     /** Starts filing the inbox into the archive in the background; false when it is already running. */
-    fun startFiling(): Boolean {
+    fun startFiling(stack: Boolean = false): Boolean {
         if (!filing.compareAndSet(false, true)) return false
         filingStatus = "Filing uploads into the archive"
         Thread({
+            var ok = false
             try {
-                lastFiled = fileInbox()
+                lastFiled = fileInbox(); ok = true
             } catch (e: Exception) {
                 lastFiled = "Filing stopped: ${e.message ?: e}"
             } finally {
@@ -428,9 +430,20 @@ class ArchiveServer(private val app: AppState) {
             }
             app.serverActivity = lastFiled
             val reloaded = onMain { app.reloadLibraryForServer() }
-            if (!reloaded) lastFiled += " The Library refreshes when the running stack finishes."
+            if (!reloaded) { lastFiled += " The Library refreshes when the running stack finishes."; return@Thread }
+            if (!ok || !stack || lastFiledFolders.isEmpty()) return@Thread
+            waitForLibrary()
+            lastFiled += " " + stackFiled()
+            app.serverActivity = lastFiled
         }, "fitsmate-filing").apply { isDaemon = true }.start()
         return true
+    }
+
+    /** Stacks the nights the last filing brought in; a line saying so. */
+    private fun stackFiled(): String {
+        val ids = onMain { app.libraryIdsUnder(lastFiledFolders) }
+        if (ids.isEmpty()) return "No night to stack."
+        return if (onMain { app.stackForServer(ids) }) "Stacking ${ids.size} night(s)." else "Not stacked: a stack is already running."
     }
 
     /**
@@ -478,9 +491,10 @@ class ArchiveServer(private val app: AppState) {
                         to.parentFile.mkdirs()
                         Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
                         moved++
+                        // Only nights with new subs are worth stacking again.
+                        folders += item.folders.filter { it != "lights" && it != "darks" }.joinToString("/")
                     }
                     objects += item.target
-                    folders += item.folders.filter { it != "lights" && it != "darks" }.joinToString("/")
                     filedLog.appendText(from.relativeTo(inbox).invariantSeparatorsPath + "\t" + item.source.size + "\n")
                 } catch (e: Exception) {
                     failed++

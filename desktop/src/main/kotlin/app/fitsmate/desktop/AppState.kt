@@ -2200,6 +2200,10 @@ class AppState {
     // ---- Star Archive server: the phone (or any browser) uploads subs and stacks over the network ----
 
     /** Serve the archive on the network. Remembered, so the server starts with FitsMate. */
+    /** Stack the nights the phone uploads once the server has filed them into the archive. */
+    var stackUploads by mutableStateOf(prefs.getProperty("server.stackUploads", "true") == "true")
+        private set
+    fun chooseStackUploads(on: Boolean) { stackUploads = on; prefs.setProperty("server.stackUploads", on.toString()); savePrefs() }
     var serverOn by mutableStateOf(prefs.getProperty("server.on", "false") == "true")
         private set
     var serverPort by mutableStateOf(prefs.getProperty("server.port", "${ArchiveServer.DEFAULT_PORT}").toIntOrNull() ?: ArchiveServer.DEFAULT_PORT)
