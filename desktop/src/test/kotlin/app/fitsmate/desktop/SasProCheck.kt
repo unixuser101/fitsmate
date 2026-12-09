@@ -28,7 +28,9 @@ fun main(args: Array<String>) {
         val c = EdgeCrop.find(listOf(lum), w, h, 1.5, 0.0)
         check(c.x == 0 && c.y == 20 && c.x + c.w == 360 && c.y + c.h == 300) { "edge crop: ${c.describe()}" }
         println("edge crop: ok (${c.describe()})")
-        File("/tmp/m1/stack.fits").takeIf { it.isFile }?.let { f -> val o = File.createTempFile("crop", ".fits"); println("M1: " + EdgeCrop.crop(f, o, (System.getenv("TOL") ?: "1.5").toDouble(), 0.01).describe()); SasProWorkflows.writeThumb(f, File("/tmp/m1/crop_before.jpg"), 800, true); SasProWorkflows.writeThumb(o, File("/tmp/m1/crop_after.jpg"), 800, true) }
+        File("/tmp/m1/stack.fits").takeIf { it.isFile }?.let { f -> val o = File.createTempFile("crop", ".fits"); println("M1: " + EdgeCrop.crop(f, o, (System.getenv("TOL") ?: "1.5").toDouble(), 0.01).describe()); SasProWorkflows.writeThumb(f, File("/tmp/m1/crop_before.jpg"), 800, true); SasProWorkflows.writeThumb(o, File("/tmp/m1/crop_after.jpg"), 800, true)
+            val hdr = o.inputStream().buffered().use { app.fitsmate.core.Fits.readHeader(it) }; println("FMCROPX=${hdr.int("FMCROPX")} FMCROPY=${hdr.int("FMCROPY")}")
+            EdgeCrop.drawBox(f, File("/tmp/m1/crop_box.jpg"), EdgeCrop.crop(f, o, 1.5, 0.01), true) }
         if (args.isEmpty()) return
     }
     val out = File(args.getOrElse(1) { "build/saspro-check" }).apply { mkdirs() }
