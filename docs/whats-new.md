@@ -5,6 +5,17 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Pull from the telescope, from the phone (Windows)
+
+- **Pull tonight's subs from the telescope** on the Star Archive web page: the PC copies the
+  telescope's new subs and their matched darks, files them into the archive as
+  Object\Scope\Date\lights, and stacks each night that came in. Everything runs on the PC; the phone
+  only starts it and shows the progress, the live stack and the result.
+- Subs already in the archive are skipped, so pulling again only brings new nights. **Stop** stops
+  it, and pulling again carries on where it stopped.
+- The PC must reach the telescope: on the telescope's WiFi, or with the telescope on your home WiFi
+  (station mode). It uses the telescope address FitsMate on the PC last connected to.
+
 ## Deeper Gaia stars on request (Windows and Android)
 
 - **Download deeper Gaia stars for each stack** (off by default): when a stack is finished, Gaia DR3
