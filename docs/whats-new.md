@@ -5,6 +5,14 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Field backups reach the PC by themselves (Android)
+
+- **Phone/USB copies: also send to the PC when back on home WiFi**: in the field, back the night up
+  to the phone or a USB drive as usual; when the phone is next on WiFi and FitsMate on the PC
+  answers, the subs and darks are sent to the Star Archive in the background, and the PC files and
+  stacks them. It keeps trying while the PC can't be reached (on the telescope's WiFi, or the PC off),
+  and carries on where it stopped.
+
 ## Send the phone's stack to the PC for full processing (Android and Windows)
 
 - After stacking on the phone, **Send subs and stack to PC for full processing** sends the stack's

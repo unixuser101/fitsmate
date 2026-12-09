@@ -23,6 +23,7 @@ import app.fitsmate.data.Destination
 import app.fitsmate.data.DriveAuth
 import app.fitsmate.data.DriveDestination
 import app.fitsmate.data.DriveQueue
+import app.fitsmate.data.PcQueue
 import app.fitsmate.data.DriveUploadWorker
 import androidx.work.WorkInfo
 import app.fitsmate.core.stack.Resolution as StackResolution
@@ -114,6 +115,8 @@ data class UiState(
     val stackedOnly: Boolean = false,
     val includeDarks: Boolean = true,
     val uploadLater: Boolean = false,
+    /** Field mode: phone/USB copies also go to FitsMate on the PC when the phone is back on home WiFi. */
+    val sendToPcLater: Boolean = false,
     /** Light frames marked bad in the reviewer: deleted on request, and never copied. */
     val badFrames: Set<String> = emptySet(),
     val frameStats: Map<String, FrameStats> = emptyMap(),
@@ -152,7 +155,7 @@ data class UiState(
 class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     val repo = ScopeRepository(app)
     private val prefs = app.getSharedPreferences("fitsmate", Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true), uploadLater = prefs.getBoolean("uploadLater", false),
+    private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true), uploadLater = prefs.getBoolean("uploadLater", false), sendToPcLater = prefs.getBoolean("sendToPcLater", false),
         badFrames = prefs.getStringSet("badFrames", emptySet())!!.toSet(),
         serverAddress = prefs.getString("serverAddress", "") ?: "", serverKey = prefs.getString("serverKey", "") ?: "",
         // "app" is the Application here, so the package is reached through an import.
@@ -243,7 +246,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         }
         prefs.edit().putString("dest", destination.toString()).apply()
         val name = destinationName(destination)
-        transfer(name, move, queueTree = destination.takeIf { _state.value.uploadLater }) { FolderDestination(app, destination, name) }
+        transfer(name, move, queueTree = destination.takeIf { _state.value.uploadLater }, pcTree = destination.takeIf { _state.value.sendToPcLater && _state.value.serverSet }) { FolderDestination(app, destination, name) }
     }
 
     /** Google sign-in result the screen must act on: a consent screen to show. */
@@ -585,6 +588,12 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(sessions = sessions, screen = Screen.Sessions, selected = emptySet(), filter = "All") }
     }
 
+    fun setSendToPcLater(on: Boolean) {
+        prefs.edit().putBoolean("sendToPcLater", on).apply()
+        _state.update { it.copy(sendToPcLater = on) }
+        if (on) PcQueue.schedule(getApplication(), now = true)
+    }
+
     fun setUploadLater(on: Boolean) {
         prefs.edit().putBoolean("uploadLater", on).apply()
         _state.update { it.copy(uploadLater = on) }
@@ -648,7 +657,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     val lastWasDrive: Boolean get() = prefs.getString("destKind", null) == "drive"
 
-    private fun transfer(label: String, move: Boolean, queueTree: Uri? = null, after: suspend (CopyResult) -> Unit = {}, destination: suspend () -> Destination) {
+    private fun transfer(label: String, move: Boolean, queueTree: Uri? = null, pcTree: Uri? = null, after: suspend (CopyResult) -> Unit = {}, destination: suspend () -> Destination) {
         if (!label.startsWith("Google Drive") && !label.startsWith("Star Archive")) prefs.edit().putString("destKind", "folder").apply()
         val st = _state.value
         val sessions = st.selectedSessions
@@ -677,6 +686,11 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                     DriveQueue.add(getApplication(), sessions.map { DriveQueue.Entry(queueTree, it.path.trim('/').split('/').filter { p -> p.isNotEmpty() }) })
                     DriveQueue.schedule(getApplication())
                     refreshQueue()
+                }
+                if (pcTree != null && result.copied + result.skipped > 0) {
+                    val source = app.fitsmate.core.FolderScheme.clean(repo.brand)
+                    PcQueue.add(getApplication(), sessions.map { PcQueue.Entry(pcTree, it.path.trim('/').split('/').filter { p -> p.isNotEmpty() }, source) })
+                    PcQueue.schedule(getApplication())
                 }
                 if (move && result.deleted > 0) {
                     val sessionsNow = runCatching { repo.scan() }.getOrNull()

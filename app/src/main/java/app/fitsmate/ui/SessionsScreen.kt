@@ -179,6 +179,13 @@ fun SessionsScreen(state: UiState, vm: ScopeViewModel) {
                             })
                             Text("Phone/USB copies: also upload to Google Drive when online", style = MaterialTheme.typography.bodyMedium)
                         }
+                        if (state.serverSet) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = state.sendToPcLater, onCheckedChange = { on ->
+                                vm.setSendToPcLater(on)
+                                if (on && android.os.Build.VERSION.SDK_INT >= 33) notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                            })
+                            Text("Phone/USB copies: also send to the PC when back on home WiFi (it files and stacks them)", style = MaterialTheme.typography.bodyMedium)
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             FilterChip(selected = !moveMode, onClick = { moveMode = false }, label = { Text("Copy") })
                             FilterChip(selected = moveMode, onClick = { moveMode = true }, label = { Text("Move") })
