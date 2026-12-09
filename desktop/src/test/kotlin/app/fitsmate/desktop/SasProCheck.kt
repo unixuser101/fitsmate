@@ -58,6 +58,15 @@ fun main(args: Array<String>) {
     if (rc != null) check(rep2.extra.size == 2 && rep2.done.contains("Stars put back (screen blend)"), "starless and stars made, stretched and put back")
     for (f in listOf(full) + rep2.extra) SasProWorkflows.writeJpg(f, File(out, f.nameWithoutExtension + ".jpg"))
 
+    // A real stack (args[3]), if given: the RC Astro workflow on it, for looking at the result.
+    args.getOrNull(3)?.takeIf { it.isNotBlank() }?.let { path ->
+        val real = File(path)
+        val res = File(out, real.nameWithoutExtension + "_SASpro_OSCRC.fits")
+        val rep = SasProWorkflows.run(sas, SasProWorkflows.byId("osc_rc")!!, real, res, File(out, "work"), log = {}, progress = { println("   step: $it") }, rc = rc)
+        println("   real stack done: ${rep.done}\n   skipped: ${rep.skipped}")
+        SasProWorkflows.writeJpg(res, File(out, res.nameWithoutExtension + ".jpg"))
+    }
+
     // Plate solving: with no Gaia index or ASTAP set up this fails, and the reason comes back.
     val notes = ArrayList<String>()
     val s = sas.solve(stack, File(out, "work")) { notes += it }

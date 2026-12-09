@@ -275,7 +275,8 @@ The settings above the object list decide where stacks go and what happens to th
   with it. Each tool needs its RC Astro licence activated on the PC.
 - **After each new stack, run SASpro's…:** Nothing, **Beginner OSC with RC Astro**, **RC Astro
   Cleanup**, **Beginner OSC (Cosmic Clarity)**, **Cosmic Clarity Cleanup** or **Quick finish (no AI)**.
-  Beginner OSC with RC Astro also keeps the starless and stars-only images (`_starless`, `_stars`). The same workflows are in **Finish in SASpro ▾** on each object and
+  Beginner OSC with RC Astro also keeps the starless and stars-only images (`_starless`, `_stars`)
+  in **Final\Parts**, out of the way of your pictures. The same workflows are in **Finish in SASpro ▾** on each object and
   **SASpro workflow ▾** beside each stack. Results go in the object's **Final** folder
   (`<stack>_SASpro_<workflow>.fits` and `.jpg`, with `_log.txt`). Each step starts SASpro afresh,
   so a workflow takes a minute or more, and longer with Cosmic Clarity.

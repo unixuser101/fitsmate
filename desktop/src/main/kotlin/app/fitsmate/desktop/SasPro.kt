@@ -250,9 +250,11 @@ object SasProWorkflows {
     }
 
     /**
-     * [steps] run on the stack. When [starless] is set, StarXTerminator then splits the image:
-     * [starless] runs on the starless image, [stars] on the stars alone, and the two are put back
-     * together (screen blend), as the canned workflow's Add Stars does.
+     * [steps] run on the stack (stretch included). When [starless] is set, StarXTerminator then
+     * splits the stretched image: [starless] runs on the starless image, [stars] on the stars alone,
+     * and the two are put back together (screen blend), as the canned workflow's Add Stars does.
+     * Splitting after the stretch keeps the stars and the nebula at the same brightness: stretching
+     * a starless image on its own over-brightens the nebula (seen on M 1).
      */
     class Workflow(
         val id: String, val name: String, val basedOn: String, val description: String, val steps: List<Step>,
@@ -269,31 +271,37 @@ object SasProWorkflows {
     private val denoise = Step.Ai("Cosmic Clarity denoise", listOf("cc", "denoise", "--temp-stretch"))
     private val blurX = Step.Rc("BlurXTerminator", "bxt")
     private val noiseX = Step.Rc("NoiseXTerminator", "nxt")
-    private val stretch = Step.Tool("Statistical Stretch", "stat_stretch", mapOf("target_median" to 0.2, "linked" to false))
-    private val curves = Step.Tool("Curves", "curves", mapOf("shape" to "s_mild", "amount" to 0.5))
-    private val texture = Step.Tool("Texture & Clarity", "texture_clarity", mapOf("t_amt" to 0.15, "c_amt" to 0.15))
-    private val starStretch = Step.Tool("Star Stretch", "star_stretch", mapOf("stretch_factor" to 5.0, "color_boost" to 1.0))
+    // Tuned on a real M 1 stack: a gentler, colour-keeping stretch with the highlights compressed,
+    // so bright cores (M 1, M 42, galaxy cores) keep their structure instead of going white.
+    private val stretch = Step.Tool("Statistical Stretch", "stat_stretch", mapOf("target_median" to 0.15, "linked" to false,
+        "luma_only" to true, "luma_blend" to 0.6, "hdr_compress" to true, "hdr_amount" to 0.5, "hdr_knee" to 0.55))
+    // One-shot colour cameras leave a green cast; SCNR takes it out.
+    private val green = Step.Tool("Remove Green (SCNR)", "remove_green", mapOf("amount" to 0.6), colourOnly = true)
+    private val curves = Step.Tool("Curves", "curves", mapOf("shape" to "s_mild", "amount" to 0.3))
+    private val saturation = Step.Tool("Saturation", "satchroma", mapOf("strength" to 1.5), colourOnly = true)
 
     val all: List<Workflow> = listOf(
         Workflow("osc_rc", "Beginner OSC with RC Astro", "Beginner OSC Workflow",
-            "The whole canned workflow: gradient, background, colour, BlurXTerminator and NoiseXTerminator while linear, " +
-                "StarXTerminator splits off the stars, the starless image is stretched with contrast and texture, the stars get Star Stretch, " +
-                "then they are put back. The starless and stars-only images are kept too.",
-            listOf(gradient, neutral, balance, blurX, noiseX),
-            starless = listOf(stretch, curves, texture), stars = listOf(starStretch)),
+            "The whole canned workflow: gradient, background, colour, BlurXTerminator and NoiseXTerminator while linear, then the stretch. " +
+                "StarXTerminator then takes the stars off so contrast and colour go on the nebula or galaxy alone, and the stars are put back.",
+            listOf(gradient, neutral, balance, blurX, noiseX, stretch, green),
+            starless = listOf(curves, saturation)),
         Workflow("rc", "RC Astro Cleanup", "Cosmic Clarity Cleanup, with RC Astro",
-            "Gradient removal, BlurXTerminator and NoiseXTerminator, stretch and contrast. Stars stay in.",
-            listOf(gradient, blurX, noiseX, stretch, curves)),
+            "Gradient removal, BlurXTerminator and NoiseXTerminator, stretch, contrast and colour. Stars stay in.",
+            listOf(gradient, blurX, noiseX, stretch, green, curves, saturation)),
         Workflow("osc", "Beginner OSC (Cosmic Clarity)", "Beginner OSC Workflow",
-            "Gradient removal, neutral background, colour balance, Cosmic Clarity sharpen and denoise while linear, stretch, contrast and texture. Stars stay in.",
-            listOf(gradient, neutral, balance, sharpen, denoise, stretch, curves, texture)),
+            "Gradient removal, neutral background, colour balance, Cosmic Clarity sharpen and denoise while linear, stretch, contrast and colour. Stars stay in.",
+            listOf(gradient, neutral, balance, sharpen, denoise, stretch, green, curves, saturation)),
         Workflow("cc", "Cosmic Clarity Cleanup", "Cosmic Clarity Cleanup",
-            "Gradient removal, Cosmic Clarity sharpen and denoise, stretch and contrast.",
-            listOf(gradient, sharpen, denoise, stretch, curves)),
+            "Gradient removal, Cosmic Clarity sharpen and denoise, stretch, contrast and colour.",
+            listOf(gradient, sharpen, denoise, stretch, green, curves, saturation)),
         Workflow("quick", "Quick finish (no AI)", "Beginner OSC Workflow, without the AI steps",
-            "Gradient, background, colour, stretch, contrast and texture. Quickest; needs no GPU or RC Astro.",
-            listOf(gradient, neutral, balance, stretch, curves, texture)),
+            "Gradient, background, colour, stretch, contrast and colour. Quickest; needs no GPU or RC Astro.",
+            listOf(gradient, neutral, balance, stretch, green, curves, saturation)),
     )
+
+    /** Folder in Final that holds a workflow's starless and stars-only images; the Library leaves it out of the versions. */
+    const val PARTS_FOLDER = "Parts"
 
     fun byId(id: String): Workflow? = all.firstOrNull { it.id == id }
 
@@ -387,7 +395,11 @@ object SasProWorkflows {
                 } else {
                     progress("Stars only (the image minus its starless version)")
                     val stars = r.temp()
-                    combine(current, starless, stars, header) { a, b -> maxOf(0f, a - b) }
+                    // Unscreened, so a screen blend of the untouched starless and these stars gives back the image exactly.
+                    combine(current, starless, stars, header) { o, sl ->
+                        val oc = o.coerceIn(0f, 1f); val sc = sl.coerceIn(0f, 1f)
+                        ((oc - sc) / maxOf(1f - sc, 1e-6f)).coerceIn(0f, 1f)
+                    }
                     val finishedStarless = r.steps(wf.starless, starless, " (starless)")
                     val finishedStars = r.steps(wf.stars, stars, " (stars)")
                     progress("Putting the stars back")
@@ -395,10 +407,11 @@ object SasProWorkflows {
                     combine(finishedStarless, finishedStars, combined, header) { a, b -> 1f - (1f - a.coerceIn(0f, 1f)) * (1f - b.coerceIn(0f, 1f)) }
                     r.done += "Stars put back (screen blend)"
                     current = combined
+                    // The halves go in a Parts folder beside the picture, so the Final folder shows one result.
                     val base = output.name.substringBeforeLast('.')
+                    val parts = File(output.absoluteFile.parentFile, PARTS_FOLDER).apply { mkdirs() }
                     for ((f, suffix) in listOf(finishedStarless to "_starless", finishedStars to "_stars")) {
-                        val keep = File(output.parentFile, base + suffix + ".fits")
-                        output.parentFile?.mkdirs()
+                        val keep = File(parts, base + suffix + ".fits")
                         f.copyTo(keep, overwrite = true); extra += keep
                     }
                 }
