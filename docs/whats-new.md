@@ -5,6 +5,20 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Picture settings (Windows and Android)
+
+The **⚙** button at the top of the Star Archive page opens Picture settings: your signature (typed or
+your picture), your logo, the info box and which details it shows, and your location. Sign & info starts
+from these, and for each picture you can still turn the signature, logo and info box on or off, or
+change a detail, without changing your settings.
+
+## Observatory or company logo, and easier signature upload (Windows and Android)
+
+Sign & info now shows the **Upload signature PNG** button straight away (it was hidden until you
+picked "My signature picture"). There is also an **Observatory or company logo** option: upload a PNG
+once and tick it. Its colours are kept. With the info box it sits beside the signature; on the
+picture alone it goes in the bottom-left corner.
+
 ## Your own signature picture, and choose what the info box says (Windows and Android)
 
 In **Sign & info**, pick **My signature picture** and upload a PNG from the phone. A see-through PNG
