@@ -7,7 +7,8 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 ## Picture settings (Windows and Android)
 
-The **⚙** button at the top of the Star Archive page opens Picture settings: your signature (typed or
+**⚙ Picture settings** (top of the Star Archive page, beside each object's Final pictures, and
+**⚙ Picture settings** at the top of every screen in FitsMate on the PC, which opens it in your browser) opens Picture settings: your signature (typed or
 your picture), your logo, the info box and which details it shows, and your location. Sign & info starts
 from these, and for each picture you can still turn the signature, logo and info box on or off, or
 change a detail, without changing your settings.
