@@ -453,6 +453,10 @@ fun ResolutionChooser(state: AppState, enabled: Boolean = true) {
         Checkbox(checked = state.removeGradient, onCheckedChange = { state.chooseRemoveGradient(it) }, enabled = enabled)
         Text("Remove gradients: light pollution, moonlight and vignetting, and make the sky neutral grey", style = MaterialTheme.typography.bodySmall)
     }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = state.colourCalibrate, onCheckedChange = { state.chooseColourCalibrate(it) }, enabled = enabled)
+        Text("Calibrate colours on the stars: plate solve, then match the stars' colours to the Gaia catalogue", style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable
@@ -1080,6 +1084,7 @@ fun StackResultPanel(state: AppState, saveName: String, combined: Boolean = fals
         if (!combined) Text(st.darks?.let { "Darks subtracted: $it" } ?: "No matching dark was found, so none was subtracted.", style = MaterialTheme.typography.bodySmall)
         if (!combined) Text(st.flats?.let { "Flats applied: $it" } ?: "No flats beside the lights, so no flat correction.", style = MaterialTheme.typography.bodySmall)
         Text(r.wcs?.let { w -> "On the sky: " + (r.fieldObjects.take(5).joinToString(", ").ifEmpty { "no catalogued objects" }) + " (plate solved, %.2f″ per pixel, saved in the FITS)".format(w.scaleArcsec) } ?: "Not plate solved (see the log).", style = MaterialTheme.typography.bodySmall)
+        if (r.colourStars > 0) Text("Colours calibrated on ${r.colourStars} catalogue stars.", style = MaterialTheme.typography.bodySmall)
         if (r.skipped.isNotEmpty()) Text("Left out: " + r.skipped.joinToString("; "), style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
         Text("Crop", style = MaterialTheme.typography.titleSmall)

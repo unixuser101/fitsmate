@@ -126,6 +126,8 @@ data class UiState(
     val stackResolution: app.fitsmate.core.stack.Resolution = app.fitsmate.core.stack.Resolution.AUTO,
     /** Take gradients (light pollution, moon, vignetting) out of each new stack. */
     val removeGradient: Boolean = true,
+    /** Calibrate each new colour stack's colours on the catalogue's star colours (needs plate solving). */
+    val colourCalibrate: Boolean = true,
     /** Other sessions (nights) of the same target to stack together with the open one. */
     val stackExtra: Set<String> = emptySet(),
     /** Phone or USB folders added to the stack, e.g. another telescope's frames. */
@@ -151,7 +153,8 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         serverAddress = prefs.getString("serverAddress", "") ?: "", serverKey = prefs.getString("serverKey", "") ?: "",
         // "app" is the Application here, so the package is reached through an import.
         stackResolution = runCatching { StackResolution.valueOf(prefs.getString("resolution", "AUTO") ?: "AUTO") }.getOrDefault(StackResolution.AUTO),
-        removeGradient = prefs.getBoolean("removeGradient", true)))
+        removeGradient = prefs.getBoolean("removeGradient", true),
+        colourCalibrate = prefs.getBoolean("colourCalibrate", true)))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var copyJob: Job? = null
 
@@ -311,6 +314,10 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("resolution", r.name).apply()
         _state.update { it.copy(stackResolution = r) }
     }
+    fun setColourCalibrate(on: Boolean) {
+        prefs.edit().putBoolean("colourCalibrate", on).apply()
+        _state.update { it.copy(colourCalibrate = on) }
+    }
     fun setRemoveGradient(on: Boolean) {
         prefs.edit().putBoolean("removeGradient", on).apply()
         _state.update { it.copy(removeGradient = on) }
@@ -406,6 +413,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         val method = _state.value.stackMethod
         val resolution = _state.value.stackResolution
         val removeGradient = _state.value.removeGradient
+        val colourCalibrate = _state.value.colourCalibrate
         stackCancelled = false
         stackJob = viewModelScope.launch {
             _state.update { it.copy(stack = StackState(running = true, frames = stackFrameCount(session), nights = sessions.size + it.stackFolders.sumOf { f -> f.sessions })) }
@@ -431,7 +439,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                     val work = File(getApplication<Application>().cacheDir, "stackwork")
                     app.fitsmate.core.stack.Stacker(work).stack(
                         inputs,
-                        app.fitsmate.core.stack.Stacker.Options(method, comet = comet, resolution = resolution, removeGradient = removeGradient),
+                        app.fitsmate.core.stack.Stacker.Options(method, comet = comet, resolution = resolution, removeGradient = removeGradient, colourCalibrate = colourCalibrate),
                         onProgress = { p -> _state.update { it.copy(stack = it.stack.copy(progress = p)) } },
                         isCancelled = { stackCancelled },
                         onPreview = { lp ->

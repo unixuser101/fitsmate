@@ -5,6 +5,20 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Photometric colour calibration (Windows and Android)
+
+- **True star colours**: after plate solving, each colour stack's catalogue stars are measured in red,
+  green and blue and compared with the colours Gaia gives them (B-V), as Siril's photometric colour
+  calibration does. Red and blue are scaled so the stars come out their real colours, with a Sun-like
+  star white. The sky stays neutral.
+- On real DWARF mini M 31 subs it calibrates on 31 stars with 0.12 mag scatter, and takes the green
+  cast off the galaxy.
+- The stack shows **Colours calibrated on 31 catalogue stars**, the FITS gets `PCC = T`, and the
+  preview is stretched as one so the calibrated colours show. Untick **Calibrate colours on the stars**
+  to keep the camera's own colours. It needs at least 6 catalogue stars in the field.
+- The bundled star catalogue now carries each star's colour (from Gaia DR3 and Hipparcos, via
+  Stellarium's catalogues), 0.5 MB more.
+
 ## Gradient removal (Windows and Android)
 
 - **Gradients are taken out of every stack**: light pollution, moonlight and leftover vignetting, as

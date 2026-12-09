@@ -6,7 +6,7 @@ import java.nio.file.Files
 import javax.imageio.ImageIO
 import kotlin.test.Test
 
-/** Real subs stacked with and without gradient removal, saved side by side. Runs only when FITSMATE_REAL_FLATS names a folder of lights and FITSMATE_REAL_OUT a folder for the picture. */
+/** Real subs stacked as they come and with gradient removal and colour calibration, saved side by side. Runs only when FITSMATE_REAL_FLATS names a folder of lights and FITSMATE_REAL_OUT a folder for the picture. */
 class RealGradientTest {
     @Test fun compare() {
         val dir = System.getenv("FITSMATE_REAL_FLATS")?.let(::File)?.takeIf { it.isDirectory } ?: return
@@ -14,7 +14,7 @@ class RealGradientTest {
         val subs = dir.listFiles { f -> f.isFile && f.name.endsWith(".fits", true) }!!.sorted()
         val inputs = subs.map { f -> Stacker.Input(f.name, local = true) { it(f.inputStream()) } }
         val results = listOf(false, true).map { on ->
-            Stacker(Files.createTempDirectory("rg").toFile()).stack(inputs, Stacker.Options(resolution = Resolution.HALF, removeGradient = on), log = { if ("Gradient" in it || "gradient" in it) println(it) })
+            Stacker(Files.createTempDirectory("rg").toFile()).stack(inputs, Stacker.Options(resolution = Resolution.FULL, removeGradient = on, colourCalibrate = on), log = { if ("radient" in it || "olour" in it || "Plate" in it) println(it) })
         }
         val w = results[0].width; val h = results[0].height
         val img = BufferedImage(2 * w + 10, h, BufferedImage.TYPE_INT_RGB)
