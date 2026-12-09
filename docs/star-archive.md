@@ -16,9 +16,10 @@ folder, for example `D:\Astronomy\Star Data`. FitsMate remembers it, so next tim
 **Open Library: D:\Astronomy\Star Data** and goes straight back. **Another archive…** opens a
 different one. With a folder already open, **Library** is also at the top right of that page.
 
-The first screen shows only the Library and the **Star Archive server**. Connecting a telescope,
-opening a folder or FITS files, and combining stacks are under **Other tools…** at the top of the
-Library. Before you have an archive, they show on the first screen as well.
+The menu on the left goes to each part of FitsMate: **Library**, **Telescope** (connect a telescope),
+**Stacking** (open a folder or FITS files, combine stacks), **Pictures** (all Final pictures),
+**Archive tools** (clean archive, check, old stacks, backups) and **Settings** (the **Star Archive
+server**, stacking options and updates).
 
 ## 2. Find your way around
 

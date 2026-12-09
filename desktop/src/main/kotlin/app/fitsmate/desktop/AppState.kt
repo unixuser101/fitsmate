@@ -49,6 +49,9 @@ import java.net.NetworkInterface
 import java.net.URI
 import java.security.MessageDigest
 
+/** The left menu's sections. */
+enum class Section(val label: String) { LIBRARY("Library"), TELESCOPE("Telescope"), STACKING("Stacking"), PICTURES("Pictures"), ARCHIVE("Archive tools"), SETTINGS("Settings") }
+
 sealed interface Screen {
     data object Connect : Screen
     data object Sessions : Screen
@@ -63,6 +66,12 @@ sealed interface Screen {
     data object Batch : Screen
     /** The open folder as object → telescope → night, with tick-boxes to stack any part. */
     data object Library : Screen
+    /** Section pages of the left menu. */
+    data object Telescope : Screen
+    data object Stacking : Screen
+    data object Pictures : Screen
+    data object ArchiveTools : Screen
+    data object Settings : Screen
     /** FITS files opened one by one (Open FITS files…, or "Open with" from Explorer). */
     data class Files(val files: List<File>, val index: Int, val back: Screen) : Screen
 }
@@ -146,6 +155,51 @@ class AppState {
     val backup = BackupManager(home).also { it.startScheduler(scope) }
 
     var screen by mutableStateOf<Screen>(Screen.Connect)
+
+    /** True while the Library's archive is the open folder (connecting a telescope or opening another folder replaces it). */
+    val libraryLoaded get() = isLocal && libraryTree.isNotEmpty()
+
+    /** The left menu section that [screen] belongs to. */
+    val section: Section get() = when (screen) {
+        Screen.Connect, Screen.Library -> Section.LIBRARY
+        Screen.Telescope -> Section.TELESCOPE
+        Screen.Stacking, Screen.Batch, is Screen.Combine, is Screen.Files -> Section.STACKING
+        Screen.Pictures -> Section.PICTURES
+        Screen.ArchiveTools -> Section.ARCHIVE
+        Screen.Settings -> Section.SETTINGS
+        Screen.Sessions, is Screen.Detail, is Screen.Review, is Screen.Stack, is Screen.Planetary -> if (isLocal) Section.STACKING else Section.TELESCOPE
+    }
+
+    /** The last work screen of each section (a telescope's nights, a running stack), to come back to from the menu. */
+    private val sectionWork = mutableMapOf<Section, Screen>()
+    private fun isSectionPage(s: Screen) = s == Screen.Connect || s == Screen.Telescope || s == Screen.Stacking || s == Screen.Pictures || s == Screen.ArchiveTools || s == Screen.Settings
+
+    /** A click on the left menu: the section's work in progress if there is one, else its page. A second click shows the page. */
+    fun goTo(sec: Section) {
+        val here = section
+        if (!isSectionPage(screen)) sectionWork[here] = screen
+        val work = sectionWork[sec]?.takeIf { sec != here && stillValid(it, sec) }
+        screen = work ?: when (sec) {
+            Section.LIBRARY -> when {
+                libraryLoaded -> Screen.Library
+                libraryRoot != null && !busy && !stack.running && !batchRunning -> { openLibraryAt(libraryRoot!!); Screen.Connect }
+                else -> Screen.Connect
+            }
+            Section.TELESCOPE -> Screen.Telescope
+            Section.STACKING -> Screen.Stacking
+            Section.PICTURES -> Screen.Pictures
+            Section.ARCHIVE -> Screen.ArchiveTools
+            Section.SETTINGS -> Screen.Settings
+        }
+        if (sec == Section.LIBRARY && screen == Screen.Library) sectionWork.remove(Section.LIBRARY)
+    }
+
+    private fun stillValid(s: Screen, sec: Section): Boolean = when (s) {
+        Screen.Library -> libraryLoaded
+        Screen.Sessions, is Screen.Detail, is Screen.Review, is Screen.Stack, is Screen.Planetary ->
+            client != null && sessions.isNotEmpty() && (if (isLocal) Section.STACKING else Section.TELESCOPE) == sec && !(isLocal && libraryTree.isNotEmpty())
+        else -> true
+    }
     /** The first screen shows only the Library and the server until Other tools is pressed. */
     var showTools by mutableStateOf(false)
     var busy by mutableStateOf(false)
@@ -1485,11 +1539,11 @@ class AppState {
             is Screen.Stack -> if (stack.running) s else Screen.Detail(s.session)
             is Screen.Planetary -> if (planetary.running) s else Screen.Detail(s.session)
             is Screen.Detail -> Screen.Sessions
-            Screen.Sessions -> { disconnect(); Screen.Connect }
-            Screen.Connect -> Screen.Connect
+            Screen.Sessions -> { val home = if (isLocal) Screen.Stacking else Screen.Telescope; disconnect(); home }
+            Screen.Connect, Screen.Telescope, Screen.Stacking, Screen.Pictures, Screen.ArchiveTools, Screen.Settings -> s
             Screen.Batch -> if (batchRunning) s else if (libraryTree.isNotEmpty() && client != null) { libraryOutputs = findOutputs(libraryTree); Screen.Library } else Screen.Sessions
             Screen.Library -> Screen.Sessions
-            is Screen.Combine -> if (stack.running) s else { stack = StackJob(); Screen.Connect }
+            is Screen.Combine -> if (stack.running) s else { stack = StackJob(); Screen.Stacking }
         }
     }
 
@@ -1554,7 +1608,7 @@ class AppState {
      * so a new edit saved from AstroWizard shows without a Refresh. Cheap: only lists folders.
      */
     suspend fun refreshFinals() {
-        if (screen != Screen.Library || libraryTree.isEmpty()) return
+        if ((screen != Screen.Library && screen != Screen.Pictures) || libraryTree.isEmpty()) return
         val root = libraryRoot ?: archiveSource ?: return
         val finals = io { findFinals(root) }
         val now = libraryTree.associate { nameKey(it.name) to it.finals.map { f -> f.path to f.lastModified() } }
@@ -1614,6 +1668,8 @@ class AppState {
     /** The object whose stacks are listed, and the one whose Final pictures are shown. */
     var showingStacks by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
     var showingFinals by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
+    /** The picture the Final pictures window opens on (from the Pictures gallery). */
+    var showingFinal by mutableStateOf<File?>(null)
 
     /** What [f] was made from, and the nights of subs in it (through any stacks it combined). */
     fun stackNights(f: File): List<app.fitsmate.core.StackSources.Night>? =
@@ -2078,6 +2134,7 @@ class AppState {
         if (stack.running || batchRunning) return
         ingestInto = archive
         disconnect()
+        screen = Screen.Telescope
     }
 
     fun cancelIngest() { ingestInto = null }
@@ -2262,10 +2319,13 @@ class AppState {
      * Opens Picture settings (signature, logo, info box) on the Star Archive page in the browser,
      * starting the server first if it is off. The pass code in the link logs the browser in.
      */
-    fun openPictureSettings() {
+    fun openPictureSettings() = openStarArchivePage("#settings")
+
+    /** The Star Archive web page in the browser (starting the server if it is off), with its viewer's Sign & info. */
+    fun openStarArchivePage(hash: String = "") {
         if (!serverOn) setServer(true)
         val host = serverBind.ifEmpty { "localhost" }.let { if (it == "0.0.0.0") "localhost" else it }
-        browse("http://$host:$serverPort/?key=" + java.net.URLEncoder.encode(serverKey, "UTF-8") + "#settings")
+        browse("http://$host:$serverPort/?key=" + java.net.URLEncoder.encode(serverKey, "UTF-8") + hash)
     }
 
     fun newServerKey() { serverKey = ArchiveServer.newKey(); prefs.setProperty("server.key", serverKey); savePrefs() }

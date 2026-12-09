@@ -6,6 +6,11 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
@@ -34,9 +39,14 @@ fun FitsMateApp(vm: ScopeViewModel = viewModel()) {
     FitsMateTheme(night = state.nightMode) {
         Surface(Modifier.fillMaxSize()) {
             BackHandler(enabled = state.screen != Screen.Connect) { vm.back() }
-            Box(Modifier.fillMaxSize()) {
+            // The bottom bar, except on the full-screen picture viewers.
+            val bar = state.screen !is Screen.Review && state.screen !is Screen.Preview && state.screen !is Screen.Files
+            Column(Modifier.fillMaxSize()) {
+              Box(Modifier.weight(1f).fillMaxWidth().then(if (bar) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
                 when (val s = state.screen) {
-                    Screen.Connect -> ConnectScreen(state, vm) { openFiles.launch(arrayOf("*/*")) }
+                    Screen.Connect -> ConnectScreen(state, vm)
+                    Screen.StackHome -> StackHomeScreen(state, vm) { openFiles.launch(arrayOf("*/*")) }
+                    Screen.Settings -> SettingsScreen(state, vm)
                     Screen.Sessions -> SessionsScreen(state, vm)
                     is Screen.SessionDetail -> SessionDetailScreen(s.session, state, vm)
                     is Screen.Preview -> PreviewScreen(s.session, s.entry, vm)
@@ -45,6 +55,8 @@ fun FitsMateApp(vm: ScopeViewModel = viewModel()) {
                     is Screen.Files -> FileViewerScreen(s.files, s.index, vm) { openFiles.launch(arrayOf("*/*")) }
                     Screen.Server -> ServerScreen(state, vm)
                 }
+              }
+              if (bar) FitsMateBottomBar(state, vm)
             }
             state.notice?.let { msg ->
                 AlertDialog(

@@ -29,13 +29,13 @@ import androidx.compose.ui.unit.dp
 import app.fitsmate.core.FtpScopeClient
 
 @Composable
-fun ConnectScreen(state: UiState, vm: ScopeViewModel, onOpenFiles: () -> Unit) {
+fun ConnectScreen(state: UiState, vm: ScopeViewModel) {
     val context = LocalContext.current
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).safeDrawingPadding().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("FitsMate", style = MaterialTheme.typography.headlineLarge)
+        Text("Telescope", style = MaterialTheme.typography.headlineLarge)
         Text("Browse, copy and move files from your DWARF mini or ZWO Seestar.", style = MaterialTheme.typography.bodyLarge)
         DriveQueueCard(vm)
         Text(
@@ -86,28 +86,14 @@ fun ConnectScreen(state: UiState, vm: ScopeViewModel, onOpenFiles: () -> Unit) {
             Text(if (state.busy) "Connecting and reading folders…" else "Connect")
         }
         if (state.busy) CircularProgressIndicator()
-        ServerSection(state, vm)
-        Spacer(Modifier.height(8.dp))
-        TextButton(onClick = vm::toggleNight) { Text(if (state.nightMode) "Night mode: on" else "Night mode: off") }
-        val openFolder = androidx.activity.compose.rememberLauncherForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
-        ) { uri -> if (uri != null) vm.openLocal(uri) }
-        OutlinedButton(onClick = { openFolder.launch(null) }, modifier = Modifier.fillMaxWidth()) {
-            Text("Open a phone or USB folder (review copies)")
-        }
-        OutlinedButton(onClick = onOpenFiles, modifier = Modifier.fillMaxWidth()) {
-            Text("View FITS files (pick one or more)")
-        }
-        Text(app.fitsmate.core.FolderScheme.HELP, style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = vm::checkForUpdate) { Text("Check for update") }
-        Text("Build ${app.fitsmate.BuildConfig.VERSION_CODE}", style = MaterialTheme.typography.bodySmall)
-        state.update?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        Text("Connected, you see the telescope's nights: review them, copy them to the phone, a USB drive, Google Drive or the PC, or stack them.",
+            style = MaterialTheme.typography.bodySmall)
     }
 }
 
 /** The PC running FitsMate as the Star Archive server: its address and pass code, and its page. */
 @Composable
-private fun ServerSection(state: UiState, vm: ScopeViewModel) {
+internal fun ServerSection(state: UiState, vm: ScopeViewModel) {
     var address by androidx.compose.runtime.remember(state.serverAddress) { androidx.compose.runtime.mutableStateOf(state.serverAddress) }
     var key by androidx.compose.runtime.remember(state.serverKey) { androidx.compose.runtime.mutableStateOf(state.serverKey) }
     androidx.compose.material3.HorizontalDivider()
