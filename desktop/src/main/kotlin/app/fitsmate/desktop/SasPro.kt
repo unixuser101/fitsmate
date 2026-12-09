@@ -579,15 +579,23 @@ object SasProWorkflows {
                     is Step.Crop -> {
                         val from = current
                         var what = ""
+                        var box: EdgeCrop.Result? = null
                         val (out, kept) = cached(s.label + lane, describe(s)) {
                             progress(s.label)
                             val o = temp()
                             val c = EdgeCrop.crop(from, o, s.value(cropKnobs[0]), s.value(cropKnobs[1]) / 100.0)
-                            what = c.describe(); log("Edge crop: $what"); o
+                            box = c; what = c.describe(); log("Edge crop: $what"); o
                         }
                         done += s.label
                         val knobs = JSONArray(cropKnobs.map { it.json(s.value(it)) })
                         shot(s.label + lane, describe(s), "split", out, if (kept) "kept from the last run" else what, knobs = knobs)
+                        // Its picture: the whole stack with the kept part outlined in yellow, so the cut can be seen.
+                        val c = box ?: runCatching { out!!.inputStream().buffered().use { Fits.readHeader(it) } }.getOrNull()?.let { hdr ->
+                            val full = from.inputStream().buffered().use { Fits.readHeader(it) }
+                            EdgeCrop.Result(hdr.int("FMCROPX") ?: 0, hdr.int("FMCROPY") ?: 0, hdr.axis(1), hdr.axis(2), full.axis(1), full.axis(2))
+                        }
+                        val pic = shots.last().picture
+                        if (c != null && pic != null) runCatching { EdgeCrop.drawBox(from, pic, c, !stretched) }
                         current = out!!
                     }
                 }
@@ -938,6 +946,21 @@ object EdgeCrop {
         return Result(x0, y0, x1 - x0, y1 - y0, w, h)
     }
 
+    /** Writes [jpg] as the picture of [input] with the part [c] keeps outlined in yellow and the rest dimmed. */
+    fun drawBox(input: File, jpg: File, c: Result, autoStretch: Boolean) {
+        SasProWorkflows.writeThumb(input, jpg, 640, autoStretch)
+        val img = javax.imageio.ImageIO.read(jpg) ?: return
+        val k = img.width.toDouble() / c.fullW
+        val x = (c.x * k).toInt(); val y = (c.y * k).toInt(); val w = (c.w * k).toInt(); val h = (c.h * k).toInt()
+        val g = img.createGraphics()
+        g.color = java.awt.Color(0, 0, 0, 150)
+        g.fillRect(0, 0, img.width, y); g.fillRect(0, y + h, img.width, img.height - y - h)
+        g.fillRect(0, y, x, h); g.fillRect(x + w, y, img.width - x - w, h)
+        g.color = java.awt.Color(255, 213, 79); g.stroke = java.awt.BasicStroke(maxOf(2f, img.width / 200f))
+        g.drawRect(x, y, w - 1, h - 1); g.dispose()
+        javax.imageio.ImageIO.write(img, "jpg", jpg)
+    }
+
     /** Crops [input] (a FITS) into [out], keeping its header cards and moving the WCS reference pixel. */
     fun crop(input: File, out: File, tolerance: Double, extra: Double): Result {
         val im = input.inputStream().buffered(1 shl 16).use { Fits.readImage(it) }
@@ -957,6 +980,8 @@ object EdgeCrop {
                 else -> "'" + v.take(60).replace("'", "''") + "'"
             }
         }
+        keep.removeAll { it.first in setOf("FMCROPX", "FMCROPY") }
+        keep += "FMCROPX" to r.x; keep += "FMCROPY" to r.y   // where the crop sits in the stack, for its step picture
         out.outputStream().buffered().use { app.fitsmate.core.stack.FitsWriter.write(it, r.w, r.h, planes, keep) }
         return r
     }
