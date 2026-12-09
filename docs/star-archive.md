@@ -255,6 +255,11 @@ large, or **Use as picture**. Zoom with the mouse wheel or **− Fit +**, and dr
 (`name_crop.jpg`, `name_crop2.jpg`, …) at full resolution, and the original stays as it is. JPG,
 PNG, TIFF and FITS work; a FITS crop stays FITS.
 
+**🗑 Delete…** in the same window moves the picture to the Recycle Bin after you confirm. The files
+saved with it go too: its FITS or JPG of the same name, its SASpro log, and its starless and
+stars-only images in **Final\Parts**. Signed and cropped versions have their own names, so they stay.
+On the phone, open a Final picture and press **🗑 Delete**; it goes to the PC's Recycle Bin the same way.
+
 In a clean archive, new stacks from the Library are saved in the object's **Stacked** folder. They
 are listed there with the earlier stacks, but ticking the object doesn't tick FitsMate's own stacks,
 since they hold the same subs again.

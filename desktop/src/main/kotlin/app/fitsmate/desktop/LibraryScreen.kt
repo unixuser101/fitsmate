@@ -415,7 +415,7 @@ fun FinalsWindow(state: AppState) {
                         items(t.finals.size, key = { t.finals[it].path }) { i ->
                             val f = t.finals[i]
                             val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, f.path, f.lastModified()) { value = state.fileThumbnail(f) }
-                            Column(Modifier.clickable { big = f }.background(if (big?.path == f.path) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, MaterialTheme.shapes.small).padding(4.dp)) {
+                            Column(Modifier.clickable { big = f }.background(if ((big?.takeIf { b -> t.finals.any { it.path == b.path } } ?: t.finals.firstOrNull())?.path == f.path) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, MaterialTheme.shapes.small).padding(4.dp)) {
                                 Box(Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 110.dp).background(Color(0xFF0B1020), MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
                                     img?.let { Image(it, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                                 }
@@ -424,7 +424,8 @@ fun FinalsWindow(state: AppState) {
                         }
                     }
                     Column(Modifier.weight(1f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val f = big
+                        // After a delete the chosen picture is gone: show the newest one left.
+                        val f = big?.takeIf { b -> t.finals.any { it.path == b.path } } ?: t.finals.firstOrNull()
                         if (f == null) Text("No pictures in Final yet.")
                         else FinalViewer(state, t, f) { saved -> big = saved }
                     }
@@ -448,6 +449,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
     var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var saving by remember { mutableStateOf(false) }
     var message by remember(f.path) { mutableStateOf<String?>(null) }
+    var confirmDelete by remember(f.path) { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     // Where the picture sits in the box at zoom 1 (fitted, centred), and screen point -> picture fraction.
@@ -483,6 +485,18 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
         else TextButton(onClick = { cropping = false; dragFrom = null; dragTo = null }) { Text("Cancel crop") }
         TextButton(onClick = { state.chooseThumbnail(t, f) }) { Text("Use as picture") }
         TextButton(onClick = { state.openFolder(f.parentFile) }) { Text("Folder") }
+        if (!confirmDelete) TextButton(onClick = { confirmDelete = true }) { Text("🗑 Delete…", color = MaterialTheme.colorScheme.error) }
+    }
+    if (confirmDelete) {
+        val family = remember(f.path) { state.finalFamily(f) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Move " + (if (family.size == 1) "this picture" else "these ${family.size} files") + " to the Recycle Bin? You can restore them from there.\n" +
+                family.joinToString(", ") { if (it.parentFile?.name.equals(SasProWorkflows.PARTS_FOLDER, true)) "Parts\\${it.name}" else it.name },
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+            Button(onClick = { confirmDelete = false; scope.launch { state.notice = state.deleteFinal(f) } },
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
+            TextButton(onClick = { confirmDelete = false }) { Text("Keep") }
+        }
     }
     if (cropping) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(cropPixels?.let { "Crop ${it[2]}×${it[3]} at ${it[0]},${it[1]}: saved as a new picture in Final, the original stays as it is." }
