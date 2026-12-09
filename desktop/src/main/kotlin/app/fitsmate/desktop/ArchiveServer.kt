@@ -464,7 +464,11 @@ class ArchiveServer(private val app: AppState) {
         val img = runCatching { javax.imageio.ImageIO.read(f) }.getOrNull() ?: return send(ex, 415, json("error" to "Can't read ${f.name} as a picture"))
         val out = FinalCard.target(f, sig != null || sigImage != null || logo != null, lines.isNotEmpty())
         try { FinalCard.writeJpeg(FinalCard.render(img, lines, sig, sigImage, logo), out) } catch (e: Exception) { return send(ex, 500, json("error" to (e.message ?: e.toString()))) }
-        runBlocking(Dispatchers.Main) { app.refreshFinals() }
+        runBlocking(Dispatchers.Main) {
+            app.refreshFinals(always = true)
+            // The signed (or info) version is the finished one: it becomes the object's picture.
+            app.libraryTree.firstOrNull { t -> t.finals.any { it.absolutePath == out.absolutePath } }?.let { t -> app.chooseThumbnail(t, t.finals.first { it.absolutePath == out.absolutePath }) }
+        }
         app.serverActivity = "Made ${out.name}"
         send(ex, 200, json("path" to out.path, "name" to out.name))
     }
