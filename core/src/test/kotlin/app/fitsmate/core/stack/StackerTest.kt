@@ -194,6 +194,36 @@ class StackerTest {
         assertTrue(dir.listFiles()!!.isEmpty(), "work files cleaned up")
     }
 
+    /**
+     * Undithered subs drifting slowly, no darks: each hot pixel lands on nearly the same sky in
+     * many subs in a row, so rejection can't see it as an outlier and it stacks into a streak
+     * ("walking noise"). Cosmetic correction removes them before stacking.
+     */
+    @Test fun cosmeticCorrectionStopsWalkingNoise() {
+        val poses = List(16) { i -> Pose(-1.0 + i * 0.07, -0.5 + i * 0.04, 0.0) }
+        val frames = poses.mapIndexed { i, p -> val b = frame(sky, p, 300 + i); Stacker.Input("f$i") { it(b.inputStream()) } }
+        fun worst(r: Stacker.Result): Double {
+            val ref = poses[r.reference.removePrefix("f").toInt()]
+            var worst = 0.0
+            for (c in r.channels.indices) for (y in 10 until r.height - 10) for (x in 10 until r.width - 10) {
+                val v = r.channels[c][y * r.width + x]
+                if (!v.isFinite()) continue
+                val (sx, sy) = toSky(ref, (x + r.originX) / r.scale, (y + r.originY) / r.scale)
+                if (sky.stars.any { hypot(it.first - sx, it.second - sy) < 6 }) continue
+                worst = maxOf(worst, abs(v - (ref.bg + skyValue(sky, sx, sy))))
+            }
+            return worst
+        }
+        val opts = Stacker.Options(method = RejectMethod.WINSORIZED, resolution = Resolution.HALF)
+        val without = Stacker(Files.createTempDirectory("hot0").toFile()).stack(frames, opts.copy(cosmetic = false))
+        val log = ArrayList<String>()
+        val with = Stacker(Files.createTempDirectory("hot1").toFile()).stack(frames, opts, log = { log += it })
+        println("walking noise: worst residual %.0f without cosmetic correction, %.0f with".format(worst(without), worst(with)))
+        assertTrue(worst(without) > 300, "the test should show walking noise without correction: ${worst(without)}")
+        assertTrue(worst(with) < 60, "hot pixels gone: ${worst(with)}")
+        assertTrue(log.any { "hot and" in it && "cold pixels fixed" in it }, "the log says what was fixed")
+    }
+
     private fun mosaicPoses(): List<Pose> {
         val poses = ArrayList<Pose>()
         for ((pi, off) in listOf(0.0 to 0.0, 150.0 to 0.0, 0.0 to 115.0, 150.0 to 115.0).withIndex()) for (k in 0 until 5) {
