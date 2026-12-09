@@ -461,7 +461,7 @@ fun ResolutionChooser(state: AppState, enabled: Boolean = true) {
 
 @Composable
 fun DetailScreen(state: AppState, session: Session) {
-    val dark by produceState<String?>(null, session.path) { value = runCatching { state.matchDark(session) }.getOrNull()?.dark?.name }
+    val dark by produceState<String?>(null, session.path) { value = runCatching { state.matchDark(session) }.getOrNull()?.let { m -> m.dark.name + (m.scaledFrom?.let { " (%.0f s, scaled to the lights)".format(it) } ?: "") } }
     val flats = remember(session.path) { runCatching { state.matchFlats(session) }.getOrNull()?.describe() }
     LaunchedEffect(session.path) { state.restore(session) }
     Page(session.title, state) { mod ->
