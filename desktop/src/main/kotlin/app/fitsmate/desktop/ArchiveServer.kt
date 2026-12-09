@@ -156,6 +156,15 @@ class ArchiveServer(private val app: AppState) {
                 }
                 send(ex, 200, json("settings" to app.finalSettings(f), "steps" to JSONArray(steps)))
             }
+            path == "/api/final/adjust" && method == "POST" -> {
+                val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
+                if (targetOf(f) == null) return send(ex, 400, json("error" to "Only Final pictures can be adjusted."))
+                val adj = SasProWorkflows.adjustments.firstOrNull { it.id == b.optString("look") } ?: return send(ex, 400, json("error" to "No such look."))
+                val r = runCatching { runBlocking(Dispatchers.Main) { app.adjustFinal(f, adj) } }
+                r.onSuccess { jpg -> app.serverActivity = "Made ${jpg.name}"; send(ex, 200, json("path" to jpg.path, "name" to jpg.name)) }
+                    .onFailure { e -> send(ex, 400, json("error" to (e.message ?: e.toString()))) }
+            }
             path == "/api/final/delete" && method == "POST" -> {
                 val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
                 val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))

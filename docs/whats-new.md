@@ -5,6 +5,17 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Make it pop, warmer or cooler (Windows, phone)
+
+**Adjust ▾** on a Final picture made by Finish in SASpro (in the Final pictures window, or
+**✨ Adjust…** in the phone's picture viewer) gives one-click looks, like AstroWizard's. Each saves a
+new picture beside the old one (`<name>_pop`, `_warmer`, `_cooler`, FITS and JPG), and its step boxes
+carry on from the picture's own, so you can see exactly what the look did.
+
+- **Make it pop:** S-curve (s_med, 0.5), clarity (0.25, radius 3) and saturation 1.25.
+- **Make it warmer:** Lab b curve, mid 0.5 → 0.525 (yellow), and Lab a, 0.5 → 0.51 (red).
+- **Make it cooler:** Lab b curve, mid 0.5 → 0.475 (blue).
+
 ## See every step of a SASpro finish (Windows, phone)
 
 Each **Finish in SASpro** picture now keeps its steps. **Steps** in the Final pictures window (and

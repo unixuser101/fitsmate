@@ -2564,6 +2564,45 @@ class AppState {
         }
     }
 
+    /** The FITS of a Final picture: itself, or the FITS of the same name beside it (a SASpro result's JPG). Null when there is none. */
+    fun finalFits(f: File): File? {
+        if (f.extension.lowercase() in setOf("fits", "fit", "fts")) return f
+        val base = f.name.substringBeforeLast('.')
+        return listOf("fits", "fit", "fts").map { File(f.absoluteFile.parentFile, "$base.$it") }.firstOrNull { it.isFile }
+    }
+
+    /**
+     * Runs the look [adj] (Make it pop, warmer, cooler) on Final picture [f] with SASpro and saves a
+     * new picture beside it (`<name>_<look>.fits` and `.jpg`, with a log). Its steps are [f]'s
+     * steps followed by the look's. Returns the new picture's JPG.
+     */
+    suspend fun adjustFinal(f: File, adj: SasProWorkflows.Workflow): File {
+        val sas = sasPro ?: throw IOException("SASpro isn't on this PC.")
+        val src = finalFits(f) ?: throw IOException("${f.name} has no FITS beside it, so SASpro can't adjust it. Make it with Finish in SASpro first.")
+        return sasProLock.withLock {
+            try {
+                val dir = src.absoluteFile.parentFile
+                val out = File(dir, freeName(dir, src.name.substringBeforeLast('.') + "_" + adj.id + ".fits"))
+                val log = StringBuilder("SASpro look: ${adj.name} (${adj.basedOn})\nPicture: ${src.path}\nFitsMate build ${BuildInfo.BUILD}\n\n${adj.settings()}\nRun\n")
+                val report = io {
+                    SasProWorkflows.run(sas, adj, src, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
+                        progress = { step -> sasProWorking = "${adj.name}: $step (${f.name})" }, stepsDir = SasProWorkflows.stepsFolder(out),
+                        earlier = SasProWorkflows.readSteps(src))
+                }
+                val jpg = File(dir, out.name.substringBeforeLast('.') + ".jpg")
+                io {
+                    SasProWorkflows.writeJpg(out, jpg)
+                    log.append("\nDone: ${report.done.joinToString(", ")}\n")
+                    if (report.skipped.isNotEmpty()) log.append("Skipped: ${report.skipped.joinToString("; ")}\n")
+                    runCatching { File(dir, out.name.substringBeforeLast('.') + "_log.txt").writeText(log.toString()) }
+                }
+                thumbnails.clear()
+                refreshFinals(always = true)
+                jpg
+            } finally { sasProWorking = null }
+        }
+    }
+
     /** [finishInSasPro] from a button: the result is reported in a notice. */
     fun finishInSasProNow(stack: File, wf: SasProWorkflows.Workflow) = task {
         notice = "SASpro is running ${wf.name} on ${stack.name}. Each step starts SASpro afresh, so allow a few minutes."

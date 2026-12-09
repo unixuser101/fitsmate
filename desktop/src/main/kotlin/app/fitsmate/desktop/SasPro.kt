@@ -333,6 +333,25 @@ object SasProWorkflows {
 
     fun byId(id: String): Workflow? = all.firstOrNull { it.id == id }
 
+    /**
+     * One-click looks for a finished (stretched) picture, like AstroWizard's: each runs SASpro tools
+     * on the picture and saves a new one beside it (`<name>_<id>`), with its own step boxes.
+     */
+    val adjustments: List<Workflow> = listOf(
+        Workflow("pop", "Make it pop", "AstroWizard-style look",
+            "More contrast (S-curve), local contrast (clarity) and a little more colour.",
+            listOf(Step.Tool("Make it pop: contrast", "curves", mapOf("shape" to "s_med", "amount" to 0.5)),
+                Step.Tool("Make it pop: clarity", "texture_clarity", mapOf("c_amt" to 0.25, "c_rad" to 3.0)),
+                Step.Tool("Make it pop: colour", "satchroma", mapOf("strength" to 1.25), colourOnly = true))),
+        Workflow("warmer", "Make it warmer", "AstroWizard-style look",
+            "Shifts the colour toward yellow and red (Lab b and a curves), lightly.",
+            listOf(Step.Tool("Make it warmer: yellow", "curves", mapOf("mode" to "lab-b", "points_norm" to listOf(listOf(0.0, 0.0), listOf(0.5, 0.525), listOf(1.0, 1.0))), colourOnly = true),
+                Step.Tool("Make it warmer: red", "curves", mapOf("mode" to "lab-a", "points_norm" to listOf(listOf(0.0, 0.0), listOf(0.5, 0.51), listOf(1.0, 1.0))), colourOnly = true))),
+        Workflow("cooler", "Make it cooler", "AstroWizard-style look",
+            "Shifts the colour toward blue (Lab b curve), lightly.",
+            listOf(Step.Tool("Make it cooler: blue", "curves", mapOf("mode" to "lab-b", "points_norm" to listOf(listOf(0.0, 0.0), listOf(0.5, 0.475), listOf(1.0, 1.0))), colourOnly = true))),
+    )
+
     /** What a run did: [done] and [skipped] are step labels, the latter with the reason; [extra] are other files kept (starless, stars). */
     class Report(val output: File, val done: List<String>, val skipped: List<String>, val extra: List<File> = emptyList())
 
@@ -426,14 +445,23 @@ object SasProWorkflows {
      * steps run on the whole image.
      */
     fun run(sas: SasPro, wf: Workflow, input: File, output: File, work: File, log: (String) -> Unit, progress: (String) -> Unit = {}, rc: RcAstro? = null,
-            stepsDir: File? = null): Report {
+            stepsDir: File? = null, earlier: List<Shot> = emptyList()): Report {
         val header = input.inputStream().buffered().use { Fits.readHeader(it) }
         val colour = header.naxis >= 3 && header.axis(3) >= 3
         work.mkdirs()
         val r = Run(sas, rc, header, colour, work, log, progress)
         r.shotDir = stepsDir?.also { d -> d.deleteRecursively() }
         try {
-            r.shot("Stack", "the stack as FitsMate made it (linear, shown auto-stretched)", "input", input)
+            if (earlier.isEmpty()) r.shot("Stack", "the stack as FitsMate made it (linear, shown auto-stretched)", "input", input)
+            else {
+                // An adjustment of a finished picture: its own steps come first, then the new ones.
+                r.stretched = true
+                for (e in earlier) {
+                    val pic = e.picture?.takeIf { it.isFile && stepsDir != null }?.let { p -> File(stepsDir, p.name).also { stepsDir!!.mkdirs(); p.copyTo(it, overwrite = true) } }
+                    r.shots += Shot(e.label, e.how, e.kind, pic, e.note)
+                }
+                r.shot("Start: ${input.name}", "the finished picture this look starts from", "input", input)
+            }
             var current = r.steps(wf.steps, input)
             val extra = ArrayList<File>()
             if (wf.starless != null) {

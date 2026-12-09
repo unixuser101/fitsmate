@@ -120,7 +120,7 @@
   <button class="primary" id="stack" disabled>Stack</button>
 </footer>
 <div class="viewer" id="viewer">
-  <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vSettingsBtn">📝 Steps</button><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
+  <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vSettingsBtn">📝 Steps</button><select class="vbtn" id="vAdjust"><option value="">✨ Adjust…</option><option value="pop">Make it pop</option><option value="warmer">Make it warmer</option><option value="cooler">Make it cooler</option></select><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
   <img id="viewImg" alt="">
   <div id="vSteps" hidden style="width:92%;display:flex;gap:6px;overflow-x:auto;margin:6px 0"></div>
   <pre id="vSettingsText" hidden style="width:92%;box-sizing:border-box;max-height:40vh;overflow:auto;white-space:pre-wrap;font-size:12px;background:#1d2330;color:#e6e8ee;border-radius:8px;padding:8px;margin:6px 0"></pre>
@@ -361,6 +361,7 @@ function showPicture(url, cap, original, path) {
   if (viewPath) { $('vDownload').href = fileUrl(viewPath, 1); $('vShare').hidden = !canShare(); }
   $('vCard').hidden = true; $('vSign').hidden = !viewPath || /\.(fits?|fts)$/i.test(viewPath);
   $('vDelete').hidden = !viewPath || !/[\\/]finals?[\\/]/i.test(viewPath);
+  $('vAdjust').hidden = $('vDelete').hidden; $('vAdjust').value = '';
   $('vSettingsBtn').hidden = $('vDelete').hidden; $('vSettingsText').hidden = true; $('vSteps').hidden = true;
   $('viewCap').textContent = cap ? cap + ' (loading…)' : 'Loading…';
   $('viewImg').onload = () => { $('viewCap').textContent = cap; };
@@ -406,6 +407,18 @@ $('vSettingsBtn').onclick = async () => {
     t.textContent = r.settings || 'No settings were saved with this picture (it was made by hand, or before FitsMate saved them).';
   } catch (e) { t.textContent = 'Could not read the settings: ' + e.message; }
   t.hidden = false;
+};
+// A one-click look (SASpro on the PC): saves a new picture beside this one and shows it.
+$('vAdjust').onchange = async () => {
+  const look = $('vAdjust').value; if (!look || !viewPath) return;
+  const label = $('vAdjust').selectedOptions[0].textContent;
+  $('vAdjust').disabled = true; $('viewCap').textContent = label + ': SASpro is working on it on the PC…';
+  try {
+    const r = await api('/api/final/adjust', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: viewPath, look: look }) });
+    loadLibrary();
+    showPicture(previewUrl(r.path, 2400), r.name, fileUrl(r.path), r.path);
+  } catch (e) { $('viewCap').textContent = label + " didn't work: " + e.message; }
+  $('vAdjust').disabled = false; $('vAdjust').value = '';
 };
 // Delete a Final (with its FITS/JPG twin, log and starless/stars parts): on the PC it goes to the Recycle Bin.
 $('vDelete').onclick = async () => {

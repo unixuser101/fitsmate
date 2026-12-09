@@ -68,6 +68,15 @@ fun main(args: Array<String>) {
         val shots = SasProWorkflows.readSteps(res)
         check(shots.size == rep.done.size + rep.skipped.size + 2) { "steps list: ${shots.map { it.label }}" }   // + the stack and the stars-only split
         println("   steps kept: " + shots.joinToString(" | ") { "${it.label} [${it.kind}] ${it.picture?.name ?: "-"}" })
+        // The looks (Make it pop, warmer, cooler) on the finished picture: a new picture each, with the steps carried on.
+        for (a in SasProWorkflows.adjustments) {
+            val o = File(out, res.nameWithoutExtension + "_" + a.id + ".fits")
+            val ra = SasProWorkflows.run(sas, a, res, o, File(out, "work"), log = {}, stepsDir = SasProWorkflows.stepsFolder(o), earlier = shots)
+            val more = SasProWorkflows.readSteps(o)
+            check(more.size == shots.size + 1 + ra.done.size) { "${a.name} steps: ${more.map { it.label }}" }
+            SasProWorkflows.writeJpg(o, File(out, o.nameWithoutExtension + ".jpg"))
+            println("ok   ${a.name}: ${ra.done}; ${more.size} steps")
+        }
         SasProWorkflows.writeJpg(res, File(out, res.nameWithoutExtension + ".jpg"))
     }
 

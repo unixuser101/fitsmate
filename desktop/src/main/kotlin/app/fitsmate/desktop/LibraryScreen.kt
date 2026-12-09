@@ -491,6 +491,23 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
         else TextButton(onClick = { cropping = false; dragFrom = null; dragTo = null }) { Text("Cancel crop") }
         TextButton(onClick = { state.chooseThumbnail(t, f) }) { Text("Use as picture") }
         TextButton(onClick = { state.openFolder(f.parentFile) }) { Text("Folder") }
+        if (state.sasPro != null && state.finalFits(f) != null) {
+            var open by remember { mutableStateOf(false) }
+            Box {
+                OutlinedButton(onClick = { open = true }, enabled = state.sasProWorking == null) { Text(if (state.sasProWorking != null) "Working…" else "Adjust ▾") }
+                DropdownMenu(open, onDismissRequest = { open = false }) {
+                    for (a in SasProWorkflows.adjustments) DropdownMenuItem(text = { Column { Text(a.name); Text(a.description, style = MaterialTheme.typography.bodySmall) } }, onClick = {
+                        open = false
+                        message = "${a.name}: SASpro is working on it…"
+                        scope.launch {
+                            runCatching { state.adjustFinal(f, a) }
+                                .onSuccess { jpg -> message = "Saved ${jpg.name}"; onSaved(jpg) }
+                                .onFailure { message = "${a.name} didn't work: ${it.message ?: it}" }
+                        }
+                    })
+                }
+            }
+        }
         if (settings != null || steps.isNotEmpty()) TextButton(onClick = { showSettings = !showSettings }) { Text(if (showSettings) "Hide steps" else "Steps (${steps.size})") }
         if (!confirmDelete) TextButton(onClick = { confirmDelete = true }) { Text("🗑 Delete…", color = MaterialTheme.colorScheme.error) }
     }
