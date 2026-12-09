@@ -277,8 +277,24 @@ object Fits {
      * PixInsight-style screen transfer function: clip shadows at median - 2.8 * MAD,
      * then a midtones transfer that puts the median at 25 % brightness.
      */
-    fun autoStretch(values: FloatArray, targetBackground: Double = 0.25): IntArray {
-        val finite = values.filter { it.isFinite() }.toFloatArray()
+    /**
+     * One stretch for all of [planes], so their balance is kept: for a colour-calibrated stack,
+     * whose colours are already right. [autoStretch] on each plane would undo the calibration.
+     */
+    fun autoStretchLinked(planes: List<FloatArray>, targetBackground: Double = 0.25): List<IntArray> {
+        val per = 200_000 / planes.size.coerceAtLeast(1)
+        val all = planes.flatMap { p ->
+            val f = p.filter { it.isFinite() }
+            if (f.size > per) List(per) { f[(it.toLong() * f.size / per).toInt()] } else f
+        }.toFloatArray()
+        return planes.map { stretchWith(it, all, targetBackground) }
+    }
+
+    fun autoStretch(values: FloatArray, targetBackground: Double = 0.25): IntArray = stretchWith(values, values, targetBackground)
+
+    /** Stretches [values] with the black point and midtones found from [stats]. */
+    private fun stretchWith(values: FloatArray, stats: FloatArray, targetBackground: Double): IntArray {
+        val finite = stats.filter { it.isFinite() }.toFloatArray()
         if (finite.isEmpty()) return IntArray(values.size)
         val sample = if (finite.size > 200_000) FloatArray(200_000) { finite[(it.toLong() * finite.size / 200_000).toInt()] } else finite.copyOf()
         sample.sort()

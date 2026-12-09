@@ -8,6 +8,11 @@ Used for plate solving. It holds about 480,000 stars to magnitude 10. They were 
 [gaia-catalog](https://pypi.org/project/gaia-catalog/) package (MIT licence, Steven Michael), moved
 to epoch 2026.0 by their proper motions, and packed by `tools/make_star_catalog.py`.
 
+Each star's B-V colour, used for photometric colour calibration, was taken from
+[Stellarium](https://stellarium.org)'s star catalogues (`stars_0` to `stars_3`, Gaia DR3 and
+Hipparcos), matched by Gaia source id or by position. Only the colour index (a measured fact about
+each star from the Gaia and Hipparcos data credited below) is kept.
+
 - This work has made use of data from the European Space Agency (ESA) mission Gaia
   (https://www.cosmos.esa.int/gaia), processed by the Gaia Data Processing and Analysis Consortium
   (DPAC, https://www.cosmos.esa.int/web/gaia/dpac/consortium). Funding for the DPAC has been provided

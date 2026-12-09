@@ -71,6 +71,8 @@ class Stacker(private val workDir: File) {
         val plateSolve: Boolean = true,
         /** Take light pollution, moonlight and leftover vignetting out of the finished stack, and make its sky neutral grey. */
         val removeGradient: Boolean = true,
+        /** Give a plate-solved colour stack its stars' true colours, from the catalogue's B-V (photometric colour calibration). */
+        val colourCalibrate: Boolean = true,
         /** Fix lone hot and cold pixels in each sub (cosmetic correction), which a dark would otherwise have to take out. */
         val cosmetic: Boolean = true,
         /** Most disk space the aligned subs may take in [workDir] at full resolution before AUTO drops to half; null: half the free space, up to 50 GB. */
@@ -151,15 +153,20 @@ class Stacker(private val workDir: File) {
         val fieldObjects: List<String> = emptyList(),
         /** When gradient removal ran: how much the sky varied across the frame before, as a percentage of its level. */
         val gradientRemoved: Double? = null,
+        /** Catalogue stars the colours were calibrated on (0: not colour calibrated). */
+        val colourStars: Int = 0,
     ) {
         /** The same stack with other pixels: the comet-only or stars-only image of a comet stack. */
         fun variant(planes: List<FloatArray>): Result = copy(channels = planes, comet = null)
 
         val isMosaic: Boolean get() = width.toLong() * height > 1.3 * frameWidth * frameHeight
 
-        /** Display preview as ARGB, stretched per channel so the sky comes out neutral. */
+        /**
+         * Display preview as ARGB, stretched per channel so the sky comes out neutral; a
+         * colour-calibrated stack is stretched as one, so its true colours show.
+         */
         fun preview(): IntArray {
-            val s = channels.map { Fits.autoStretch(it) }
+            val s = if (colourStars > 0 && channels.size == 3) Fits.autoStretchLinked(channels) else channels.map { Fits.autoStretch(it) }
             return IntArray(width * height) { i ->
                 val r = s[0][i]; val g = s.getOrElse(1) { s[0] }[i]; val b = s.getOrElse(2) { s[0] }[i]
                 (0xFF shl 24) or (r shl 16) or (g shl 8) or b
@@ -204,6 +211,7 @@ class Stacker(private val workDir: File) {
             add("STACKREF" to "'${reference.take(60).replace("'", "")}'")
             if (isMosaic) add("MOSAIC" to "T")
             if (gradientRemoved != null) add("BKG_SUB" to "T")
+            if (colourStars > 0) { add("PCC" to "T"); add("PCCSTARS" to colourStars) }
             comet?.takeIf { it.found }?.let { add("COMETSTK" to "T"); add("COMETX" to it.nucleusX + 1); add("COMETY" to it.nucleusY + 1) }
             for (k in listOf("OBJECT", "TELESCOP", "INSTRUME", "DATE-OBS", "GAIN", "FOCALLEN", "XPIXSZ", "RA", "DEC")) {
                 if (wcs != null && (k == "RA" || k == "DEC")) continue
@@ -678,6 +686,13 @@ class Stacker(private val workDir: File) {
                 onProgress(Progress("Plate solving", 0, 1))
                 plateSolve(cropped[if (channels == 3) 1 else 0], ow, oh, ref.header, if (options.average) null else (if (ref.bayer != null) 2.0 else 1.0) / canvasScale, log)
             } else null
+            val colourCal = if (options.colourCalibrate && channels == 3 && solution != null && cometOut == null) {
+                checkCancel()
+                onProgress(Progress("Calibrating colour", 0, 1))
+                runCatching { app.fitsmate.core.sky.ColourCalibration.calibrate(cropped, ow, oh, solution.wcs, log) }
+                    .onFailure { log("Colour calibration failed: ${it.message ?: it.javaClass.simpleName}") }.getOrNull()
+                    ?.also { log(it.describe()) }
+            } else null
             onProgress(Progress("Done", 1, 1))
             return Result(ow, oh, cropped, ref.header, method, if (cometOut != null) "$reason ${cometOut.message}" else reason, trials, n, skipped,
                 if (total.get() > 0) 100.0 * rejected.get() / total.get() else 0.0, totalExposure, ref.name,
@@ -685,7 +700,7 @@ class Stacker(private val workDir: File) {
                 originX = ox + x0, originY = oy + y0, coverage = cov, scale = canvasScale, scopes = scopes, comet = cometOut,
                 threads = threads, subsToDisk = store.toDisk,
                 wcs = solution?.wcs, fieldObjects = solution?.objects.orEmpty().map { it.name },
-                gradientRemoved = gradient?.gradientPercent?.max())
+                gradientRemoved = gradient?.gradientPercent?.max(), colourStars = colourCal?.stars ?: 0)
         } finally {
             placed.forEach { it.spill.release() }
             workDir.listFiles()?.forEach { it.delete() }

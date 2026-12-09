@@ -173,6 +173,9 @@ class AppState {
     /** Take gradients (light pollution, moon, vignetting) out of each new stack. */
     var removeGradient by mutableStateOf(prefs.getProperty("removeGradient", "true") == "true")
     fun chooseRemoveGradient(on: Boolean) { removeGradient = on; prefs.setProperty("removeGradient", on.toString()); savePrefs() }
+    /** Calibrate each new colour stack's colours on the catalogue's star colours (needs plate solving). */
+    var colourCalibrate by mutableStateOf(prefs.getProperty("colourCalibrate", "true") == "true")
+    fun chooseColourCalibrate(on: Boolean) { colourCalibrate = on; prefs.setProperty("colourCalibrate", on.toString()); savePrefs() }
     var stackExtra by mutableStateOf<Set<String>>(emptySet())
     var stackFolders by mutableStateOf<List<StackFolder>>(emptyList())
     var stack by mutableStateOf(StackJob())
@@ -1115,7 +1118,7 @@ class AppState {
                 subsIn = inputs.size
                 sources.filter { it.role == app.fitsmate.core.StackSources.SUB || it.role == app.fitsmate.core.StackSources.STACK }.let { s -> inputBytes = s.sumOf { it.bytes }; sourcePaths += s.map { it.path } }
                 val result = withContext(Dispatchers.Default) {
-                    Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty(), comet = comet && files.isEmpty(), resolution = stackResolution, removeGradient = removeGradient),
+                    Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty(), comet = comet && files.isEmpty(), resolution = stackResolution, removeGradient = removeGradient, colourCalibrate = colourCalibrate),
                         onProgress = { p ->
                             synchronized(marks) { if (marks.lastOrNull()?.first != p.stage) marks += p.stage to System.currentTimeMillis() }
                             sampleHeap()

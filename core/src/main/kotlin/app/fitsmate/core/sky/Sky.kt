@@ -47,20 +47,23 @@ class Tangent(val ra0: Double, val dec0: Double) {
  * tools/make_star_catalog.py.
  */
 object StarCatalog {
-    class Star(val ra: Double, val dec: Double, val mag: Double)
+    /** A catalogue star: position (epoch 2026.0), Gaia G magnitude, and B-V colour (null when unknown). */
+    class Star(val ra: Double, val dec: Double, val mag: Double, val bv: Double? = null)
 
-    private class Data(val ra: IntArray, val dec: IntArray, val mag: ByteArray)
+    private class Data(val ra: IntArray, val dec: IntArray, val mag: ByteArray, val bv: ByteArray?)
 
     private val data: Data by lazy {
         val input = StarCatalog::class.java.getResourceAsStream("/stars.bin") ?: throw IOException("Star catalogue missing")
         DataInputStream(input.buffered(1 shl 16)).use { d ->
             val magic = ByteArray(4); d.readFully(magic)
             if (String(magic, Charsets.US_ASCII) != "FMST") throw IOException("Not a FitsMate star catalogue")
-            d.readInt()
+            // Version 1: position and magnitude; version 2 adds B-V.
+            val version = d.readInt()
             val n = d.readInt()
             val ra = IntArray(n); val dec = IntArray(n); val mag = ByteArray(n)
-            for (i in 0 until n) { ra[i] = d.readInt(); dec[i] = d.readInt(); mag[i] = d.readByte() }
-            Data(ra, dec, mag)
+            val bv = if (version >= 2) ByteArray(n) else null
+            for (i in 0 until n) { ra[i] = d.readInt(); dec[i] = d.readInt(); mag[i] = d.readByte(); if (bv != null) bv[i] = d.readByte() }
+            Data(ra, dec, mag, bv)
         }
     }
 
@@ -75,7 +78,10 @@ object StarCatalog {
         var i = a
         while (i < d.dec.size && d.dec[i] <= hi) {
             val sr = d.ra[i] / 1e6; val sd = d.dec[i] / 1e6
-            if (abs(sd - dec) <= radius && separation(ra, dec, sr, sd) <= radius) out += Star(sr, sd, (d.mag[i].toInt() and 0xFF) / 10.0 - 2)
+            if (abs(sd - dec) <= radius && separation(ra, dec, sr, sd) <= radius) {
+                val c = d.bv?.get(i)?.toInt()?.and(0xFF)
+                out += Star(sr, sd, (d.mag[i].toInt() and 0xFF) / 10.0 - 2, if (c == null || c == 255) null else c / 50.0 - 0.5)
+            }
             i++
         }
         return out.sortedBy { it.mag }

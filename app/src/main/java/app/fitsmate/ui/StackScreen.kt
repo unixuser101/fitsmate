@@ -132,6 +132,10 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                     Checkbox(checked = state.removeGradient, onCheckedChange = { vm.setRemoveGradient(it) }, enabled = !st.running)
                     Text("Remove gradients (light pollution, moon, vignetting) and make the sky neutral grey", style = MaterialTheme.typography.bodySmall)
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = state.colourCalibrate, onCheckedChange = { vm.setColourCalibrate(it) }, enabled = !st.running)
+                    Text("Calibrate colours on the stars (Gaia catalogue colours, needs plate solving)", style = MaterialTheme.typography.bodySmall)
+                }
                 if (st.running) {
                     val p = st.progress
                     Text((if (st.nights > 1) "${st.nights} nights, ${st.frames} frames. " else "") + (p?.toString() ?: "Starting…"))
@@ -171,6 +175,7 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 Text(st.darkName?.let { "Darks subtracted: $it" } ?: "No matching dark was found, so none was subtracted.", style = MaterialTheme.typography.bodySmall)
                 Text(st.flatName?.let { "Flats applied: $it" } ?: "No flats beside the lights, so no flat correction.", style = MaterialTheme.typography.bodySmall)
                 Text(r.wcs?.let { w -> "On the sky: " + (r.fieldObjects.take(5).joinToString(", ").ifEmpty { "no catalogued objects" }) + " (plate solved, %.2f″ per pixel, saved in the FITS)".format(w.scaleArcsec) } ?: "Not plate solved (see the log).", style = MaterialTheme.typography.bodySmall)
+                if (r.colourStars > 0) Text("Colours calibrated on ${r.colourStars} catalogue stars.", style = MaterialTheme.typography.bodySmall)
                 if (r.skipped.isNotEmpty()) Text("Left out: " + r.skipped.joinToString("; "), style = MaterialTheme.typography.bodySmall)
                 Text("Saved as a 32-bit FITS (for Siril, PixInsight, etc.) and a stretched JPG.", style = MaterialTheme.typography.bodySmall)
                 st.savedTo?.let { Text("Saved to $it.", color = MaterialTheme.colorScheme.primary) }
