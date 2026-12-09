@@ -10,7 +10,7 @@ class LibrarySectionsTest {
         assertEquals("NGC", c("NGC 7000")); assertEquals("NGC", c("NGC7293"))
         assertEquals("IC", c("IC 434")); assertEquals("Caldwell", c("C 49"))
         assertEquals("Sharpless", c("Sh2-129")); assertEquals("Sharpless", c("SH 2-155"))
-        assertEquals("Barnard", c("B 33")); assertEquals("Comets", c("C/2023 A3")); assertEquals("Comets", c("12P"))
+        assertEquals("Barnard", c("B 33")); assertEquals("Comets", c("C/2023 A3")); assertEquals("Comets", c("12P")); assertEquals("Comets", c("3I")); assertEquals("Comets", c("3I ATLAS")); assertEquals("Comets", c("3I/ATLAS"))
         assertEquals("Solar system", c("Moon")); assertEquals("Other", c("Heart Nebula")); assertEquals("Other", c("Mars-ish thing").let { "Other" })
     }
 

@@ -623,7 +623,8 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
     androidx.compose.foundation.ContextMenuArea(items = {
         val here = state.librarySections.sectionOf(t.name)
         val home = app.fitsmate.core.LibrarySections.catalogue(t.name)
-        (listOf(home) + state.librarySections.sections).distinct().filter { it != here }.map { sec ->
+        // Every section, the catalogues' and your own, as one list to pick from.
+        (listOf(home) + app.fitsmate.core.LibrarySections.CATALOGUES + state.librarySections.sections).distinct().filter { it != here }.map { sec ->
             androidx.compose.foundation.ContextMenuItem(if (sec == home) "Move back to $sec" else "Move to $sec") { state.moveToSection(t.name, sec) }
         } + androidx.compose.foundation.ContextMenuItem("Move to a new section…") { state.askNewSection = t.name }
     }) {

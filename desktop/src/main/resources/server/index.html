@@ -163,7 +163,7 @@
 const $ = id => document.getElementById(id);
 let objects = [], selected = new Set(), open = new Set(), stacking = false;
 // Library sections (catalogues and your own); closed until tapped, remembered on this device.
-let sections = [], ownSections = [], openSecs = new Set(JSON.parse(localStorage.getItem('openSecs') || '[]'));
+let sections = [], ownSections = [], catalogues = [], openSecs = new Set(JSON.parse(localStorage.getItem('openSecs') || '[]'));
 const enc = encodeURIComponent;
 const fileUrl = (p, dl) => '/api/file?path=' + enc(p) + (dl ? '&download=1' : '');
 const previewUrl = (p, max) => '/api/preview?path=' + enc(p) + '&max=' + max;
@@ -184,7 +184,7 @@ async function loadLibrary() {
     const lib = await api('/api/library');
     $('path').textContent = lib.archive ? 'Archive: ' + lib.archive : 'No archive open on the PC. Open your Star Archive in the Library on the PC first.';
     objects = lib.objects || [];
-    sections = lib.sections || []; ownSections = lib.ownSections || [];
+    sections = lib.sections || []; ownSections = lib.ownSections || []; catalogues = lib.catalogues || [];
     const valid = new Set(objects.flatMap(ids));
     selected = new Set([...selected].filter(i => valid.has(i)));
     render();
@@ -295,7 +295,7 @@ function openMove(name) {
   const o = objects.find(x => x.name === name); if (!o) return;
   moving = name;
   $('moveTitle').textContent = 'Move ' + name + (o.common ? ' (' + o.common + ')' : '') + ' to:';
-  const opts = [o.catalogue].concat(ownSections).filter((x, i, a) => x && a.indexOf(x) === i && x !== o.section);
+  const opts = [o.catalogue].concat(catalogues, ownSections).filter((x, i, a) => x && a.indexOf(x) === i && x !== o.section);
   $('moveOpts').innerHTML = opts.map(x => '<button class="opt" data-to="' + esc(x) + '">' + (x === o.catalogue ? 'Back to ' : '') + esc(x) + '</button>').join('') ||
     '<p class="dim">No sections of your own yet: make one below.</p>';
   $('newSec').value = '';
