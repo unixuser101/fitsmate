@@ -2222,6 +2222,9 @@ class AppState {
     var cardFields: Set<String>
         get() = prefs.getProperty("card.fields")?.split(',')?.filter { it.isNotBlank() }?.toSet() ?: app.fitsmate.core.PictureInfo.DEFAULT_ON
         set(v) { prefs.setProperty("card.fields", v.joinToString(",")); savePrefs() }
+    /** What Sign & info starts with: signature on, typed or picture, logo, info box. */
+    fun cardFlag(name: String, default: Boolean) = prefs.getProperty("card.$name", default.toString()) == "true"
+    fun setCardFlag(name: String, on: Boolean) { prefs.setProperty("card.$name", on.toString()); savePrefs() }
     var cardLocation: String
         get() = prefs.getProperty("card.location", "")
         set(v) { prefs.setProperty("card.location", v); savePrefs() }

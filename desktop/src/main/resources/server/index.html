@@ -55,6 +55,7 @@
   .upl { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .upl .vbtn { display:inline-block; cursor:pointer; font-size:13px; padding:6px 10px; }
   .vcard img.mark { max-width:160px; max-height:56px; object-fit:contain; background:#000; border-radius:4px; padding:3px; display:none; }
+  .sfields { display:grid; grid-template-columns:1fr 1fr; gap:2px 10px; font-size:14px; }
   .cfields { display:grid; grid-template-columns:auto 1fr; gap:4px 8px; align-items:center; }
   .cfields label { white-space:nowrap; font-size:13px; }
   .cfields input[type=text] { font-size:13px; padding:4px 6px; }
@@ -67,6 +68,7 @@
 <header>
   <h1>FitsMate Star Archive</h1>
   <button id="refresh" title="Read the archive again">Refresh</button>
+  <button id="settingsBtn" title="Signature, logo and info box for Final pictures">⚙</button>
   <button id="nightBtn" title="Red night mode">Night</button>
   <div class="path" id="path"></div>
 </header>
@@ -102,7 +104,27 @@
   <img id="viewImg" alt="">
   <div class="cap" id="viewCap"></div>
   <div class="vcard" id="vCard" hidden>
-    <label><input type="checkbox" id="cSigned" checked> <b>Signature</b></label>
+    <div style="display:flex;gap:14px;flex-wrap:wrap">
+      <label><input type="checkbox" id="vSigned"> Signature</label>
+      <label><input type="checkbox" id="vLogo"> Logo</label>
+      <label><input type="checkbox" id="vInfo"> Info box</label>
+    </div>
+    <details id="vDetails">
+      <summary class="dim" style="font-size:13px;cursor:pointer">Details for this picture</summary>
+      <div id="cFields" class="cfields" style="margin-top:6px"></div>
+      <div class="dim" style="font-size:12px" id="cFrom"></div>
+    </details>
+    <textarea id="cLines" rows="5" spellcheck="false"></textarea>
+    <div class="dim" style="font-size:12px">Your signature, logo and which details show are set in <a href="#" id="vOpenSettings" style="color:var(--accent)">⚙ Picture settings</a>. FitsMate saves a new picture beside this one in the Final folder; this one is not changed.</div>
+    <button class="primary" id="cMake">Make the picture</button> <span id="cMsg" class="dim"></span>
+  </div>
+  <button id="viewClose">Close</button>
+</div>
+<div class="viewer" id="settings" style="z-index:12">
+  <div class="vcard" style="margin-top:12px">
+    <h3 style="margin:2px 0 6px;color:#e6e8ee;text-transform:none;letter-spacing:0;font-size:16px">⚙ Picture settings</h3>
+    <div class="dim" style="font-size:12px">What Sign &amp; info puts on a Final picture. Kept on the PC.</div>
+    <label><input type="checkbox" id="cSigned"> <b>Signature</b></label>
     <label><input type="radio" name="sigKind" id="cKindText" checked> Typed</label>
     <input type="text" id="cSig" placeholder="Your name, as you sign your pictures">
     <label><input type="radio" name="sigKind" id="cKindImage"> My signature picture</label>
@@ -118,15 +140,11 @@
       <label class="vbtn">⬆ Upload logo PNG<input type="file" id="cLogoFile" accept="image/png,image/*" hidden></label>
       <span id="cLogoMsg" class="dim" style="font-size:12px"></span>
     </div>
-    <label><input type="checkbox" id="cInfo" checked> Info box under the picture</label>
-    <div id="cFields" class="cfields"></div>
-    <div class="dim" style="font-size:12px" id="cFrom"></div>
-    <div class="dim" style="font-size:12px">How it will read (you can still edit it):</div>
-    <textarea id="cLines" rows="5" spellcheck="false"></textarea>
-    <div class="dim" style="font-size:12px">FitsMate saves a new picture beside this one in the Final folder; this one is not changed.</div>
-    <button class="primary" id="cMake">Make the picture</button> <span id="cMsg" class="dim"></span>
+    <label><input type="checkbox" id="cInfo"> <b>Info box</b> under the picture, with:</label>
+    <div id="sFields" class="sfields"></div>
+    <label style="display:block">Location <input type="text" id="sLocation" placeholder="Where you observe, e.g. Girona, Spain"></label>
+    <div><button class="primary" id="sSave">Save</button> <button id="sClose">Close</button> <span id="sMsg" class="dim"></span></div>
   </div>
-  <button id="viewClose">Close</button>
 </div>
 <script>
 const $ = id => document.getElementById(id);
@@ -270,16 +288,42 @@ $('vSign').onclick = async () => {
   $('cMsg').textContent = 'Reading what the archive knows…'; card.hidden = false;
   try {
     const r = await api('/api/card?path=' + enc(viewPath));
-    $('cSig').value = r.signature || ''; $('cMsg').textContent = '';
+    $('cMsg').textContent = '';
+    $('vSigned').checked = r.signed; $('vLogo').checked = r.logo && r.logoImage; $('vLogo').disabled = !r.logoImage; $('vInfo').checked = r.info;
+    cardSig = { image: r.sigImage && r.signatureImage, text: r.signature || '' };
     $('cFields').innerHTML = (r.fields || []).map(f =>
       '<label><input type="checkbox" data-fkey="' + esc(f.key) + '"' + (f.on ? ' checked' : '') + '> ' + esc(f.label) + '</label>' +
-      '<input type="text" data-fval="' + esc(f.key) + '" value="' + esc(f.value) + '"' + (f.key === 'location' ? ' placeholder="Where you observe, e.g. Girona, Spain"' : '') + '>').join('');
+      '<input type="text" data-fval="' + esc(f.key) + '" value="' + esc(f.value) + '"' + (f.key === 'location' ? ' placeholder="Where you observe"' : '') + '>').join('');
     $('cFrom').textContent = r.stack ? 'Details from ' + r.stack + ' and the Library.' : 'Details from the Library (no stack of this object found).';
     composeLines();
-    if (r.signatureImage) { $('cKindImage').checked = true; showSigImage(); } else $('cKindText').checked = true;
-    if (r.logoImage) showMark($('cLogoImg'), '/api/logo'); else $('cLogoImg').style.display = 'none';
-    sigKindChanged();
   } catch (e) { $('cMsg').textContent = e.message; }
+};
+let cardSig = { image: false, text: '' };
+$('vInfo').onchange = () => { $('cLines').hidden = !$('vInfo').checked; };
+$('vOpenSettings').onclick = e => { e.preventDefault(); openSettings(); };
+async function openSettings() {
+  $('settings').style.display = 'grid'; $('sMsg').textContent = 'Reading…';
+  try {
+    const r = await api('/api/card/settings');
+    $('cSigned').checked = r.signed; $('cSig').value = r.signature || '';
+    (r.sigImage ? $('cKindImage') : $('cKindText')).checked = true; sigKindChanged();
+    if (r.signatureImage) showSigImage(); else $('cSigImg').style.display = 'none';
+    if (r.logoImage) showMark($('cLogoImg'), '/api/logo'); else $('cLogoImg').style.display = 'none';
+    $('cLogo').checked = r.logo; $('cInfo').checked = r.info; $('sLocation').value = r.location || '';
+    $('sFields').innerHTML = (r.fields || []).map(f => '<label><input type="checkbox" data-skey="' + esc(f.key) + '"' + (f.on ? ' checked' : '') + '> ' + esc(f.label) + '</label>').join('');
+    $('sMsg').textContent = '';
+  } catch (e) { $('sMsg').textContent = e.message; }
+}
+$('settingsBtn').onclick = openSettings;
+$('sClose').onclick = () => { $('settings').style.display = 'none'; };
+$('sSave').onclick = async () => {
+  $('sMsg').textContent = 'Saving…';
+  try {
+    await api('/api/card/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      signed: $('cSigned').checked, signature: $('cSig').value, sigImage: $('cKindImage').checked, logo: $('cLogo').checked, info: $('cInfo').checked,
+      location: $('sLocation').value, fields: [...document.querySelectorAll('#sFields [data-skey]')].filter(c => c.checked).map(c => c.dataset.skey) }) });
+    $('sMsg').textContent = 'Saved.'; setTimeout(() => { $('settings').style.display = 'none'; }, 600);
+  } catch (e) { $('sMsg').textContent = e.message; }
 };
 // The info box's lines from the ticked details, grouped as the PC does it.
 function composeLines() {
@@ -315,9 +359,7 @@ $('cMake').onclick = async () => {
   $('cMake').disabled = true; $('cMsg').textContent = 'Making it on the PC…';
   try {
     const r = await api('/api/card', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-      path: viewPath, signed: $('cSigned').checked, signature: $('cSig').value, signatureImage: $('cKindImage').checked, logo: $('cLogo').checked,
-      fields: [...document.querySelectorAll('#cFields [data-fkey]')].filter(c => c.checked).map(c => c.dataset.fkey),
-      location: (document.querySelector('#cFields [data-fval="location"]') || {}).value || '', info: $('cInfo').checked, lines: $('cLines').value.split('\n') }) });
+      path: viewPath, signed: $('vSigned').checked, signature: cardSig.text, signatureImage: cardSig.image, logo: $('vLogo').checked, info: $('vInfo').checked, lines: $('cLines').value.split('\n') }) });
     if (r.error) { $('cMsg').textContent = r.error; return; }
     showPicture(previewUrl(r.path, 2400), r.name, fileUrl(r.path), r.path);
     loadLibrary();

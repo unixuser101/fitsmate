@@ -121,6 +121,7 @@ class ArchiveServer(private val app: AppState) {
             path == "/api/file" -> archiveFile(ex, query["path"].orEmpty(), query["download"] != null)
             path == "/api/signature" -> markImage(ex, method, app.signatureImageFile, logo = false)
             path == "/api/logo" -> markImage(ex, method, app.logoImageFile, logo = true)
+            path == "/api/card/settings" -> cardSettings(ex, method)
             path == "/api/card" && method == "GET" -> cardInfo(ex, query["path"].orEmpty())
             path == "/api/card" && method == "POST" -> makeCard(ex)
             path == "/api/preview" -> preview(ex, query["path"].orEmpty(), query["max"]?.toIntOrNull() ?: 2400)
@@ -309,8 +310,30 @@ class ArchiveServer(private val app: AppState) {
         val header = stackFile?.takeIf { it.isFile }?.let { s -> runCatching { s.inputStream().buffered().use { Fits.readHeader(it) } }.getOrNull() }
         val fields = PictureInfo.fields(t, header, onMain { app.cardLocation }, onMain { app.cardFields })
         send(ex, 200, json("signature" to onMain { app.signature }, "signatureImage" to app.signatureImageFile.isFile, "logoImage" to app.logoImageFile.isFile,
+            "signed" to onMain { app.cardFlag("signed", true) }, "sigImage" to onMain { app.cardFlag("sigImage", false) },
+            "logo" to onMain { app.cardFlag("logo", false) }, "info" to onMain { app.cardFlag("info", true) },
             "lines" to JSONArray(PictureInfo.compose(fields)), "stack" to stackFile?.name,
             "fields" to JSONArray(fields.map { JSONObject().put("key", it.key).put("label", it.label).put("value", it.value).put("on", it.on) })))
+    }
+
+    /** Picture settings: the signature, logo, location and info box details Sign & info starts with. */
+    private fun cardSettings(ex: HttpExchange, method: String) {
+        if (method == "POST" || method == "PUT") {
+            val body = JSONObject(ex.requestBody.readNBytes(1 shl 20).toString(Charsets.UTF_8).ifBlank { "{}" })
+            onMain {
+                if (body.has("signature")) app.signature = body.optString("signature").trim()
+                if (body.has("location")) app.cardLocation = body.optString("location").trim()
+                body.optJSONArray("fields")?.let { a -> app.cardFields = (0 until a.length()).map { a.optString(it) }.toSet() }
+                for (k in listOf("signed", "sigImage", "logo", "info")) if (body.has(k)) app.setCardFlag(k, body.optBoolean(k))
+            }
+        }
+        val chosen = onMain { app.cardFields }
+        val labels = PictureInfo.fields(LibraryTree.Target("", emptyList()), null, "", chosen)
+        send(ex, 200, json("signature" to onMain { app.signature }, "location" to onMain { app.cardLocation },
+            "signatureImage" to app.signatureImageFile.isFile, "logoImage" to app.logoImageFile.isFile,
+            "signed" to onMain { app.cardFlag("signed", true) }, "sigImage" to onMain { app.cardFlag("sigImage", false) },
+            "logo" to onMain { app.cardFlag("logo", false) }, "info" to onMain { app.cardFlag("info", true) },
+            "fields" to JSONArray(labels.map { JSONObject().put("key", it.key).put("label", it.label).put("on", it.on) })))
     }
 
     /** The signature picture: GET shows it, PUT (a PNG, at most 8 MB) replaces it, DELETE removes it. */
@@ -346,9 +369,7 @@ class ArchiveServer(private val app: AppState) {
         val lines = body.optJSONArray("lines")?.let { a -> (0 until a.length()).map { a.optString(it) } }?.takeIf { body.optBoolean("info", false) }.orEmpty()
             .map { it.trim() }.filter { it.isNotEmpty() }.take(8)
         if (sig == null && sigImage == null && logo == null && lines.isEmpty()) return send(ex, 400, json("error" to "Tick the signature, the logo or the info box."))
-        body.optString("signature").trim().takeIf { it.isNotEmpty() }?.let { s -> onMain { app.signature = s } }
-        body.optJSONArray("fields")?.let { a -> val keys = (0 until a.length()).map { a.optString(it) }.toSet(); onMain { app.cardFields = keys } }
-        if (body.has("location")) body.optString("location").trim().let { l -> onMain { app.cardLocation = l } }
+        // Defaults live in Picture settings; what is changed for one picture stays with that picture.
         val img = runCatching { javax.imageio.ImageIO.read(f) }.getOrNull() ?: return send(ex, 415, json("error" to "Can't read ${f.name} as a picture"))
         val out = FinalCard.target(f, sig != null || sigImage != null || logo != null, lines.isNotEmpty())
         try { FinalCard.writeJpeg(FinalCard.render(img, lines, sig, sigImage, logo), out) } catch (e: Exception) { return send(ex, 500, json("error" to (e.message ?: e.toString()))) }
