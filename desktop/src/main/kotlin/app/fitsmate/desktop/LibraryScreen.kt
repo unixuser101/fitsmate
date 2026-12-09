@@ -455,7 +455,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
     var confirmDelete by remember(f.path) { mutableStateOf(false) }
     val settings by produceState<String?>(null, f.path, f.lastModified()) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { state.finalSettings(f) } }
     val steps by produceState<List<SasProWorkflows.Shot>>(emptyList(), f.path, f.lastModified()) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { SasProWorkflows.readSteps(f) } }
-    var showSettings by remember { mutableStateOf(true) }
+    var showSettings by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     // Where the picture sits in the box at zoom 1 (fitted, centred), and screen point -> picture fraction.
@@ -487,6 +487,9 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
         TextButton(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(1f); if (zoom == 1f) pan = androidx.compose.ui.geometry.Offset.Zero }) { Text("−") }
         TextButton(onClick = { zoom = 1f; pan = androidx.compose.ui.geometry.Offset.Zero }) { Text("Fit") }
         TextButton(onClick = { zoom = (zoom * 1.25f).coerceAtMost(16f) }) { Text("+") }
+    }
+    // The actions on their own line, so none is pushed off the window's edge.
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (!cropping) OutlinedButton(onClick = { cropping = true; dragFrom = null; dragTo = null; message = null }) { Text("Crop…") }
         else TextButton(onClick = { cropping = false; dragFrom = null; dragTo = null }) { Text("Cancel crop") }
         TextButton(onClick = { state.chooseThumbnail(t, f) }) { Text("Use as picture") }
@@ -508,7 +511,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
                 }
             }
         }
-        if (settings != null || steps.isNotEmpty()) TextButton(onClick = { showSettings = !showSettings }) { Text(if (showSettings) "Hide steps" else "Steps (${steps.size})") }
+        if (settings != null || steps.isNotEmpty()) Button(onClick = { showSettings = !showSettings }) { Text(if (showSettings) "Back to the picture" else "Steps & sliders (${steps.size})") }
         if (!confirmDelete) TextButton(onClick = { confirmDelete = true }) { Text("🗑 Delete…", color = MaterialTheme.colorScheme.error) }
     }
     if (showSettings && steps.isNotEmpty()) StepsStrip(state, f, steps, onSaved)
@@ -977,11 +980,11 @@ fun StepsStrip(state: AppState, f: File, steps: List<SasProWorkflows.Shot>, onSa
         Text("This picture was made before FitsMate had sliders (Build 219), so it has none. Run Finish in SASpro on the object again: the new picture's steps get sliders and ▶ Re-run from here.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-    Row(Modifier.fillMaxWidth().heightIn(max = 400.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // A scrollbar and ◀ ▶ under the boxes: a mouse wheel scrolls up and down, not across (Shift + wheel does too).
-        val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
-        Column(Modifier.weight(1f)) {
-        androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().weight(1f, fill = false), state = rowState, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    // The boxes fill the space the picture had, in rows that the mouse wheel scrolls (with a scrollbar).
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(240.dp), Modifier.weight(1f).fillMaxHeight(), state = gridState,
+            verticalArrangement = Arrangement.spacedBy(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(steps.size) { i ->
                 val st = steps[i]
                 val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, st.picture?.path, st.picture?.lastModified()) { value = st.picture?.let { state.fileThumbnail(it) } }
@@ -989,9 +992,9 @@ fun StepsStrip(state: AppState, f: File, steps: List<SasProWorkflows.Shot>, onSa
                 val values = remember(st) { androidx.compose.runtime.mutableStateMapOf<String, Double>().apply { sliders.forEach { put(it.key, it.value) } } }
                 var onlyThis by remember(st) { mutableStateOf(false) }
                 val changed = sliders.any { kotlin.math.abs((values[it.key] ?: it.value) - it.value) > 1e-9 }
-                Column(Modifier.width(if (sliders.isEmpty()) 190.dp else 230.dp).fillMaxHeight().background(colour(st.kind), MaterialTheme.shapes.small)
+                Column(Modifier.fillMaxWidth().background(colour(st.kind), MaterialTheme.shapes.small)
                     .then(if (big === st) Modifier.border(2.dp, Color.White, MaterialTheme.shapes.small) else Modifier)
-                    .padding(6.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    .padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("${i}. ${st.label}", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                     Text(who(st.kind) + (st.note?.let { " · $it" } ?: ""), color = Color(0xFFCCD3DD), style = MaterialTheme.typography.labelSmall, maxLines = 3)
                     Box(Modifier.fillMaxWidth().height(110.dp).background(Color.Black).clickable(enabled = st.picture != null) { big = if (big === st) null else st },
@@ -1039,12 +1042,7 @@ fun StepsStrip(state: AppState, f: File, steps: List<SasProWorkflows.Shot>, onSa
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = { scope.launch { rowState.animateScrollToItem((rowState.firstVisibleItemIndex - 3).coerceAtLeast(0)) } }) { Text("◀") }
-            androidx.compose.foundation.HorizontalScrollbar(androidx.compose.foundation.rememberScrollbarAdapter(rowState), Modifier.weight(1f).height(12.dp))
-            TextButton(onClick = { scope.launch { rowState.animateScrollToItem((rowState.firstVisibleItemIndex + 3).coerceAtMost(steps.size - 1)) } }) { Text("▶") }
-        }
-        }
+        androidx.compose.foundation.VerticalScrollbar(androidx.compose.foundation.rememberScrollbarAdapter(gridState), Modifier.fillMaxHeight())
         big?.picture?.let { p ->
             val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.path, p.lastModified()) { value = state.fileImage(p, 1200) }
             Box(Modifier.width(420.dp).fillMaxHeight().background(Color.Black, MaterialTheme.shapes.small).clickable { big = null }, contentAlignment = Alignment.Center) {
