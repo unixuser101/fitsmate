@@ -5,6 +5,16 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Stacking engine version (Windows and Android)
+
+- **Every stack now says which stacking engine made it**: its file name ends in `_v2` (for example
+  `FitsMate_M 51_120x_winsorized_v2.fits`), its FITS header has `STACKVER = 2`, and the stack list
+  shows **engine v2**. FitsMate stacks from before have no version and show as **engine v1**.
+- The number goes up whenever a change alters what a stack looks like, so you can tell which stacks
+  would gain from stacking again. Version 2 brings cosmetic correction, gradient removal, colour
+  calibration on the stars, lens distortion correction for subs and mosaics, dark scaling, plate
+  solving of sparse fields and planetary stacking.
+
 ## Plate solving sparse fields (Windows and Android)
 
 - **Galaxy fields now plate solve and colour calibrate**: the bundled star catalogue goes on to

@@ -471,7 +471,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         val r = _state.value.stack.result
         val safe = session.title.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim()
         val kind = (if (r?.isMosaic == true) "_mosaic" else "") + (if (r?.comet?.found == true) "_comet" else "")
-        return "FitsMate_${safe}${kind}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: "stack"}"
+        return "FitsMate_${safe}${kind}_${r?.stacked ?: 0}x_${r?.method?.name?.lowercase() ?: "stack"}${app.fitsmate.core.stack.Stacker.VERSION_TAG}"
     }
 
     /** Writes the stacked FITS and a JPG preview into [dir]. */

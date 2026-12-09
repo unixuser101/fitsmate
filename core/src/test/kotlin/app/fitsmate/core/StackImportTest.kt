@@ -16,6 +16,7 @@ class StackImportTest {
         assertEquals("M 31", StackImport.targetFromName("stacked-16_M 31_15s60_Astro_20261130-191932230.fits"))
         assertEquals("M 45", StackImport.targetFromName("FitsMate_M 45_mosaic_684x_gesdt.fits"))
         assertEquals("M 1", StackImport.targetFromName("FitsMate_M 1_combined_2_stacks.fits"))
+        assertEquals("M 51", StackImport.targetFromName("FitsMate_M 51_120x_winsorized_v2.fits"))
         assertEquals("M 1", StackImport.targetFromName("M_1_220x10sec_T19degC_2024-11-30.fit"))
         assertEquals(null, StackImport.targetFromName("Light_M 1_10.0s_IRCUT_20241130-203044.fit"))
     }

@@ -184,7 +184,7 @@ fun main(args: Array<String>) {
 
                 // What made each stack, the Stacked list and the Final window.
                 val sourcesCsv = File(clean, "M 45/Stacked").listFiles().orEmpty().filter { it.name.endsWith("_sources.csv") }
-                val plusSources = app.fitsmate.core.StackSources.read(File(clean, "M 45/Stacked/FitsMate_M 45_26x_plus_1_stacks.fits"))
+                val plusSources = app.fitsmate.core.StackSources.read(File(clean, "M 45/Stacked/FitsMate_M 45_26x_plus_1_stacks_v2.fits"))
                 val rawSources = sourcesCsv.mapNotNull { f -> app.fitsmate.core.StackSources.parse(f.readText()).takeIf { l -> l.any { it.role == "sub" } } }.firstOrNull()
                 println("SOURCES " + sourcesCsv.map { it.name } + " plus=" + plusSources?.map { it.role + ":" + it.name } + " rawSubs=" + rawSources?.count { it.role == "sub" } + " rawNights=" + rawSources?.map { it.folder }?.distinct())
                 state.showingStacks = m45now
@@ -198,7 +198,7 @@ fun main(args: Array<String>) {
 
                 // Crop Final pictures into new ones: a JPG (64x48) and a FITS (the stack), originals unchanged.
                 val jpgCrop = state.saveFinalCrop(signed, app.fitsmate.core.FinalCrop.Fractions(0.25, 0.25, 0.75, 0.75))
-                val fitsFinal = File(clean, "M 45/Stacked/FitsMate_M 45_26x_plus_1_stacks.fits").copyTo(File(clean, "M 45/Final/M45_final.fits"))
+                val fitsFinal = File(clean, "M 45/Stacked/FitsMate_M 45_26x_plus_1_stacks_v2.fits").copyTo(File(clean, "M 45/Final/M45_final.fits"))
                 val fitsCrop = state.saveFinalCrop(fitsFinal, app.fitsmate.core.FinalCrop.Fractions(0.0, 0.0, 0.5, 0.5))
                 val jpgSize = state.pictureSize(jpgCrop); val fitsSize = state.pictureSize(fitsCrop); val fitsFull = state.pictureSize(fitsFinal)
                 val cropPreview = runCatching { fitsCrop.inputStream().buffered().use { app.fitsmate.core.Fits.readPreview(it, 400) } }.getOrNull()
@@ -327,8 +327,8 @@ fun main(args: Array<String>) {
                     "picture choice not kept".takeIf { pickedName != "M45_v2_signed.jpg" },
                     "Final not listed".takeIf { m45final.finals.size != 1 || m45final.signed.size != 1 || !signed.isFile },
                     "earlier stacks not listed".takeIf { withStacks.stacks.size != 1 || m1 == null || m1.stacks.size != 2 || m1.subs != 0 },
-                    "new subs not combined with the earlier stack".takeIf { plusStatus == null || !plusStatus.startsWith("Done") || "_plus_1_stacks" !in plusStatus || !plusStatus.endsWith(File(clean, "M 45/Stacked/FitsMate_M 45_26x_plus_1_stacks.fits").path) },
-                    "earlier stacks alone not combined".takeIf { m1Status == null || !m1Status.startsWith("Done") || !m1Status.endsWith(File(clean, "M1/Stacked/FitsMate_M1_combined_2_stacks.fits").path) },
+                    "new subs not combined with the earlier stack".takeIf { plusStatus == null || !plusStatus.startsWith("Done") || "_plus_1_stacks" !in plusStatus || !plusStatus.endsWith(File(clean, "M 45/Stacked/FitsMate_M 45_26x_plus_1_stacks_v2.fits").path) },
+                    "earlier stacks alone not combined".takeIf { m1Status == null || !m1Status.startsWith("Done") || !m1Status.endsWith(File(clean, "M1/Stacked/FitsMate_M1_combined_2_stacks_v2.fits").path) },
                     "no stack in the output folder".takeIf { stackOut == null || !stackOut.file.path.startsWith(out.path) },
                     "AstroWizard not launched with the stack".takeIf { !sent.isFile || sent.readText().trim() != stackOut?.file?.absolutePath },
                     "AstroWizard.exe not found in its folder".takeIf {
