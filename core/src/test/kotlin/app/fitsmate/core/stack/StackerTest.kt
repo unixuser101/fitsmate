@@ -33,6 +33,8 @@ class StackerTest {
         val vignette: Boolean = false,
         /** Barrel distortion of the lens, fixed on the sensor: a frame point r from the centre shows the sky at r (1 + k r²). */
         val barrel: Double = 0.0,
+        /** Warm pixels' dark current, as a multiple of [warmPixels] (the dark has 1×). */
+        val warm: Double = 0.0,
     )
 
     /** A synthetic sky (stars spread wider than one frame) and frames looking at it. */
@@ -43,6 +45,8 @@ class StackerTest {
 
     private val sky = Sky(3, 8.0, 8.0, 212.0, 162.0, 55)
     private val bigSky = Sky(4, -10.0, -10.0, 390.0, 300.0, 200)
+    /** Warm pixels with their dark current in a reference dark: fixed on the sensor. */
+    private val warmPixels = Random(19).let { r -> (0 until 600).associate { (r.nextInt(2 * w) to r.nextInt(2 * h)) to r.nextDouble(150.0, 2500.0) } }
     private val hotPixels = Random(9).let { r -> List(30) { r.nextInt(2 * w) to r.nextInt(2 * h) }.toSet() }
 
     /** Frame position of a sky point: rotation about the frame centre, then a shift. */
@@ -84,6 +88,7 @@ class StackerTest {
             var v = cells[y / 2][x / 2] * (if (p.vignette) optics(x, y, p) else 1.0) + r.nextDouble(-1.0, 1.0) * noise * sqrt(3.0) + darkLevel(p.night, x, y)
             if (p.trail && abs(y / 2 - (0.6 * (x / 2) + 20)) < 1.2) v += 600
             if (p.hot && (x to y) in hotPixels) v += 8000
+            if (p.warm > 0) v += p.warm * (warmPixels[x to y] ?: 0.0)
             v.roundToInt().coerceIn(0, 65535)
         }
     }
@@ -269,6 +274,35 @@ class StackerTest {
         println("edge residual: %.1f without distortion correction, %.1f with".format(edgeError(plain), edgeError(fixed)))
         assertTrue(lines.any { "Lens distortion corrected" in it }, "distortion found")
         assertTrue(edgeError(fixed) < 0.6 * edgeError(plain), "edges sharper: ${edgeError(fixed)} vs ${edgeError(plain)}")
+    }
+
+    /** Lights twice as long as the dark: unscaled, the dark takes off only half of each warm pixel. */
+    @Test fun darkOfAnotherExposureIsScaled() {
+        val poses = singlePoses.take(10).map { it.copy(hot = false, trail = false, warm = 2.0, dx = it.dx / 6, dy = it.dy / 6, theta = 0.0) }
+        val dark = fitsBytes(2 * w, 2 * h, extraCards = listOf("BAYERPAT= 'RGGB'")) { _, x, y -> (100 + (warmPixels[x to y] ?: 0.0)).roundToInt() }
+            .let { b -> Stacker.Input("dark") { it(b.inputStream()) } }
+        val frames = poses.mapIndexed { i, p -> val b = frame(sky, p, 900 + i); Stacker.Input("f$i", dark) { it(b.inputStream()) } }
+        fun worst(r: Stacker.Result): Double {
+            val ref = poses[r.reference.removePrefix("f").toInt()]
+            var worst = 0.0
+            for (y in 10 until r.height - 10) for (x in 10 until r.width - 10) {
+                val v = r.channels[1][y * r.width + x]
+                if (!v.isFinite()) continue
+                val (sx, sy) = toSky(ref, (x + r.originX) / r.scale, (y + r.originY) / r.scale)
+                if (sky.stars.any { hypot(it.first - sx, it.second - sy) < 6 }) continue
+                worst = maxOf(worst, abs(v - (ref.bg - 100 + skyValue(sky, sx, sy))))
+            }
+            return worst
+        }
+        // Cosmetic correction off, so only the dark takes the warm pixels out.
+        val opts = Stacker.Options(method = RejectMethod.WINSORIZED, resolution = Resolution.HALF, removeGradient = false, cosmetic = false)
+        val plain = Stacker(Files.createTempDirectory("ds0").toFile()).stack(frames, opts.copy(darkScaling = false))
+        val lines = ArrayList<String>()
+        val scaled = Stacker(Files.createTempDirectory("ds1").toFile()).stack(frames, opts, log = { lines += it })
+        println("warm pixels left: %.0f with the dark as it is, %.0f scaled".format(worst(plain), worst(scaled)))
+        assertTrue(lines.any { "scaled ×2.0" in it || "scaled ×1.9" in it }, lines.filter { "dark" in it }.take(3).joinToString("\n"))
+        assertTrue(worst(plain) > 150, "the test needs warm pixels left: ${worst(plain)}")
+        assertTrue(worst(scaled) < 40, "warm pixels gone: ${worst(scaled)}")
     }
 
     private fun mosaicPoses(): List<Pose> {

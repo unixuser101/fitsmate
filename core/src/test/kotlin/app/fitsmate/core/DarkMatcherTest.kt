@@ -34,9 +34,18 @@ class DarkMatcherTest {
     }
 
     @Test
-    fun noMatchWhenSettingsDiffer() {
-        val t = DarkMatcher.Target(60.0, 60, null, 17.0, Lens.TELE)
+    fun noMatchWhenGainDiffers() {
+        val t = DarkMatcher.Target(15.0, 120, null, 17.0, Lens.TELE)
         assertNull(DarkMatcher.match(t, DarkMatcher.darkFiles(listOf(darkLib))))
+    }
+
+    @Test
+    fun anotherExposureIsScaled() {
+        val t = DarkMatcher.Target(60.0, 60, null, 17.0, Lens.TELE)
+        val m = DarkMatcher.match(t, DarkMatcher.darkFiles(listOf(darkLib)))!!
+        assertEquals("$dd/cam_0/dark_exp_30.000000_gain_60_bin_1_17C_stack_20.fits", m.dark.path)
+        assertEquals(30.0, m.scaledFrom)
+        assertNull(DarkMatcher.match(DarkMatcher.target(lights, null)!!, DarkMatcher.darkFiles(listOf(darkLib)))!!.scaledFrom)
     }
 
     @Test

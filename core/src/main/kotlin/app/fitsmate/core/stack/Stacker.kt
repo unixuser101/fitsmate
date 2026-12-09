@@ -75,6 +75,8 @@ class Stacker(private val workDir: File) {
         val colourCalibrate: Boolean = true,
         /** Correct lens distortion between subs (wide fields, field rotation), where enough stars are matched. */
         val distortion: Boolean = true,
+        /** Scale each dark's dark current to the lights (for a dark of another exposure or temperature). */
+        val darkScaling: Boolean = true,
         /** Fix lone hot and cold pixels in each sub (cosmetic correction), which a dark would otherwise have to take out. */
         val cosmetic: Boolean = true,
         /** Most disk space the aligned subs may take in [workDir] at full resolution before AUTO drops to half; null: half the free space, up to 50 GB. */
@@ -314,6 +316,7 @@ class Stacker(private val workDir: File) {
 
         val readLock = Any()
         val darks = HashMap<Input, Fits.Image?>()
+        val darkModels = java.util.IdentityHashMap<Fits.Image, DarkModel>()
         fun load(d: Input): Fits.Image? = darks.getOrPut(d) {
             runCatching {
                 var img: Fits.Image? = null
@@ -362,8 +365,15 @@ class Stacker(private val workDir: File) {
                 val darkOk = d != null && d.width == im.width && d.height == im.height && d.planes.size == im.planes.size
                 val notes = ArrayList<String>()
                 if (d != null && !darkOk) notes += "${f.name}: dark ${f.dark?.name ?: options.dark?.name} is ${d.width}×${d.height}, sub is ${im.width}×${im.height}: not subtracted"
+                var darkScale = 1.0
                 if (d != null && darkOk) {
-                    for (c in im.planes.indices) { val p = im.planes[c]; val q = d.planes[c]; for (i in p.indices) p[i] -= q[i] }
+                    if (options.darkScaling) {
+                        val model = synchronized(darkModels) { darkModels.getOrPut(d) { DarkModel.of(d.planes, d.width, d.height, cfa = im.bayer != null && d.planes.size == 1) } }
+                        darkScale = model.scaleFor(im.planes, im.width, im.height)
+                        model.subtract(im.planes, d.planes, im.width, darkScale)
+                    } else {
+                        for (c in im.planes.indices) { val p = im.planes[c]; val q = d.planes[c]; for (i in p.indices) p[i] -= q[i] }
+                    }
                 }
                 // No dark: take off the bias, so the flat divides light and not the camera's offset.
                 val b = if (darkOk) null else synchronized(darks) { biasFor(f) }?.takeIf { it.width == im.width && it.height == im.height && it.planes.size == im.planes.size }
@@ -387,7 +397,7 @@ class Stacker(private val workDir: File) {
                 // Keep the calibrated data as it is (the Bayer mosaic, for colour), to debayer once the resolution is chosen.
                 val spill = Spill.create(store, "raw_$idx", im.planes)
                 val p = Prepared(idx, f.name, spill, fw, fh, stars, im.header, diffNoise(lum, fw, fh), im.width, im.height, im.bayer)
-                notes += "${f.name}: ${im.width}×${im.height}${if (im.bayer != null) " ${im.bayer}" else ""}, " + (if (d != null && darkOk) "dark subtracted, " else "") + (if (b != null) "bias subtracted, " else "") + (if (flatOk) "flat applied, " else "") + (if (hotFixed + coldFixed > 0) "$hotFixed hot and $coldFixed cold pixels fixed, " else "") + "${stars.size} stars, noise %.1f".format(p.noise)
+                notes += "${f.name}: ${im.width}×${im.height}${if (im.bayer != null) " ${im.bayer}" else ""}, " + (if (d != null && darkOk) (if (abs(darkScale - 1) > 0.05) "dark subtracted (scaled ×%.2f), ".format(darkScale) else "dark subtracted, ") else "") + (if (b != null) "bias subtracted, " else "") + (if (flatOk) "flat applied, " else "") + (if (hotFixed + coldFixed > 0) "$hotFixed hot and $coldFixed cold pixels fixed, " else "") + "${stars.size} stars, noise %.1f".format(p.noise)
                 Calibrated(p, planes.size, null, notes.joinToString("\n"))
             } catch (e: InterruptedException) {
                 throw e

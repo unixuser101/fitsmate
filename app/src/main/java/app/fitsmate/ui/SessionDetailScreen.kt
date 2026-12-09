@@ -91,7 +91,7 @@ fun SessionDetailScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 val d = dark
                 Text(
                     if (d == null) "Matching dark: none found in DWARF_DARK for these settings."
-                    else "Matching dark: ${d.dark.name}" + (d.temperatureDelta?.let { " (${"%+.0f".format(it)}°C)" } ?: ""),
+                    else "Matching dark: ${d.dark.name}" + (d.temperatureDelta?.let { " (${"%+.0f".format(it)}°C)" } ?: "") + (d.scaledFrom?.let { " (${"%.0f".format(it)} s, scaled to the lights)" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )

@@ -5,6 +5,16 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Dark scaling (Windows and Android)
+
+- **A dark of another exposure or temperature now fits**: the dark's warm and hot pixels are matched
+  to the same pixels in each light, and its dark current is scaled by the factor that takes them out
+  (Siril's dark optimisation). The camera's offset is subtracted as it is.
+- So a 15 s dark works for 30 s lights (scaled ×2.0), and a dark taken on a warmer night is scaled
+  down. In a test with lights twice as long as the dark, the warm pixels left went from 449 to 16.
+- With no dark of the lights' exposure, the nearest exposure at the same gain is now matched and
+  shown as **Matching dark: … (15 s, scaled to the lights)**. The log gives each sub's factor.
+
 ## Lens distortion correction (Windows and Android)
 
 - **Subs are aligned with their lens distortion**, as Siril's polynomial registration does: after

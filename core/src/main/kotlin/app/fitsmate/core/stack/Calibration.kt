@@ -1,6 +1,7 @@
 package app.fitsmate.core.stack
 
 import app.fitsmate.core.Fits
+import kotlin.math.abs
 
 /**
  * Flat-field calibration, done the way Siril and DeepSkyStacker do it:
@@ -91,5 +92,107 @@ object Calibration {
         a.sort()
         val n = a.size
         return if (n % 2 == 1) a[n / 2] else (a[n / 2 - 1] + a[n / 2]) / 2
+    }
+}
+
+/**
+ * Dark scaling (Siril's dark optimisation): a dark taken at another exposure or temperature has
+ * more or less dark current than the lights. Its hot and warm pixels are matched to the same pixels
+ * in each light, and the dark current scaled by the factor that takes them out. The dark's level
+ * (the camera's offset and mean dark current, the same everywhere) is subtracted as it is.
+ */
+class DarkModel private constructor(
+    private val medians: List<FloatArray>, private val cfa: Boolean,
+    /** Per plane: the warm pixels (indices) and their dark current above the dark's level. */
+    private val hot: List<IntArray>, private val current: List<FloatArray>,
+) {
+    private fun level(c: Int, i: Int, w: Int) = if (cfa) medians[c][((i / w) % 2) * 2 + (i % w) % 2] else medians[c][0]
+
+    /**
+     * The factor that best removes this dark's warm pixels from [light] (same size): 1 for a dark
+     * that fits, about 2 for a dark of half the exposure. 1 when there are too few warm pixels.
+     */
+    fun scaleFor(light: List<FloatArray>, w: Int, h: Int): Double {
+        var num = 0.0; var den = 0.0
+        val r = ArrayList<Double>(); val t = ArrayList<Double>()
+        val step = if (cfa) 2 else 1
+        val ring = FloatArray(8)
+        for (c in light.indices) {
+            val p = light[c]
+            val idx = hot[c]; val cur = current[c]
+            for (k in idx.indices) {
+                val i = idx[k]; val x = i % w; val y = i / w
+                if (x < step || y < step || x >= w - step || y >= h - step) continue
+                // The light's own sky around the pixel: its same-colour neighbours.
+                var n = 0
+                for (dy in -step..step step step) for (dx in -step..step step step) if (dx != 0 || dy != 0) ring[n++] = p[(y + dy) * w + x + dx]
+                ring.sort(0, n)
+                val sky = (ring[3] + ring[4]) / 2.0
+                r += p[i] - sky; t += cur[k].toDouble()
+            }
+        }
+        if (r.size < MIN_WARM) return 1.0
+        for (i in r.indices) { num += r[i] * t[i]; den += t[i] * t[i] }
+        var k = if (den > 0) num / den else 1.0
+        // Again without the pixels that don't fit (a star on a warm pixel, a cosmic ray).
+        val res = r.indices.map { abs(r[it] - k * t[it]) }.sorted()
+        val cut = maxOf(5 * res[res.size / 2] * 1.4826, 1e-6)
+        num = 0.0; den = 0.0
+        for (i in r.indices) if (abs(r[i] - k * t[i]) <= cut) { num += r[i] * t[i]; den += t[i] * t[i] }
+        if (den > 0) k = num / den
+        return k.coerceIn(0.0, 5.0)
+    }
+
+    /** Subtracts the dark, its dark current scaled by [k], from [light] in place. */
+    fun subtract(light: List<FloatArray>, dark: List<FloatArray>, w: Int, k: Double) {
+        val kf = k.toFloat()
+        for (c in light.indices) {
+            val p = light[c]; val q = dark[c]
+            if (cfa) {
+                val m = medians[c]
+                for (i in p.indices) { val l = m[((i / w) % 2) * 2 + (i % w) % 2]; p[i] -= l + kf * (q[i] - l) }
+            } else {
+                val l = medians[c][0]
+                for (i in p.indices) p[i] -= l + kf * (q[i] - l)
+            }
+        }
+    }
+
+    companion object {
+        /** Warm pixels needed to measure the scale. */
+        const val MIN_WARM = 30
+        private const val MAX_WARM = 20_000
+
+        fun of(dark: List<FloatArray>, w: Int, h: Int, cfa: Boolean): DarkModel {
+            val phases = if (cfa) 4 else 1
+            val medians = dark.map { p ->
+                FloatArray(phases) { ph ->
+                    val px = ph % 2; val py = ph / 2
+                    val s = ArrayList<Float>()
+                    val stride = if (cfa) 2 else 1
+                    val skip = maxOf(1, (p.size / phases) / 200_000)
+                    var n = 0
+                    for (y in py until h step stride) for (x in px until w step stride) { if (n++ % skip == 0) s += p[y * w + x] }
+                    s.sort(); s[s.size / 2]
+                }
+            }
+            val hot = ArrayList<IntArray>(); val current = ArrayList<FloatArray>()
+            for ((c, p) in dark.withIndex()) {
+                val m = medians[c]
+                fun lv(i: Int) = if (cfa) m[((i / w) % 2) * 2 + (i % w) % 2] else m[0]
+                // Spread of the dark around its level, robustly.
+                val sample = FloatArray(minOf(p.size, 100_000)) { j -> val i = (j.toLong() * p.size / minOf(p.size, 100_000)).toInt(); abs(p[i] - lv(i)) }
+                sample.sort()
+                val sigma = sample[sample.size / 2] * 1.4826f
+                val thr = maxOf(6 * sigma, 1e-3f)
+                val idx = ArrayList<Int>()
+                for (i in p.indices) if (p[i] - lv(i) > thr) idx += i
+                // The warmest, if there are very many.
+                val chosen = if (idx.size > MAX_WARM) idx.sortedByDescending { p[it] - lv(it) }.take(MAX_WARM) else idx
+                hot += chosen.toIntArray()
+                current += FloatArray(chosen.size) { p[chosen[it]] - lv(chosen[it]) }
+            }
+            return DarkModel(medians, cfa, hot, current)
+        }
     }
 }

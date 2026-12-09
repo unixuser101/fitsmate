@@ -67,4 +67,27 @@ class CalibrationTest {
         val m = Calibration.masterFlat(listOf(flat), null).first!!
         assertTrue(!Calibration.applyFlat(listOf(FloatArray(10)), 5, 2, m))
     }
+    /** A dark of half the lights' exposure: its warm pixels say the dark current must be doubled. */
+    @Test fun darkIsScaledToTheLights() {
+        val w = 300; val h = 200
+        val r = Random(5)
+        val warm = HashMap<Int, Float>()
+        while (warm.size < 400) warm[r.nextInt(w * h)] = r.nextDouble(200.0, 3000.0).toFloat()
+        // Dark: offset 200 (a little different per colour), read noise 4, its warm pixels.
+        fun offset(i: Int) = 200f + ((i / w) % 2) * 3 + (i % w) % 2
+        val dark = FloatArray(w * h) { i -> offset(i) + (r.nextDouble(-1.0, 1.0) * 4 * 1.73).toFloat() + (warm[i] ?: 0f) }
+        for (k in listOf(2.0, 1.0, 0.5)) {
+            // Light: offset, sky with stars, and k times the dark current.
+            val light = FloatArray(w * h) { i -> offset(i) + 900f + (r.nextDouble(-1.0, 1.0) * 15 * 1.73).toFloat() + (k * (warm[i] ?: 0f)).toFloat() }
+            val stars = HashSet<Int>()
+            for (s in 0 until 30) { val c = r.nextInt(w * h); light[c] += 5000f; stars += c }
+            val model = DarkModel.of(listOf(dark), w, h, cfa = true)
+            val got = model.scaleFor(listOf(light), w, h)
+            println("dark current ×$k: measured ×%.3f".format(got))
+            assertEquals(k, got, 0.05 * k)
+            model.subtract(listOf(light), listOf(dark), w, got)
+            val left = warm.keys.filter { it !in stars }.maxOf { abs(light[it] - 900f) }
+            assertTrue(left < 120, "warm pixels gone at ×$k: worst $left")
+        }
+    }
 }
