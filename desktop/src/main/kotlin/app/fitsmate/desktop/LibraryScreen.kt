@@ -737,6 +737,7 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
 fun OutputFolders(state: AppState) {
     var exe by remember { mutableStateOf(state.astroWizardExe) }
     var sasPath by remember { mutableStateOf(state.sasProPath) }
+    var rcPath by remember { mutableStateOf(state.rcAstroPath) }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val found = state.sasPro
@@ -757,6 +758,16 @@ fun OutputFolders(state: AppState) {
                 FilterChip(selected = state.sasProAutoWorkflow.isBlank(), onClick = { state.chooseSasProAutoWorkflow("") }, label = { Text("Nothing", style = MaterialTheme.typography.bodySmall) })
                 for (wf in SasProWorkflows.all) FilterChip(selected = state.sasProAutoWorkflow == wf.id, onClick = { state.chooseSasProAutoWorkflow(wf.id) },
                     label = { Text(wf.name, style = MaterialTheme.typography.bodySmall) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val rc = state.rcAstro
+                Text("RC Astro (rc-astro.exe):", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(rcPath, { rcPath = it; state.chooseRcAstroPath(it) }, singleLine = true, textStyle = MaterialTheme.typography.bodySmall, modifier = Modifier.width(340.dp),
+                    placeholder = { Text("found automatically", style = MaterialTheme.typography.bodySmall) })
+                TextButton(onClick = { pickProgram("Choose rc-astro.exe", rc?.exe?.parentFile ?: File(rcPath).parentFile)?.let { rcPath = it.path; state.chooseRcAstroPath(it.path) } }) { Text("Browse…") }
+                Text(rc?.let { "Found: ${it.exe.path}. BlurXTerminator, NoiseXTerminator and StarXTerminator steps use it." }
+                    ?: "Not found: the RC Astro workflows skip their BlurX, NoiseX and StarX steps", style = MaterialTheme.typography.bodySmall,
+                    color = if (rc != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             }
             state.sasProWorking?.let { Text("SASpro: $it…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
         }
@@ -880,7 +891,7 @@ fun SasProMenu(state: AppState, stack: File, label: String = "SASpro workflow") 
             for (wf in SasProWorkflows.all) DropdownMenuItem(
                 text = {
                     Column {
-                        Text(wf.name, fontWeight = FontWeight.Medium)
+                        Text(wf.name + (if (wf.needsRcAstro && state.rcAstro == null) " (RC Astro not found: its steps are skipped)" else ""), fontWeight = FontWeight.Medium)
                         Text(wf.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(max = 420.dp))
                     }
                 },

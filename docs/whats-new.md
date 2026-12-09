@@ -17,14 +17,22 @@ named like "setiastrosuitepro" or "Seti Astro Suite Pro". The release download w
 - **Finish in SASpro ▾** on each object, and **SASpro workflow ▾** beside each stack, run one of
   SASpro's canned workflows with no clicking. The result goes in the object's **Final** folder as
   FITS and JPG, with a log of each step:
-  - **Beginner OSC**: gradient, background, colour, Cosmic Clarity sharpen and denoise, stretch,
-    curves, texture.
+  - **Beginner OSC with RC Astro**: the whole canned workflow. It runs gradient, background and
+    colour, then BlurXTerminator and NoiseXTerminator while the image is linear. StarXTerminator
+    then takes the stars off. The starless image gets stretch, curves and texture, and the stars
+    get Star Stretch. Then the stars are put back. The starless and stars-only images are kept too.
+  - **RC Astro Cleanup**: gradient, BlurXTerminator, NoiseXTerminator, stretch, curves.
+  - **Beginner OSC (Cosmic Clarity)**: gradient, background, colour, Cosmic Clarity sharpen and
+    denoise, stretch, curves, texture.
   - **Cosmic Clarity Cleanup**: gradient, sharpen and denoise, stretch, curves.
   - **Quick finish (no AI)**: the Beginner OSC steps that need no GPU.
 
+  The RC Astro tools run through RC Astro's own command line, `rc-astro.exe`. FitsMate finds it in
+  `D:\Astronomy\RC-Astro\CLI`, or it can be set in the Library. A tool that isn't licensed on the
+  PC is skipped, and the log says how to activate it.
+
   White Balance is left out when FitsMate has already colour calibrated the stack. Colour steps are
-  left out on mono stacks. The steps SASpro can only do in its window (crop, star removal and
-  recombining) are left out. If Cosmic Clarity isn't set up in SASpro, its steps are skipped and the
+  left out on mono stacks. Crop is left out, as FitsMate has already cropped the stack. If Cosmic Clarity isn't set up in SASpro, its steps are skipped and the
   log says how to set it up.
 - **After each new stack, run SASpro's…** (Library settings) finishes every new stack with the
   workflow you pick.

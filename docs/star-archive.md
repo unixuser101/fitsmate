@@ -270,8 +270,12 @@ The settings above the object list decide where stacks go and what happens to th
 - **When FitsMate can't plate solve a new stack, ask SASpro:** SASpro tries its Gaia library, ASTAP
   and Astrometry.net, as set up in SASpro's Preferences, and can solve blind. To solve offline, download
   the Gaia library and build the blind solve index once in SASpro (Gaia Local Library).
-- **After each new stack, run SASpro's…:** Nothing, **Beginner OSC**, **Cosmic Clarity Cleanup** or
-  **Quick finish (no AI)**. The same workflows are in **Finish in SASpro ▾** on each object and
+- **RC Astro (rc-astro.exe):** RC Astro's command-line tools, found in `D:\Astronomy\RC-Astro\CLI`
+  or picked with **Browse…**. The workflows run BlurXTerminator, NoiseXTerminator and StarXTerminator
+  with it. Each tool needs its RC Astro licence activated on the PC.
+- **After each new stack, run SASpro's…:** Nothing, **Beginner OSC with RC Astro**, **RC Astro
+  Cleanup**, **Beginner OSC (Cosmic Clarity)**, **Cosmic Clarity Cleanup** or **Quick finish (no AI)**.
+  Beginner OSC with RC Astro also keeps the starless and stars-only images (`_starless`, `_stars`). The same workflows are in **Finish in SASpro ▾** on each object and
   **SASpro workflow ▾** beside each stack. Results go in the object's **Final** folder
   (`<stack>_SASpro_<workflow>.fits` and `.jpg`, with `_log.txt`). Each step starts SASpro afresh,
   so a workflow takes a minute or more, and longer with Cosmic Clarity.

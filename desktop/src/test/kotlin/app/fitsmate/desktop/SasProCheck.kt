@@ -8,7 +8,7 @@ import kotlin.random.Random
 /**
  * Runs FitsMate's SASpro driver against a real SASpro: finds it in args[0], writes a synthetic
  * FitsMate stack, runs the "Quick finish" workflow on it and tries a plate solve.
- * `./gradlew :desktop:sasProCheck -PsasPro=D:\Astronomy\code\setiastrosuitepro`
+ * `./gradlew :desktop:sasProCheck -PsasPro=D:\Astronomy\code\setiastrosuitepro -PrcAstro=D:\Astronomy\RC-Astro\CLI\rc-astro.exe`
  */
 fun main(args: Array<String>) {
     val out = File(args.getOrElse(1) { "build/saspro-check" }).apply { mkdirs() }
@@ -47,6 +47,16 @@ fun main(args: Array<String>) {
     check(im.header.string("OBJECT") == "M 31", "header kept (OBJECT = ${im.header.string("OBJECT")})")
     SasProWorkflows.writeJpg(result, File(out, "M_31_stack_SASpro_Quick.jpg"))
     check(File(out, "M_31_stack_SASpro_Quick.jpg").length() > 1000, "JPG written")
+
+    // The whole Beginner OSC with RC Astro (args[2]: rc-astro or its folder): StarXTerminator splits the stars off.
+    val rc = RcAstro.find(args.getOrElse(2) { "" })
+    println("   RC Astro: ${rc?.exe}")
+    val full = File(out, "M_31_stack_SASpro_OSCRC.fits")
+    val rep2 = SasProWorkflows.run(sas, SasProWorkflows.byId("osc_rc")!!, stack, full, File(out, "work"), log = {}, progress = { println("   step: $it") }, rc = rc)
+    println("   done: ${rep2.done}\n   skipped: ${rep2.skipped}\n   also kept: ${rep2.extra.map { it.name }}")
+    check(full.isFile, "RC Astro workflow wrote ${full.name}")
+    if (rc != null) check(rep2.extra.size == 2 && rep2.done.contains("Stars put back (screen blend)"), "starless and stars made, stretched and put back")
+    for (f in listOf(full) + rep2.extra) SasProWorkflows.writeJpg(f, File(out, f.nameWithoutExtension + ".jpg"))
 
     // Plate solving: with no Gaia index or ASTAP set up this fails, and the reason comes back.
     val notes = ArrayList<String>()

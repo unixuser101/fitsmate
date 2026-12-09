@@ -2419,6 +2419,17 @@ class AppState {
         sasPro = SasPro.find(sasProPath)
     }
 
+    /** Where RC Astro's command-line tools are: rc-astro.exe or its folder, or blank to find it. */
+    var rcAstroPath by mutableStateOf(prefs.getProperty("rcAstroPath", ""))
+        private set
+    /** RC Astro's rc-astro as found from [rcAstroPath], or on this PC; null when it isn't there. */
+    var rcAstro by mutableStateOf(RcAstro.find(rcAstroPath))
+        private set
+    fun chooseRcAstroPath(path: String) {
+        rcAstroPath = path.trim(); prefs.setProperty("rcAstroPath", rcAstroPath); savePrefs()
+        rcAstro = RcAstro.find(rcAstroPath)
+    }
+
     /** The program finished stacks open in: SASpro when it's on this PC, else AstroWizard. */
     val editorName: String get() = if (sasPro != null) "SASpro" else "AstroWizard"
 
@@ -2476,10 +2487,10 @@ class AppState {
                 val log = StringBuilder("SASpro workflow: ${wf.name} (from SASpro's ${wf.basedOn})\nStack: ${stack.path}\n\n")
                 val report = io {
                     SasProWorkflows.run(sas, wf, stack, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
-                        progress = { step -> sasProWorking = "${wf.name}: $step (${stack.name})"; status("SASpro: $step") })
+                        progress = { step -> sasProWorking = "${wf.name}: $step (${stack.name})"; status("SASpro: $step") }, rc = rcAstro)
                 }
                 io {
-                    SasProWorkflows.writeJpg(out, File(dir, out.name.substringBeforeLast('.') + ".jpg"))
+                    for (f in listOf(out) + report.extra) SasProWorkflows.writeJpg(f, File(dir, f.name.substringBeforeLast('.') + ".jpg"))
                     log.append("\nDone: ${report.done.joinToString(", ")}\n")
                     if (report.skipped.isNotEmpty()) log.append("Skipped: ${report.skipped.joinToString("; ")}\n")
                     runCatching { File(dir, out.name.substringBeforeLast('.') + "_log.txt").writeText(log.toString()) }
