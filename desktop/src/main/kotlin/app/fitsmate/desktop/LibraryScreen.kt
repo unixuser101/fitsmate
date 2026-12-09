@@ -975,7 +975,10 @@ fun StepsStrip(state: AppState, f: File, steps: List<SasProWorkflows.Shot>, onSa
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
     Row(Modifier.fillMaxWidth().heightIn(max = 400.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // A scrollbar and ◀ ▶ under the boxes: a mouse wheel scrolls up and down, not across (Shift + wheel does too).
+        val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+        Column(Modifier.weight(1f)) {
+        androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().weight(1f, fill = false), state = rowState, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(steps.size) { i ->
                 val st = steps[i]
                 val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, st.picture?.path, st.picture?.lastModified()) { value = st.picture?.let { state.fileThumbnail(it) } }
@@ -1007,6 +1010,8 @@ fun StepsStrip(state: AppState, f: File, steps: List<SasProWorkflows.Shot>, onSa
                             valueRange = sl.min.toFloat()..sl.max.toFloat(), steps = if (sl.whole) (sl.max - sl.min).toInt() - 1 else 0,
                             enabled = state.sasProWorking == null && meta != null, modifier = Modifier.height(24.dp))
                     }
+                    if (!changed && st.step != null && meta != null && sliders.isNotEmpty())
+                        Text("Move a slider, then press Re-run from here.", color = Color(0xFFCCD3DD), style = MaterialTheme.typography.labelSmall)
                     if (changed && st.step != null && meta != null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(onlyThis, { onlyThis = it }, modifier = Modifier.size(28.dp))
@@ -1021,13 +1026,21 @@ fun StepsStrip(state: AppState, f: File, steps: List<SasProWorkflows.Shot>, onSa
                                         (if (onlyThis) " for ${meta.objectName}." else " for ${(SasProWorkflows.profileLabels[meta.profile ?: "other"] ?: "these").lowercase()} pictures."); onSaved(jpg) }
                                     .onFailure { status = "Couldn't run again: ${it.message ?: it}" }
                             }
-                        }, enabled = state.sasProWorking == null) { Text("Re-run from here", style = MaterialTheme.typography.labelSmall) }
+                        }, enabled = state.sasProWorking == null, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB300), contentColor = Color.Black)) {
+                            Text("▶ Re-run from here", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
                     }
                     androidx.compose.foundation.text.selection.SelectionContainer {
                         Text(st.how, color = Color(0xFFE6E8EE), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { scope.launch { rowState.animateScrollToItem((rowState.firstVisibleItemIndex - 3).coerceAtLeast(0)) } }) { Text("◀") }
+            androidx.compose.foundation.HorizontalScrollbar(androidx.compose.foundation.rememberScrollbarAdapter(rowState), Modifier.weight(1f).height(12.dp))
+            TextButton(onClick = { scope.launch { rowState.animateScrollToItem((rowState.firstVisibleItemIndex + 3).coerceAtMost(steps.size - 1)) } }) { Text("▶") }
+        }
         }
         big?.picture?.let { p ->
             val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.path, p.lastModified()) { value = state.fileImage(p, 1200) }
