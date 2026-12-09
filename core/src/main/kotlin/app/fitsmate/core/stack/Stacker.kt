@@ -79,6 +79,11 @@ class Stacker(private val workDir: File) {
         val darkScaling: Boolean = true,
         /** Fix lone hot and cold pixels in each sub (cosmetic correction), which a dark would otherwise have to take out. */
         val cosmetic: Boolean = true,
+        /**
+         * Download deeper Gaia stars (to G 16) for the finished stack's field, for plate solving
+         * small fields and for colour calibration; null keeps to the bundled catalogue (to 12.5).
+         */
+        val gaia: app.fitsmate.core.sky.GaiaDownload? = null,
         /** Most disk space the aligned subs may take in [workDir] at full resolution before AUTO drops to half; null: half the free space, up to 50 GB. */
         val diskBudget: Long? = null,
     )
@@ -272,13 +277,22 @@ class Stacker(private val workDir: File) {
      * sensor's pixel scale (FOCALLEN, XPIXSZ) into the stack's; null when unknown (combined stacks),
      * which tries the usual scales. Never fails the stack: problems are only logged.
      */
-    private fun plateSolve(plane: FloatArray, w: Int, h: Int, header: FitsHeader, sensorPixelsPerPixel: Double?, log: (String) -> Unit): app.fitsmate.core.sky.PlateSolver.Solution? = try {
+    private fun plateSolve(plane: FloatArray, w: Int, h: Int, header: FitsHeader, sensorPixelsPerPixel: Double?, gaia: app.fitsmate.core.sky.GaiaDownload?, log: (String) -> Unit): app.fitsmate.core.sky.PlateSolver.Solution? = try {
         val hint = app.fitsmate.core.sky.PlateSolver.hint(header)
         if (hint == null) { log("Plate solving: skipped, the subs don't say where the telescope pointed (no RA/DEC)."); null }
         else {
             val scale = sensorPixelsPerPixel?.let { k -> app.fitsmate.core.sky.PlateSolver.sensorScale(header)?.times(k) }
-            val s = app.fitsmate.core.sky.PlateSolver.solve(plane, w, h, hint.first, hint.second, scale, log)
-                ?: if (scale != null) app.fitsmate.core.sky.PlateSolver.solve(plane, w, h, hint.first, hint.second, null, log) else null
+            var s = app.fitsmate.core.sky.PlateSolver.solve(plane, w, h, hint.first, hint.second, scale, log = log)
+                ?: if (scale != null) app.fitsmate.core.sky.PlateSolver.solve(plane, w, h, hint.first, hint.second, null, log = log) else null
+            if (s == null && gaia != null) {
+                // Too few bundled stars in the field: try again on deeper Gaia stars around the pointing.
+                val radius = scale?.let { it * kotlin.math.hypot(w.toDouble(), h.toDouble()) / 2 / 3600 * 1.5 + 0.1 } ?: 2.0
+                gaia.cone(hint.first, hint.second, radius, log)?.let { deep ->
+                    val near = { ra: Double, dec: Double, r: Double -> deep.filter { app.fitsmate.core.sky.separation(ra, dec, it.ra, it.dec) <= r } }
+                    s = app.fitsmate.core.sky.PlateSolver.solve(plane, w, h, hint.first, hint.second, scale, near, log)
+                        ?: if (scale != null) app.fitsmate.core.sky.PlateSolver.solve(plane, w, h, hint.first, hint.second, null, near, log) else null
+                }
+            }
             if (s == null) log("Plate solving: no match with the catalogue near RA ${app.fitsmate.core.sky.formatRa(hint.first)} Dec ${app.fitsmate.core.sky.formatDec(hint.second)}.")
             else log("Plate solved: ${s.describe()}")
             s
@@ -803,12 +817,14 @@ class Stacker(private val workDir: File) {
             val solution = if (options.plateSolve) {
                 checkCancel()
                 onProgress(Progress("Plate solving", 0, 1))
-                plateSolve(cropped[if (channels == 3) 1 else 0], ow, oh, ref.header, if (options.average) null else (if (ref.bayer != null) 2.0 else 1.0) / canvasScale, log)
+                plateSolve(cropped[if (channels == 3) 1 else 0], ow, oh, ref.header, if (options.average) null else (if (ref.bayer != null) 2.0 else 1.0) / canvasScale, options.gaia, log)
             } else null
             val colourCal = if (options.colourCalibrate && channels == 3 && solution != null && cometOut == null) {
                 checkCancel()
                 onProgress(Progress("Calibrating colour", 0, 1))
-                runCatching { app.fitsmate.core.sky.ColourCalibration.calibrate(cropped, ow, oh, solution.wcs, log) }
+                // Deeper Gaia stars when asked for (the brightest 2000, which measure well); else the bundled ones.
+                val deep = options.gaia?.let { g -> runCatching { g.cone(solution.centre.first, solution.centre.second, solution.radius, log) }.getOrNull()?.take(2000) }
+                runCatching { app.fitsmate.core.sky.ColourCalibration.calibrate(cropped, ow, oh, solution.wcs, deep, log) }
                     .onFailure { log("Colour calibration failed: ${it.message ?: it.javaClass.simpleName}") }.getOrNull()
                     ?.also { log(it.describe()) }
             } else null

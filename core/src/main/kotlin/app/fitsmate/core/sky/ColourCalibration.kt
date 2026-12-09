@@ -22,7 +22,7 @@ object ColourCalibration {
         /** Spread of the stars' colour after calibration, in magnitudes of B-V-like colour (0.1 is good). */
         val scatter: Double,
     ) {
-        fun describe(): String = "Colour calibrated on $stars catalogue stars (B-V from Gaia and Tycho-2): red ×%.3f, blue ×%.3f, scatter %.2f mag.".format(factors[0], factors[2], scatter)
+        fun describe(): String = "Colour calibrated on $stars catalogue stars: red ×%.3f, blue ×%.3f, scatter %.2f mag.".format(factors[0], factors[2], scatter)
     }
 
     /** The fewest measured stars to trust a calibration. */
@@ -32,7 +32,12 @@ object ColourCalibration {
      * Measures and corrects [planes] (red, green, blue; [w]×[h]) in place. [wcs] places the
      * catalogue stars. Null, leaving the image as it was, when too few stars could be measured.
      */
-    fun calibrate(planes: List<FloatArray>, w: Int, h: Int, wcs: Wcs, log: (String) -> Unit = {}): Report? {
+    fun calibrate(
+        planes: List<FloatArray>, w: Int, h: Int, wcs: Wcs,
+        /** The stars to measure; null: the bundled catalogue's in the field. */
+        stars: List<StarCatalog.Star>? = null,
+        log: (String) -> Unit = {},
+    ): Report? {
         if (planes.size != 3) return null
         val (ra, dec) = wcs.sky((w - 1) / 2.0, (h - 1) / 2.0)
         val radius = wcs.scaleArcsec * hypot(w.toDouble(), h.toDouble()) / 2 / 3600
@@ -53,7 +58,7 @@ object ColourCalibration {
         class Measured(val bv: Double, val mr: Double, val mb: Double, val er: Double, val eb: Double)
         val measured = ArrayList<Measured>()
         val ann = FloatArray(((2 * annulusOut + 1) * (2 * annulusOut + 1)).toInt() + 4)
-        for (st in StarCatalog.cone(ra, dec, radius)) {
+        for (st in stars ?: StarCatalog.cone(ra, dec, radius)) {
             val bv = st.bv ?: continue
             if (bv < -0.3 || bv > 2.0) continue
             val (x, y) = wcs.pixel(st.ra, st.dec) ?: continue

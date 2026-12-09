@@ -101,9 +101,14 @@ object PlateSolver {
 
     /**
      * Solves [plane] ([w]×[h]; NaN where there's no data) near [ra], [dec]. [scale] is the expected
-     * arcseconds per pixel; when null, smart-telescope scales from 1 to 8″ are tried.
+     * arcseconds per pixel; when null, smart-telescope scales from 1 to 8″ are tried. [catalogue]
+     * gives the stars around a point (the bundled catalogue, or a download of deeper Gaia stars).
      */
-    fun solve(plane: FloatArray, w: Int, h: Int, ra: Double, dec: Double, scale: Double?, log: (String) -> Unit = {}): Solution? {
+    fun solve(
+        plane: FloatArray, w: Int, h: Int, ra: Double, dec: Double, scale: Double?,
+        catalogue: (ra: Double, dec: Double, radius: Double) -> List<StarCatalog.Star> = StarCatalog::cone,
+        log: (String) -> Unit = {},
+    ): Solution? {
         val sample = FloatArray(minOf(plane.size, 20_000)) { i -> plane[(i.toLong() * plane.size / minOf(plane.size, 20_000)).toInt()] }.filter { it.isFinite() }.sorted()
         if (sample.size < 100) return null
         val fill = sample[sample.size / 2]
@@ -111,16 +116,17 @@ object PlateSolver {
         val stars = FrameAnalyzer().findStars(img, w, h, 1e12, max = 80).map { FrameAnalyzer.Star(it.x, it.y, it.flux) }
         if (stars.size < 6) { log("Plate solving: only ${stars.size} stars found."); return null }
         val scales = if (scale != null) listOf(scale) else generateSequence(1.0) { it * 1.25 }.takeWhile { it <= 8.0 }.toList()
-        for (s in scales) solveAt(stars, w, h, ra, dec, s)?.let { return it }
+        for (s in scales) solveAt(stars, w, h, ra, dec, s, catalogue)?.let { return it }
         return null
     }
 
-    private fun solveAt(stars: List<FrameAnalyzer.Star>, w: Int, h: Int, ra: Double, dec: Double, scale: Double): Solution? {
+    private fun solveAt(stars: List<FrameAnalyzer.Star>, w: Int, h: Int, ra: Double, dec: Double, scale: Double, catalogue: (Double, Double, Double) -> List<StarCatalog.Star>): Solution? {
         val radius = scale * hypot(w.toDouble(), h.toDouble()) / 2 / 3600
         // The frame's own circle first (fewest stray catalogue stars), then wider in case the
         // pointing is off by part of a field; few stars matched globally, then more locally.
         for ((wider, most) in listOf(1.0 to 28, 1.0 to 40, 1.5 to 40)) {
-            val cat = StarCatalog.cone(ra, dec, radius * wider + 0.05)
+            // A margin for the pointing being off: 0.05°, or less on a small field, where it would bring in more stray stars than the frame holds.
+            val cat = catalogue(ra, dec, radius * wider + minOf(0.05, radius * 0.25))
             if (cat.size < 6) continue
             solveWith(stars, cat, w, h, ra, dec, scale, most)?.let { return it }
         }
@@ -129,8 +135,12 @@ object PlateSolver {
 
     private fun solveWith(stars: List<FrameAnalyzer.Star>, cat: List<StarCatalog.Star>, w: Int, h: Int, ra: Double, dec: Double, scale: Double, most: Int): Solution? {
         val tan = Tangent(ra, dec)
-        val catPx = cat.take(60).mapNotNull { st -> tan.project(st.ra, st.dec)?.let { (xi, eta) -> FrameAnalyzer.Star(xi * 3600 / scale, -eta * 3600 / scale, 10.0 - st.mag) } }
-        val (t, n) = Registration.align(catPx, stars, tolerancePx = 2.5, maxStars = most, scales = 0.85..1.18, allowMirror = true) ?: return null
+        // The cone holds more sky than the frame: as many more of its brightest stars as it has more area,
+        // so the frame's brightest are among them.
+        val conePx = cat.maxOf { st -> tan.project(st.ra, st.dec)?.let { (xi, eta) -> hypot(xi, eta) * 3600 / scale } ?: 0.0 }
+        val refMost = (most * Math.PI * conePx * conePx / (w.toDouble() * h)).toInt().coerceIn(most, 100)
+        val catPx = cat.take(maxOf(60, refMost)).mapNotNull { st -> tan.project(st.ra, st.dec)?.let { (xi, eta) -> FrameAnalyzer.Star(xi * 3600 / scale, -eta * 3600 / scale, 10.0 - st.mag) } }
+        val (t, n) = Registration.align(catPx, stars, tolerancePx = 2.5, maxStars = most, scales = 0.85..1.18, allowMirror = true, maxRefStars = refMost) ?: return null
         if (n < 6) return null
         // Fit the WCS on the stars that agree, twice: the second time around the solved centre.
         var tangent = tan
