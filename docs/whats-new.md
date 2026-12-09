@@ -5,6 +5,25 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## See every step of a SASpro finish (Windows, phone)
+
+Each **Finish in SASpro** picture now keeps its steps. **Steps** in the Final pictures window (and
+**📝 Steps** in the phone's picture viewer) shows one coloured box per step, in order: who did it
+(SASpro, RC Astro, Cosmic Clarity, FitsMate, or Skipped and why), the exact settings, and a small
+picture of the image after that step. Click a picture to see it larger. So when a result looks
+wrong, you can see which step did it. The pictures are in `Final\Parts\<name>_steps`, and the log
+beside the picture starts with the same settings list. Each SASpro tool now runs on its own, so a
+finish takes a little longer.
+
+Also:
+- **Beginner OSC with RC Astro** now reduces the stars before putting them back (Halo-B-Gon, then
+  the faint wings dropped and the stars dimmed a little), and the stretch gives a darker sky with
+  more colour (median 0.10, black point 2.5 sigma, highlights eased less), with stronger curves and
+  saturation on the nebula.
+- When SASpro is on the PC, the stacker leaves gradient removal and colour calibration to SASpro
+  (**Leave gradients and colour to SASpro**, on by default in the stacking settings), so the stack
+  isn't processed twice. A stack that already had them done skips SASpro's own.
+
 ## Delete Final pictures (PC and phone)
 
 **🗑 Delete…** on a Final picture (in the **Final (n)** window or from **Pictures**) moves it to the

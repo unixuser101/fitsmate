@@ -244,6 +244,14 @@ class AppState {
     /** Calibrate each new colour stack's colours on the catalogue's star colours (needs plate solving). */
     var colourCalibrate by mutableStateOf(prefs.getProperty("colourCalibrate", "true") == "true")
     fun chooseColourCalibrate(on: Boolean) { colourCalibrate = on; prefs.setProperty("colourCalibrate", on.toString()); savePrefs() }
+    /**
+     * When SASpro is on this PC, leave gradient removal and colour calibration to its workflows
+     * (Finish in SASpro), so they aren't done twice: the stack stays as it came off the sensor.
+     */
+    var leaveToSasPro by mutableStateOf(prefs.getProperty("leaveToSasPro", "true") == "true")
+    fun chooseLeaveToSasPro(on: Boolean) { leaveToSasPro = on; prefs.setProperty("leaveToSasPro", on.toString()); savePrefs() }
+    /** True when SASpro will do the gradient and colour instead of the stacker. */
+    val sasProDoesBackground: Boolean get() = leaveToSasPro && sasPro != null
     /** Download deeper Gaia stars for each new stack's field (plate solving small fields, colour calibration). Off: the bundled catalogue only. */
     var gaiaDownload by mutableStateOf(prefs.getProperty("gaiaDownload", "false") == "true")
     fun chooseGaiaDownload(on: Boolean) { gaiaDownload = on; prefs.setProperty("gaiaDownload", on.toString()); savePrefs() }
@@ -1258,7 +1266,7 @@ class AppState {
                 subsIn = inputs.size
                 sources.filter { it.role == app.fitsmate.core.StackSources.SUB || it.role == app.fitsmate.core.StackSources.STACK }.let { s -> inputBytes = s.sumOf { it.bytes }; sourcePaths += s.map { it.path } }
                 val result = withContext(Dispatchers.Default) {
-                    Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty(), comet = comet && files.isEmpty(), resolution = stackResolution, removeGradient = removeGradient, colourCalibrate = colourCalibrate,
+                    Stacker(File(home, "stackwork")).stack(inputs, Stacker.Options(stackMethod, average = files.isNotEmpty(), comet = comet && files.isEmpty(), resolution = stackResolution, removeGradient = removeGradient && !sasProDoesBackground, colourCalibrate = colourCalibrate && !sasProDoesBackground,
                         gaia = if (gaiaDownload) app.fitsmate.core.sky.GaiaDownload(File(home, "gaia")) else null),
                         onProgress = { p ->
                             synchronized(marks) { if (marks.lastOrNull()?.first != p.stage) marks += p.stage to System.currentTimeMillis() }
@@ -1901,7 +1909,22 @@ class AppState {
         val same = dir.listFiles().orEmpty().filter { it.isFile && it.name.substringBeforeLast('.') == base }
         val parts = File(dir, SasProWorkflows.PARTS_FOLDER).listFiles().orEmpty()
             .filter { it.isFile && it.name.substringBeforeLast('.') in setOf("${base}_starless", "${base}_stars") }
-        return (listOf(f.absoluteFile) + same + File(dir, "${base}_log.txt") + parts).filter { it.exists() }.distinctBy { it.absolutePath }
+        return (listOf(f.absoluteFile) + same + File(dir, "${base}_log.txt") + parts + SasProWorkflows.stepsFolder(f)).filter { it.exists() }.distinctBy { it.absolutePath }
+    }
+
+    /**
+     * The settings a Final picture was made with, from the log FitsMate saved beside it
+     * (`<name>_log.txt`): the Settings list and what was done or skipped. Null when there is no log.
+     */
+    fun finalSettings(f: File): String? {
+        val log = File(f.absoluteFile.parentFile, f.name.substringBeforeLast('.') + "_log.txt").takeIf { it.isFile } ?: return null
+        val lines = runCatching { log.readLines() }.getOrNull() ?: return null
+        val head = lines.takeWhile { it.isNotBlank() }
+        val start = lines.indexOf("Settings")
+        val settings = if (start < 0) emptyList() else lines.drop(start).takeWhile { it.isNotBlank() }
+        val result = lines.filter { it.startsWith("Done:") || it.startsWith("Skipped:") || it.startsWith("RC Astro ") }
+        return (head + listOf("") + (if (settings.isEmpty()) listOf("(This picture was made before FitsMate saved its settings. See ${log.name}.)") else settings) +
+            listOf("") + result).joinToString("\n")
     }
 
     /** Moves a Final picture and its family ([finalFamily]) to the Recycle Bin. Returns what happened, for the PC or the phone. */
@@ -2523,10 +2546,11 @@ class AppState {
                 val dir = finalFolderFor(stack)
                 val base = stack.name.substringBeforeLast('.') + "_SASpro_" + wf.name.replace(Regex("[^A-Za-z0-9]+"), "")
                 val out = File(dir, freeName(dir, "$base.fits"))
-                val log = StringBuilder("SASpro workflow: ${wf.name} (from SASpro's ${wf.basedOn})\nStack: ${stack.path}\n\n")
+                val log = StringBuilder("SASpro workflow: ${wf.name} (from SASpro's ${wf.basedOn})\nStack: ${stack.path}\nFitsMate build ${BuildInfo.BUILD}\n\n${wf.settings()}\nRun\n")
                 val report = io {
                     SasProWorkflows.run(sas, wf, stack, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
-                        progress = { step -> sasProWorking = "${wf.name}: $step (${stack.name})"; status("SASpro: $step") }, rc = rcAstro)
+                        progress = { step -> sasProWorking = "${wf.name}: $step (${stack.name})"; status("SASpro: $step") }, rc = rcAstro,
+                        stepsDir = SasProWorkflows.stepsFolder(out))
                 }
                 io {
                     SasProWorkflows.writeJpg(out, File(dir, out.name.substringBeforeLast('.') + ".jpg"))
