@@ -52,6 +52,9 @@ import app.fitsmate.core.LibraryTree
 import app.fitsmate.core.ScopeIdentity
 import java.io.File
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -450,6 +453,9 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
     var saving by remember { mutableStateOf(false) }
     var message by remember(f.path) { mutableStateOf<String?>(null) }
     var confirmDelete by remember(f.path) { mutableStateOf(false) }
+    val settings by produceState<String?>(null, f.path, f.lastModified()) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { state.finalSettings(f) } }
+    val steps by produceState<List<SasProWorkflows.Shot>>(emptyList(), f.path, f.lastModified()) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { SasProWorkflows.readSteps(f) } }
+    var showSettings by remember { mutableStateOf(true) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     // Where the picture sits in the box at zoom 1 (fitted, centred), and screen point -> picture fraction.
@@ -485,7 +491,17 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
         else TextButton(onClick = { cropping = false; dragFrom = null; dragTo = null }) { Text("Cancel crop") }
         TextButton(onClick = { state.chooseThumbnail(t, f) }) { Text("Use as picture") }
         TextButton(onClick = { state.openFolder(f.parentFile) }) { Text("Folder") }
+        if (settings != null || steps.isNotEmpty()) TextButton(onClick = { showSettings = !showSettings }) { Text(if (showSettings) "Hide steps" else "Steps (${steps.size})") }
         if (!confirmDelete) TextButton(onClick = { confirmDelete = true }) { Text("🗑 Delete…", color = MaterialTheme.colorScheme.error) }
+    }
+    if (showSettings && steps.isNotEmpty()) StepsStrip(state, steps)
+    else settings?.takeIf { showSettings }?.let { text ->
+        Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small).padding(8.dp)) {
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(text, Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), style = MaterialTheme.typography.bodySmall,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+            }
+        }
     }
     if (confirmDelete) {
         val family = remember(f.path) { state.finalFamily(f) }
@@ -915,6 +931,46 @@ fun SasProMenu(state: AppState, stack: File, label: String = "SASpro workflow") 
                 },
                 onClick = { open = false; state.finishInSasProNow(stack, wf) },
             )
+        }
+    }
+}
+
+
+/** A run's steps in order, each in a box coloured by what did it (SASpro, RC Astro, Cosmic Clarity, skipped), with its settings and a picture of the image after it. Click a picture to see it larger. */
+@Composable
+fun StepsStrip(state: AppState, steps: List<SasProWorkflows.Shot>) {
+    var big by remember(steps) { mutableStateOf<SasProWorkflows.Shot?>(null) }
+    fun colour(kind: String) = when (kind) {
+        "rc" -> Color(0xFF3B2A5C); "ai" -> Color(0xFF1F4A3A); "sas" -> Color(0xFF1E3A5F); "split" -> Color(0xFF5A4A1E)
+        "skipped" -> Color(0xFF5C2626); else -> Color(0xFF333A44)
+    }
+    fun who(kind: String) = when (kind) { "rc" -> "RC Astro"; "ai" -> "Cosmic Clarity"; "sas" -> "SASpro"; "split" -> "FitsMate"; "skipped" -> "Skipped"; else -> "Start" }
+    Row(Modifier.fillMaxWidth().heightIn(max = 300.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.foundation.lazy.LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(steps.size) { i ->
+                val st = steps[i]
+                val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, st.picture?.path) { value = st.picture?.let { state.fileThumbnail(it) } }
+                Column(Modifier.width(190.dp).fillMaxHeight().background(colour(st.kind), MaterialTheme.shapes.small)
+                    .then(if (big === st) Modifier.border(2.dp, Color.White, MaterialTheme.shapes.small) else Modifier)
+                    .clickable(enabled = st.picture != null) { big = if (big === st) null else st }.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("${i}. ${st.label}", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                    Text(who(st.kind) + (st.note?.let { " · $it" } ?: ""), color = Color(0xFFCCD3DD), style = MaterialTheme.typography.labelSmall, maxLines = 3)
+                    Box(Modifier.fillMaxWidth().height(110.dp).background(Color.Black), contentAlignment = Alignment.Center) {
+                        img?.let { Image(it, st.label, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                            ?: Text(if (st.picture == null) "—" else "…", color = Color.Gray)
+                    }
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(st.how, color = Color(0xFFE6E8EE), style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))
+                    }
+                }
+            }
+        }
+        big?.picture?.let { p ->
+            val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.path) { value = state.fileImage(p, 1200) }
+            Box(Modifier.width(420.dp).fillMaxHeight().background(Color.Black, MaterialTheme.shapes.small).clickable { big = null }, contentAlignment = Alignment.Center) {
+                img?.let { Image(it, p.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            }
         }
     }
 }

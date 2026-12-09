@@ -62,8 +62,12 @@ fun main(args: Array<String>) {
     args.getOrNull(3)?.takeIf { it.isNotBlank() }?.let { path ->
         val real = File(path)
         val res = File(out, real.nameWithoutExtension + "_SASpro_OSCRC.fits")
-        val rep = SasProWorkflows.run(sas, SasProWorkflows.byId("osc_rc")!!, real, res, File(out, "work"), log = {}, progress = { println("   step: $it") }, rc = rc)
+        val rep = SasProWorkflows.run(sas, SasProWorkflows.byId("osc_rc")!!, real, res, File(out, "work"), log = {}, progress = { println("   step: $it") }, rc = rc,
+            stepsDir = SasProWorkflows.stepsFolder(res))
         println("   real stack done: ${rep.done}\n   skipped: ${rep.skipped}")
+        val shots = SasProWorkflows.readSteps(res)
+        check(shots.size == rep.done.size + rep.skipped.size + 2) { "steps list: ${shots.map { it.label }}" }   // + the stack and the stars-only split
+        println("   steps kept: " + shots.joinToString(" | ") { "${it.label} [${it.kind}] ${it.picture?.name ?: "-"}" })
         SasProWorkflows.writeJpg(res, File(out, res.nameWithoutExtension + ".jpg"))
     }
 

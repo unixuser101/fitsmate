@@ -148,6 +148,14 @@ class ArchiveServer(private val app: AppState) {
                 }
                 if (err != null) send(ex, 400, json("error" to err)) else send(ex, 200, json("ok" to true))
             }
+            path == "/api/final/settings" -> {
+                val f = servable(query["path"].orEmpty()) ?: return send(ex, 404, json("error" to "Not found"))
+                val steps = SasProWorkflows.readSteps(f).map { st ->
+                    JSONObject().put("label", st.label).put("settings", st.how).put("kind", st.kind).put("note", st.note ?: JSONObject.NULL)
+                        .put("picture", st.picture?.takeIf { it.isFile }?.path ?: JSONObject.NULL)
+                }
+                send(ex, 200, json("settings" to app.finalSettings(f), "steps" to JSONArray(steps)))
+            }
             path == "/api/final/delete" && method == "POST" -> {
                 val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
                 val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
@@ -421,7 +429,7 @@ class ArchiveServer(private val app: AppState) {
     /** A stack, picture or sub, only from inside the archive or the stacks folder. */
     private fun archiveFile(ex: HttpExchange, path: String, download: Boolean) {
         val f = servable(path) ?: return send(ex, 404, json("error" to "Not found"))
-        val type = when (f.extension.lowercase()) { "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "tif", "tiff" -> "image/tiff"; "fits", "fit", "fts" -> "application/fits"; else -> "application/octet-stream" }
+        val type = when (f.extension.lowercase()) { "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "tif", "tiff" -> "image/tiff"; "fits", "fit", "fts" -> "application/fits"; "txt" -> "text/plain; charset=utf-8"; else -> "application/octet-stream" }
         sendFile(ex, f, type, download)
     }
 

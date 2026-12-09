@@ -411,12 +411,17 @@ fun ResolutionChooser(state: AppState, enabled: Boolean = true) {
                         app.fitsmate.core.stack.Resolution.FULL -> "Every sensor pixel, interpolated as Siril and DeepSkyStacker do. Sharper stars; slower."
                         app.fitsmate.core.stack.Resolution.DRIZZLE -> "Bayer drizzle at twice the sensor's size: the sharpest, for 50+ subs that moved a little between them. Noisier with few subs."
                     }, style = MaterialTheme.typography.bodySmall)
+    if (state.sasPro != null) Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = state.leaveToSasPro, onCheckedChange = { state.chooseLeaveToSasPro(it) }, enabled = enabled)
+        Text("Leave gradients and colour to SASpro: its Finish workflows do them, so the stack isn't processed twice", style = MaterialTheme.typography.bodySmall)
+    }
+    val bySas = state.sasProDoesBackground
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = state.removeGradient, onCheckedChange = { state.chooseRemoveGradient(it) }, enabled = enabled)
+        Checkbox(checked = state.removeGradient && !bySas, onCheckedChange = { state.chooseRemoveGradient(it) }, enabled = enabled && !bySas)
         Text("Remove gradients: light pollution, moonlight and vignetting, and make the sky neutral grey", style = MaterialTheme.typography.bodySmall)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = state.colourCalibrate, onCheckedChange = { state.chooseColourCalibrate(it) }, enabled = enabled)
+        Checkbox(checked = state.colourCalibrate && !bySas, onCheckedChange = { state.chooseColourCalibrate(it) }, enabled = enabled && !bySas)
         Text("Calibrate colours on the stars: plate solve, then match the stars' colours to the Gaia catalogue", style = MaterialTheme.typography.bodySmall)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {

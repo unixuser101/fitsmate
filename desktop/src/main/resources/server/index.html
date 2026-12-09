@@ -120,8 +120,10 @@
   <button class="primary" id="stack" disabled>Stack</button>
 </footer>
 <div class="viewer" id="viewer">
-  <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
+  <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vSettingsBtn">📝 Steps</button><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
   <img id="viewImg" alt="">
+  <div id="vSteps" hidden style="width:92%;display:flex;gap:6px;overflow-x:auto;margin:6px 0"></div>
+  <pre id="vSettingsText" hidden style="width:92%;box-sizing:border-box;max-height:40vh;overflow:auto;white-space:pre-wrap;font-size:12px;background:#1d2330;color:#e6e8ee;border-radius:8px;padding:8px;margin:6px 0"></pre>
   <div class="cap" id="viewCap"></div>
   <div class="vcard" id="vCard" hidden>
     <div style="display:flex;gap:14px;flex-wrap:wrap">
@@ -359,6 +361,7 @@ function showPicture(url, cap, original, path) {
   if (viewPath) { $('vDownload').href = fileUrl(viewPath, 1); $('vShare').hidden = !canShare(); }
   $('vCard').hidden = true; $('vSign').hidden = !viewPath || /\.(fits?|fts)$/i.test(viewPath);
   $('vDelete').hidden = !viewPath || !/[\\/]finals?[\\/]/i.test(viewPath);
+  $('vSettingsBtn').hidden = $('vDelete').hidden; $('vSettingsText').hidden = true; $('vSteps').hidden = true;
   $('viewCap').textContent = cap ? cap + ' (loading…)' : 'Loading…';
   $('viewImg').onload = () => { $('viewCap').textContent = cap; };
   $('viewImg').onerror = () => {
@@ -381,6 +384,28 @@ $('vShare').onclick = async () => {
     const file = new File([blob], name, { type: blob.type || 'image/jpeg' });
     if (navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: name });
   } catch (e) { if (e.name !== 'AbortError') $('viewCap').textContent = 'Could not share: ' + e.message; }
+};
+// The settings a Final was made with (from the log saved beside it).
+$('vSettingsBtn').onclick = async () => {
+  const t = $('vSettingsText'), st = $('vSteps');
+  if (!t.hidden || !st.hidden) { t.hidden = true; st.hidden = true; return; }
+  try {
+    const r = await api('/api/final/settings?path=' + enc(viewPath));
+    if (r.steps && r.steps.length) {
+      // One coloured box per step: who did it, its settings, and the image after it (tap to see it large).
+      const bg = { rc: '#3b2a5c', ai: '#1f4a3a', sas: '#1e3a5f', split: '#5a4a1e', skipped: '#5c2626' };
+      const who = { rc: 'RC Astro', ai: 'Cosmic Clarity', sas: 'SASpro', split: 'FitsMate', skipped: 'Skipped', input: 'Start' };
+      st.innerHTML = r.steps.map((x, i) => '<div style="flex:0 0 160px;background:' + (bg[x.kind] || '#333a44') + ';border-radius:8px;padding:6px;font-size:11px;color:#e6e8ee">' +
+        '<b>' + i + '. ' + esc(x.label) + '</b><br><span style="color:#ccd3dd">' + esc(who[x.kind] || '') + (x.note ? ' · ' + esc(x.note) : '') + '</span>' +
+        (x.picture ? '<img src="' + previewUrl(x.picture, 320) + '" data-big="' + esc(previewUrl(x.picture, 1600)) + '" style="width:100%;height:96px;object-fit:contain;background:#000;margin:4px 0;display:block">' : '<div style="height:96px;margin:4px 0;background:#000;color:#888;display:flex;align-items:center;justify-content:center">—</div>') +
+        esc(x.settings) + '</div>').join('');
+      st.querySelectorAll('img[data-big]').forEach(im => im.onclick = () => { $('viewImg').src = im.dataset.big; $('viewCap').textContent = im.closest('div').querySelector('b').textContent + ' (tap Close to finish)'; });
+      st.hidden = false;
+      return;
+    }
+    t.textContent = r.settings || 'No settings were saved with this picture (it was made by hand, or before FitsMate saved them).';
+  } catch (e) { t.textContent = 'Could not read the settings: ' + e.message; }
+  t.hidden = false;
 };
 // Delete a Final (with its FITS/JPG twin, log and starless/stars parts): on the PC it goes to the Recycle Bin.
 $('vDelete').onclick = async () => {
