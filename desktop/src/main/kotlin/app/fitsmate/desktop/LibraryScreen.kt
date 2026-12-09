@@ -1057,7 +1057,7 @@ private fun StepCard(state: AppState, f: File, steps: List<SasProWorkflows.Shot>
         }
         // The sliders underneath, full width.
         if (st.kind == "rc" && sliders.isNotEmpty() && meta != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for ((name, factor) in SasProWorkflows.LEVELS) androidx.compose.material3.FilledTonalButton(onClick = { sliders.forEach { values[it.key] = it.level(factor) } }) { Text(name) }
+            for ((name, factor) in SasProWorkflows.LEVELS) androidx.compose.material3.FilledTonalButton(onClick = { sliders.forEach { values[it.key] = if (it.advanced) it.default else it.level(factor) } }) { Text(name) }
         }
         val main = sliders.filter { !it.advanced }; val extra = sliders.filter { it.advanced }
         val shown = main + (if (more) extra else emptyList())

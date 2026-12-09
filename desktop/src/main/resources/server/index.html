@@ -465,7 +465,7 @@ $('vSettingsBtn').onclick = async () => {
           box.querySelector('[data-show="' + rg.dataset.key + '"]').textContent = rg.dataset.whole === '1' ? Math.round(rg.value) : (+rg.value).toFixed(3).replace(/\.?0+$/, '');
           box.querySelector('[data-go]').hidden = ![...ranges].some(q => Math.abs(+q.value - +q.dataset.orig) > 1e-9);
         });
-        box.querySelectorAll('[data-level]').forEach(b => b.onclick = () => ranges.forEach(q => {
+        box.querySelectorAll('[data-level]').forEach(b => b.onclick = () => ranges.forEach(q => { if (q.closest('.sAdv')) { q.value = q.dataset.default; q.oninput(); return; }
           const d = +q.dataset.default; if (q.dataset.whole === '1' || d === 0) q.value = d; else q.value = Math.min(+q.max, Math.max(+q.min, d * +b.dataset.level));
           q.oninput();
         }));
