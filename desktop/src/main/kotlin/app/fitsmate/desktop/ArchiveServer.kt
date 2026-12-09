@@ -153,7 +153,10 @@ class ArchiveServer(private val app: AppState) {
                 val steps = SasProWorkflows.readSteps(f).map { st ->
                     JSONObject().put("label", st.label).put("settings", st.how).put("kind", st.kind).put("note", st.note ?: JSONObject.NULL)
                         .put("picture", st.picture?.takeIf { it.isFile }?.path ?: JSONObject.NULL)
-                        .put("step", st.step ?: JSONObject.NULL).put("knobs", st.knobs ?: JSONArray())
+                        .put("step", st.step ?: JSONObject.NULL).put("knobs", JSONArray(st.sliders.map { sl ->
+                            JSONObject().put("key", sl.key).put("label", sl.label).put("min", sl.min).put("max", sl.max).put("value", sl.value)
+                                .put("whole", sl.whole).put("default", sl.default).put("help", sl.help ?: JSONObject.NULL).put("advanced", sl.advanced)
+                        }))
                 }
                 val meta = app.finalFits(f)?.let { SasProWorkflows.readMeta(it) }
                 send(ex, 200, json("settings" to app.finalSettings(f), "steps" to JSONArray(steps),

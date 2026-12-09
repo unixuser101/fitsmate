@@ -974,7 +974,8 @@ fun StepsStrip(state: AppState, f: File, steps: List<SasProWorkflows.Shot>, onSa
         Text("This picture was made before FitsMate had sliders (Build 219), so it has none. Run Finish in SASpro on the object again: the new picture's steps get sliders and ▶ Re-run from here.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-    var open by remember(f.path) { mutableStateOf<Int?>(null) }
+    // Kept when a re-run swaps in the new picture, so the card stays on the step being tuned.
+    var open by remember { mutableStateOf<Int?>(null) }
     val card = open?.takeIf { it in steps.indices }
     if (card != null) { StepCard(state, f, steps, card, meta, scope, { status = it }, onSaved, { open = it }); return }
     // All the steps as boxes, in rows the mouse wheel scrolls; click one to work on it step by step.
@@ -995,8 +996,9 @@ fun StepsStrip(state: AppState, f: File, steps: List<SasProWorkflows.Shot>, onSa
                         img?.let { Image(it, st.label, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                             ?: Text(if (st.picture == null) "—" else "…", color = Color.Gray)
                     }
-                    if (st.sliders.isNotEmpty()) Text(st.sliders.joinToString(" · ") { "${it.label.substringBefore(" (")} ${fmtSlider(it, it.value)}" } + "  ▸ click to change",
+                    if (st.sliders.isNotEmpty()) Text(st.sliders.filter { !it.advanced }.joinToString(" · ") { "${it.label.substringBefore(" (")} ${fmtSlider(it, it.value)}" },
                         color = Color(0xFFFFD54F), style = MaterialTheme.typography.labelSmall, maxLines = 3)
+                    Button(onClick = { open = i }, modifier = Modifier.fillMaxWidth()) { Text(if (st.sliders.isNotEmpty()) "🔍 Open large and adjust" else "🔍 Open large") }
                 }
             }
         }
@@ -1020,7 +1022,8 @@ private fun StepCard(state: AppState, f: File, steps: List<SasProWorkflows.Shot>
                      setStatus: (String) -> Unit, onSaved: (File) -> Unit, go: (Int?) -> Unit) {
     val st = steps[i]
     val before = steps.take(i).lastOrNull { it.picture != null }
-    var compare by remember { mutableStateOf(false) }
+    var compare by remember { mutableStateOf(true) }
+    var more by remember(st) { mutableStateOf(false) }
     val sliders = st.sliders
     val values = remember(st) { androidx.compose.runtime.mutableStateMapOf<String, Double>().apply { sliders.forEach { put(it.key, it.value) } } }
     var onlyThis by remember(st) { mutableStateOf(false) }
@@ -1056,18 +1059,30 @@ private fun StepCard(state: AppState, f: File, steps: List<SasProWorkflows.Shot>
         if (st.kind == "rc" && sliders.isNotEmpty() && meta != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for ((name, factor) in SasProWorkflows.LEVELS) androidx.compose.material3.FilledTonalButton(onClick = { sliders.forEach { values[it.key] = it.level(factor) } }) { Text(name) }
         }
-        val cols = if (sliders.size > 3) 2 else 1
-        for (row in sliders.chunked(cols)) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        val main = sliders.filter { !it.advanced }; val extra = sliders.filter { it.advanced }
+        val shown = main + (if (more) extra else emptyList())
+        val cols = if (shown.size > 2) 2 else 1
+        for (row in shown.chunked(cols)) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             for (sl in row) Column(Modifier.weight(1f)) {
                 val v = values[sl.key] ?: sl.value
                 Text("${sl.label}: ${fmtSlider(sl, v)}" + (if (kotlin.math.abs(v - sl.default) > 1e-9) "   (default ${fmtSlider(sl, sl.default)})" else ""),
-                    color = Color.White, style = MaterialTheme.typography.bodySmall)
-                androidx.compose.material3.Slider(value = v.toFloat(), onValueChange = { values[sl.key] = it.toDouble() },
-                    valueRange = sl.min.toFloat()..sl.max.toFloat(), steps = if (sl.whole) (sl.max - sl.min).toInt() - 1 else 0,
-                    enabled = state.sasProWorking == null && meta != null, modifier = Modifier.height(28.dp))
+                    color = Color.White, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                sl.help?.let { Text(it, color = Color(0xFFCCD3DD), style = MaterialTheme.typography.bodySmall) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(fmtSlider(sl, sl.min), color = Color(0xFF9AA3AF), style = MaterialTheme.typography.labelSmall)
+                    androidx.compose.material3.Slider(value = v.toFloat(), onValueChange = { values[sl.key] = it.toDouble() },
+                        valueRange = sl.min.toFloat()..sl.max.toFloat(), steps = if (sl.whole) (sl.max - sl.min).toInt() - 1 else 0,
+                        enabled = state.sasProWorking == null && meta != null, modifier = Modifier.weight(1f).height(28.dp))
+                    Text(fmtSlider(sl, sl.max), color = Color(0xFF9AA3AF), style = MaterialTheme.typography.labelSmall)
+                }
             }
             if (row.size < cols) Spacer(Modifier.weight(1f))
         }
+        if (extra.isNotEmpty()) TextButton(onClick = { more = !more }) {
+            Text(if (more) "Hide the fine-tuning settings" else "More settings (${extra.size} fine-tuning ones, usually left alone)", color = Color(0xFFFFD54F))
+        }
+        if (sliders.isNotEmpty() && meta != null) Text("Move a slider, then press ▶ Re-run from here: FitsMate redoes this step and the ones after it, and the new result shows here with the step before beside it to compare.",
+            color = Color(0xFFCCD3DD), style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)) {
                 Text(st.how, color = Color(0xFFE6E8EE), style = MaterialTheme.typography.labelSmall, maxLines = 3)

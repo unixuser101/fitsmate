@@ -69,6 +69,24 @@
   .common { font-weight:400; color:var(--dim); font-size:.85em; }
   .viewer .cap { color:#ccc; font-size:13px; padding:8px; }
 </style>
+<style>
+#vSteps .sPics{display:flex;gap:4px;margin:4px 0}
+#vSteps .sPics figure{margin:0;flex:1;position:relative}
+#vSteps .sPics img{width:100%;height:96px;object-fit:contain;background:#000;display:block}
+#vSteps .sPics figcaption,#vSteps .sBefore,#vSteps .sHelp,#vSteps .sNav,#vSteps .sAdv{display:none}
+#vSteps.sOpenView{flex-wrap:wrap}
+#vSteps.sOpenView>div[data-i]:not(.sBig){display:none}
+#vSteps .sBig{flex:0 0 100% !important;font-size:13px !important}
+#vSteps .sBig .sPics img{height:55vh}
+#vSteps .sBig .sBefore,#vSteps .sBig .sHelp{display:block}
+#vSteps .sBig figcaption{display:block;position:absolute;top:2px;left:4px;background:#0008;padding:1px 5px;border-radius:4px}
+#vSteps .sBig .sNav{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+#vSteps .sBig.sMore .sAdv{display:block}
+#vSteps .sKnob{display:block}
+#vSteps .sHelp{color:#ccd3dd;font-size:12px;margin:2px 0}
+#vSteps .sMoreBtn{display:none}
+#vSteps .sBig .sMoreBtn{display:inline-block}
+</style>
 </head>
 <body>
 <header>
@@ -406,17 +424,41 @@ $('vSettingsBtn').onclick = async () => {
       const bg = { rc: '#3b2a5c', ai: '#1f4a3a', sas: '#1e3a5f', split: '#5a4a1e', skipped: '#5c2626' };
       const who = { rc: 'RC Astro', ai: 'Cosmic Clarity', sas: 'SASpro', split: 'FitsMate', skipped: 'Skipped', input: 'Start' };
       const fmt = (k, v) => k.whole ? String(Math.round(v)) : (+v).toFixed(3).replace(/\.?0+$/, '');
+      const prevPic = i => { for (let j = i - 1; j >= 0; j--) if (r.steps[j].picture) return r.steps[j].picture; return null; };
       const noSliders = !r.canRerun || !r.steps.some(x => x.knobs && x.knobs.length);
       st.innerHTML = (noSliders ? '<div style="flex:0 0 100%;font-size:12px;color:#ff8a80">This picture was made before FitsMate had sliders (Build 219). Run Finish in SASpro on the object again to get sliders and Re-run.</div>' : '') + (r.profile ? '<div style="flex:0 0 100%;font-size:11px;color:#ccd3dd">Settings for: ' + esc(r.profile) + (r.profileWhy ? ' (' + esc(r.profileWhy) + ')' : '') + '</div>' : '') +
         r.steps.map((x, i) => '<div data-i="' + i + '" style="flex:0 0 ' + (x.knobs && x.knobs.length ? 200 : 160) + 'px;background:' + (bg[x.kind] || '#333a44') + ';border-radius:8px;padding:6px;font-size:11px;color:#e6e8ee">' +
         '<b>' + i + '. ' + esc(x.label) + '</b><br><span style="color:#ccd3dd">' + esc(who[x.kind] || '') + (x.note ? ' · ' + esc(x.note) : '') + '</span>' +
-        (x.picture ? '<img src="' + previewUrl(x.picture, 320) + '" data-big="' + esc(previewUrl(x.picture, 1600)) + '" style="width:100%;height:96px;object-fit:contain;background:#000;margin:4px 0;display:block">' : '<div style="height:96px;margin:4px 0;background:#000;color:#888;display:flex;align-items:center;justify-content:center">—</div>') +
+        '<div class="sPics">' + (prevPic(i) ? '<figure class="sBefore"><img src="' + previewUrl(prevPic(i), 1600) + '" loading="lazy"><figcaption>Before</figcaption></figure>' : '') +
+        (x.picture ? '<figure><img class="sMain" src="' + previewUrl(x.picture, 320) + '" data-big="' + esc(previewUrl(x.picture, 1600)) + '"><figcaption class="sAfter">After</figcaption></figure>' : '<div style="height:96px;flex:1;background:#000;color:#888;display:flex;align-items:center;justify-content:center">—</div>') + '</div>' +
+        '<button class="vbtn sOpen" style="font-size:12px;padding:3px 8px;width:100%">🔍 Open large' + ((x.knobs || []).length ? ' and adjust' : '') + '</button>' +
         (r.canRerun && x.step && x.kind === 'rc' && (x.knobs || []).length ? '<div>' + [['Light', 0.6], ['Standard', 1], ['Heavy', 1.4]].map(([n, f]) => '<button class="vbtn" data-level="' + f + '" style="font-size:11px;padding:2px 6px">' + n + '</button>').join(' ') + '</div>' : '') +
-        (r.canRerun && x.step ? (x.knobs || []).map(k => '<label style="display:block">' + esc(k.label) + ': <span data-show="' + esc(k.key) + '">' + fmt(k, k.value) + '</span>' +
+        (r.canRerun && x.step ? (x.knobs || []).map(k => '<label class="' + (k.advanced ? 'sAdv' : 'sKnob') + '"><b>' + esc(k.label) + ': <span data-show="' + esc(k.key) + '">' + fmt(k, k.value) + '</span></b>' +
+          (k.help ? '<span class="sHelp">' + esc(k.help) + '</span>' : '') +
           '<input type="range" style="width:100%" data-key="' + esc(k.key) + '" data-whole="' + (k.whole ? 1 : 0) + '" data-orig="' + k.value + '" data-default="' + (k.default ?? k.value) + '" min="' + k.min + '" max="' + k.max + '" step="' + (k.whole ? 1 : ((k.max - k.min) / 100)) + '" value="' + k.value + '"></label>').join('') +
+          ((x.knobs || []).some(k => k.advanced) ? '<button class="vbtn sMoreBtn" style="font-size:11px;padding:2px 6px">More settings</button>' : '') +
           '<div data-go hidden><label><input type="checkbox" data-only> only ' + esc(r.object || 'this object') + '</label><br><button class="vbtn" data-rerun style="font-size:12px;padding:4px 8px">Re-run from here</button></div>' : '') +
         esc(x.settings) + '</div>').join('');
-      st.querySelectorAll('img[data-big]').forEach(im => im.onclick = () => { $('viewImg').src = im.dataset.big; $('viewCap').textContent = im.closest('div').querySelector('b').textContent + ' (tap Close to finish)'; });
+      // Tap a box to open it large (its picture beside the step before, the sliders with what they do); tap again, or ◀ ▶, to move on.
+      const boxes = [...st.querySelectorAll('div[data-i]')];
+      const openBox = b => {
+        const was = b && b.classList.contains('sBig');
+        boxes.forEach(q => { q.classList.remove('sBig', 'sMore'); q.querySelector('.sOpen').textContent = '🔍 Open large' + (q.querySelector('input[type=range]') ? ' and adjust' : ''); });
+        st.classList.toggle('sOpenView', !!b && !was);
+        if (!b || was) return;
+        b.classList.add('sBig'); const im = b.querySelector('img.sMain'); if (im) im.src = im.dataset.big;
+        b.querySelector('.sOpen').textContent = '▦ Back to all steps';
+        b.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'start' });
+      };
+      boxes.forEach((b, k) => {
+        b.querySelector('.sOpen').onclick = () => openBox(b);
+        b.querySelectorAll('img').forEach(im => im.onclick = () => openBox(b));
+        const nav = document.createElement('div'); nav.className = 'sNav';
+        nav.innerHTML = '<button class="vbtn"' + (k ? '' : ' disabled') + '>◀ Previous</button><span>Step ' + k + ' of ' + (boxes.length - 1) + '</span><button class="vbtn"' + (k < boxes.length - 1 ? '' : ' disabled') + '>Next ▶</button>';
+        nav.children[0].onclick = () => openBox(boxes[k - 1]); nav.children[2].onclick = () => openBox(boxes[k + 1]);
+        b.insertBefore(nav, b.firstChild);
+        const more = b.querySelector('.sMoreBtn'); if (more) more.onclick = () => { b.classList.toggle('sMore'); more.textContent = b.classList.contains('sMore') ? 'Fewer settings' : 'More settings'; };
+      });
       st.querySelectorAll('div[data-i]').forEach(box => {
         const x = r.steps[+box.dataset.i], ranges = box.querySelectorAll('input[type=range]');
         ranges.forEach(rg => rg.oninput = () => {

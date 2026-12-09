@@ -686,13 +686,49 @@ object SasProWorkflows {
             .put("step", step ?: JSONObject.NULL).put("knobs", knobs ?: JSONArray())
         /** The sliders as (key, label, min, max, value, whole). */
         val sliders: List<Slider> get() = (0 until (knobs?.length() ?: 0)).map { knobs!!.getJSONObject(it) }.map {
-            Slider(it.optString("key"), it.optString("label"), it.optDouble("min"), it.optDouble("max"), it.optDouble("value"), it.optBoolean("whole"), it.optDouble("default", it.optDouble("value")))
+            val k = it.optString("key")
+            Slider(k, it.optString("label"), it.optDouble("min"), it.optDouble("max"), it.optDouble("value"), it.optBoolean("whole"), it.optDouble("default", it.optDouble("value")),
+                sliderHelp(step ?: label, k), sliderAdvanced(step ?: label, k))
         }
     }
-    class Slider(val key: String, val label: String, val min: Double, val max: Double, val value: Double, val whole: Boolean, val default: Double) {
+    class Slider(val key: String, val label: String, val min: Double, val max: Double, val value: Double, val whole: Boolean, val default: Double,
+                 /** What the slider does, in plain words, and whether it is a fine-tuning one kept under "More settings". */
+                 val help: String? = null, val advanced: Boolean = false) {
         /** AstroWizard-style Light / Standard / Heavy for RC Astro: the tool's own default × [factor] (0.6, 1, 1.4); settings that default to 0 (automatic) stay. */
         fun level(factor: Double): Double = if (whole || default == 0.0) default else (default * factor).coerceIn(min, max)
     }
+    /** What a slider does and which way to move it, for the step [step] (its label) and slider [key]. */
+    fun sliderHelp(step: String, key: String): String? {
+        val s = step.lowercase()
+        return when {
+            key == "target_median" -> "How bright the sky background ends up. Higher shows more faint nebula but also more noise; lower keeps the sky dark."
+            key == "hdr_amount" -> "Holds back the brightest parts (a galaxy core, the middle of a nebula) so they don't burn out to white. Higher protects more but looks flatter."
+            key == "blackpoint_sigma" -> "Where black starts. Lower makes the sky darker and punchier but can lose faint wisps; higher keeps them but looks greyer."
+            key == "amount" && "green" in s -> "Takes out the green cast colour cameras give. 1 removes it all; too high can tint the picture magenta."
+            key == "amount" -> "S-curve contrast: darker darks and brighter brights. Higher is punchier but can hide faint detail."
+            key == "strength" -> "Colour saturation. 1 is unchanged; higher is more colourful, and too high looks garish and shows colour noise."
+            key == "c_amt" -> "Local contrast that brings out structure. Too high gives dark rims and grain."
+            key == "shift" -> "How far the colour moves. Small values (0.01 to 0.03) are usually enough."
+            key == "reduction" -> "Shrinks the glow round bright stars. 0 is off, 3 is strongest."
+            key == "black" -> "Makes stars smaller by trimming their faint edges. Higher means smaller stars; too high leaves hard-edged dots."
+            key == "mid" -> "Dims the stars. Higher means dimmer stars, so the nebula or galaxy stands out more."
+            key == "star_amount" -> "How much of the stars go back in. 1 is all of them, 0.5 is half as bright, 0 leaves the picture starless."
+            key == "ss" -> "Tightens the stars: higher makes them smaller and rounder."
+            key == "ash" -> "Star halos: below 0 shrinks the glow round stars, above 0 keeps more of it."
+            key == "nsd" -> "The blur size BlurX corrects, in pixels. 0 lets BlurX measure it itself, which is best almost always."
+            key == "sn" -> "Sharpens the nebula or galaxy detail. Higher is crisper; too high looks crunchy."
+            key == "dn" -> "Main noise reduction. Higher is smoother; too high looks plastic and loses fine detail."
+            key == "dc" -> "Colour noise (the coloured speckles in the sky). Usually safe to keep high."
+            key == "di" -> "Noise reduction on brightness grain only."
+            key == "it" -> "How many passes NoiseX makes. More is smoother and slower."
+            key == "overlap" -> "How much the tiles the tool works on overlap. Leave it as it is."
+            key in setOf("dhf", "dlf", "dihf", "dilf", "dchf", "dclf") -> "Fine control of fine-grain (HF) or blotchy (LF) noise. Leave it unless the main Denoise isn't enough."
+            key == "fs" -> "Where fine grain ends and blotchy noise starts, for the HF/LF settings. Leave it as it is."
+            else -> null
+        }
+    }
+    /** RC Astro's fine-tuning sliders, kept under "More settings" so the main ones stand out. */
+    fun sliderAdvanced(step: String, key: String) = key in setOf("overlap", "di", "dhf", "dlf", "dihf", "dilf", "dchf", "dclf", "fs", "it", "nsd")
     /** Light, Standard and Heavy for an RC Astro box, as multiples of its own defaults. */
     val LEVELS = listOf("Light" to 0.6, "Standard" to 1.0, "Heavy" to 1.4)
 
