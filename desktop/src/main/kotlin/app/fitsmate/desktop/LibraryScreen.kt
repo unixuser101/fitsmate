@@ -108,9 +108,23 @@ fun LibraryScreen(state: AppState) {
                 OutlinedButton(onClick = { state.startArchiveCheck() }, enabled = state.isLocal && state.isCleanArchive(state.libraryRoot ?: state.archiveSource)) { Text("Check archive…") }
                 OutlinedButton(onClick = { state.startArchive() }, enabled = state.isLocal) { Text("Build clean archive…") }
             }
-            OutputFolders(state)
             HorizontalDivider()
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // Stacking, SASpro and RC Astro settings: folded away by default so the objects get the
+                // room, and part of the list so they scroll away when open. (Also on the Settings page.)
+                item(key = "settings") {
+                    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                    Column {
+                        TextButton(onClick = { open = !open }) {
+                            Text((if (open) "▾ " else "▸ ") + "Stacking, SASpro and RC Astro settings" +
+                                (if (!open) "  ·  " + listOfNotNull(
+                                    "SASpro " + (if (state.sasPro != null) "found" else "not found"),
+                                    SasProWorkflows.byId(state.sasProAutoWorkflow)?.let { "after each stack: ${it.name}" },
+                                ).joinToString(" · ") else ""), style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (open) { OutputFolders(state); HorizontalDivider(Modifier.padding(top = 6.dp)) }
+                    }
+                }
                 val secs = state.librarySections
                 val bySection = tree.groupBy { secs.sectionOf(it.name) }
                 for (sec in secs.order(tree.map { it.name }) + secs.sections.filter { it !in bySection }) {
