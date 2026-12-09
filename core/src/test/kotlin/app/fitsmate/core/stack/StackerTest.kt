@@ -337,6 +337,52 @@ class StackerTest {
         assertEquals(c.w to c.h, back.width to back.height)
     }
 
+    /**
+     * A mosaic through a lens with barrel distortion: a star in an overlap sits near the right edge
+     * of one panel and the left edge of the next, pushed out opposite ways, so a shift and rotation
+     * alone leave it doubled at the seams. The shared lens model straightens every panel.
+     */
+    @Test fun mosaicSeamsLineUpThroughALens() {
+        val k = 1.6e-6 // 4.3 px in the corners (half-size pixels)
+        val poses = mosaicPoses().map { it.copy(barrel = k) }
+        val frames = inputs(bigSky, poses)
+        val opts = Stacker.Options(method = RejectMethod.WINSORIZED, resolution = Resolution.HALF, removeGradient = false)
+        /** Residual against the true sky, where at least two panels overlap. */
+        fun seamError(r: Stacker.Result, straightened: Boolean): Double {
+            val ref = poses[r.reference.removePrefix("f").toInt()]
+            val g = r.channels[1]
+            var sum = 0.0; var n = 0
+            for (y in 0 until r.height) for (x in 0 until r.width) {
+                val v = g[y * r.width + x]
+                if (!v.isFinite() || r.coverage[y * r.width + x] < 8) continue
+                val fx = (x + r.originX) / r.scale; val fy = (y + r.originY) / r.scale
+                // The canvas is the reference panel's frame: straightened, or as its lens saw it.
+                val (ux, uy) = if (straightened) fx to fy else lens(ref, fx, fy)
+                val (sx, sy) = toSky(ref, ux, uy)
+                val d = v - (ref.bg + skyValue(bigSky, sx, sy))
+                sum += d * d; n++
+            }
+            assertTrue(n > 2000, "overlap pixels: $n")
+            return sqrt(sum / n)
+        }
+        val plain = Stacker(Files.createTempDirectory("mlens0").toFile()).stack(frames, opts.copy(distortion = false))
+        val lines = ArrayList<String>()
+        val fixed = Stacker(Files.createTempDirectory("mlens1").toFile()).stack(frames, opts, log = { lines += it })
+        println(lines.filter { "distortion" in it || "Linked" in it }.joinToString("\n"))
+        assertEquals(20, fixed.stacked, fixed.skipped.toString())
+        assertTrue(lines.any { "Mosaic lens distortion corrected" in it }, "lens found")
+        val before = seamError(plain, false); val after = seamError(fixed, true)
+        println("seam residual: %.1f without the lens model, %.1f with".format(before, after))
+        assertTrue(after < 0.6 * before, "seams sharper: $after vs $before")
+    }
+
+    /** A mosaic without distortion keeps its plain links. */
+    @Test fun straightMosaicNeedsNoLens() {
+        val lines = ArrayList<String>()
+        Stacker(Files.createTempDirectory("mlens2").toFile()).stack(inputs(bigSky, mosaicPoses()), half, log = { lines += it })
+        assertTrue(lines.none { "Mosaic lens distortion" in it }, lines.joinToString("\n"))
+    }
+
     @Test fun largestRectFindsTheBlock() {
         // 10x8 with a hole at (2,2) and a full block on the right.
         val w = 10; val h = 8
