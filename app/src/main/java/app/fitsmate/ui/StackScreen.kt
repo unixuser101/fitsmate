@@ -166,6 +166,7 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 Text("Pixels rejected overall: %.2f%%".format(r.rejectedPercent), style = MaterialTheme.typography.bodySmall)
                 Text(st.darkName?.let { "Darks subtracted: $it" } ?: "No matching dark was found, so none was subtracted.", style = MaterialTheme.typography.bodySmall)
                 Text(st.flatName?.let { "Flats applied: $it" } ?: "No flats beside the lights, so no flat correction.", style = MaterialTheme.typography.bodySmall)
+                Text(r.wcs?.let { w -> "On the sky: " + (r.fieldObjects.take(5).joinToString(", ").ifEmpty { "no catalogued objects" }) + " (plate solved, %.2f″ per pixel, saved in the FITS)".format(w.scaleArcsec) } ?: "Not plate solved (see the log).", style = MaterialTheme.typography.bodySmall)
                 if (r.skipped.isNotEmpty()) Text("Left out: " + r.skipped.joinToString("; "), style = MaterialTheme.typography.bodySmall)
                 Text("Saved as a 32-bit FITS (for Siril, PixInsight, etc.) and a stretched JPG.", style = MaterialTheme.typography.bodySmall)
                 st.savedTo?.let { Text("Saved to $it.", color = MaterialTheme.colorScheme.primary) }

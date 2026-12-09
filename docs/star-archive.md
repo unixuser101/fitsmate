@@ -158,6 +158,16 @@ The stacking window shows **Flats applied: …**, the log says how much vignetti
 corrects, and the stack's `_sources.csv` lists the flats and bias. A night with no flats is stacked as
 before.
 
+### Plate solving
+
+When a stack is finished, FitsMate finds where it is on the sky. It starts from where the subs say
+the telescope pointed and matches the stack's stars to a star catalogue that comes with FitsMate
+(Gaia DR3 to magnitude 10), so it works offline. The stack's FITS then holds its exact centre, scale
+and rotation as a standard WCS, which Siril, PixInsight and ASTAP use for annotation and photometric
+colour calibration. The result shows what is in the field, for example **On the sky: M 31, M 110,
+M 32**, and the log has the details. A very sparse field (fewer than six catalogue stars) may not
+solve; the stack is saved either way.
+
 ### Performance log
 
 Every stack, comet stack and combine adds one line to `FitsMate performance log.csv`, in a
@@ -222,7 +232,11 @@ Library ignores. Only the archive's copy is removed: originals elsewhere (your o
 
 **Check archive…** reads the header of every sub in `Object\Scope\Date\lights` (and darks, flats,
 bias) and lists any in the wrong object folder (by the sub's name, else the OBJECT card, with your
-renames applied) or the wrong telescope folder (by INSTRUME/TELESCOP, else the kind of name). Each
+renames applied) or the wrong telescope folder (by INSTRUME/TELESCOP, else the kind of name). It
+also looks at where each sub pointed (RA/DEC in its header): a sub more than about 2° from its
+folder's object is listed with what is there instead, and subs in an `Unknown` folder are given the
+name of the object they pointed at, such as `IC 1396`. Names that mean the same object, such as
+`C 4` and `NGC 7023`, count as one. Each
 shows where it belongs; tick the ones to move and click **Move**. Files are only moved inside the
 archive, never overwritten, and each move is listed in `fitsmate-check-<time>.csv`.
 

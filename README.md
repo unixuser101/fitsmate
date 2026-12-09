@@ -78,6 +78,7 @@ FitsMate includes an integrated stacking engine with:
 - Automatic quality assessment.
 - Multi-night and multi-telescope stacking.
 - Mosaic support and automatic cropping.
+- Plate solving of every stack (offline, with a bundled Gaia star catalogue): WCS in the FITS and the objects in the field named.
 - FITS and JPEG output.
 - Fast: subs are checked, calibrated and aligned on every CPU core and kept in memory between steps.
 - A live view of the stack building up, and how long each stack took ("Stacked in 21 s").
@@ -151,3 +152,8 @@ FITSMATE_CORE_ONLY=1 ./gradlew :core:test    # core logic only, no Android SDK n
   decoding, sub analysis and stacking.
 - `app/`: the Android app (Jetpack Compose).
 - `desktop/`: the Windows app (Compose for Desktop), packaged as an MSI and a portable zip.
+
+## Data
+
+FitsMate bundles Gaia DR3 stars (ESA/Gaia/DPAC, CC BY-SA 3.0 IGO) and OpenNGC deep-sky objects
+(Mattia Verga, CC BY-SA 4.0). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
