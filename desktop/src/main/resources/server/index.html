@@ -103,6 +103,13 @@
     <div id="moveOpts"></div>
     <div style="display:flex;gap:8px;margin-top:10px"><input id="newSec" placeholder="New section, e.g. Winter favourites" style="flex:1;font:inherit;padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)">
       <button id="newSecGo">Make and move</button></div>
+    <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px">
+      <div style="font-weight:600">Rename</div>
+      <div id="guessBox" class="dim" style="font-size:13px;margin:6px 0"></div>
+      <button id="guessGo" style="margin-bottom:8px">Guess from the FITS files</button>
+      <div style="display:flex;gap:8px"><input id="renameTo" placeholder="New name, e.g. M 31" style="flex:1;font:inherit;padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)">
+        <button id="renameGo">Rename</button></div>
+    </div>
     <button id="moveCancel" style="margin-top:10px;width:100%">Cancel</button>
   </div></div>
 </main>
@@ -299,7 +306,10 @@ function openMove(name) {
   $('moveOpts').innerHTML = opts.map(x => '<button class="opt" data-to="' + esc(x) + '">' + (x === o.catalogue ? 'Back to ' : '') + esc(x) + '</button>').join('') ||
     '<p class="dim">No sections of your own yet: make one below.</p>';
   $('newSec').value = '';
+  $('renameTo').value = /^(unknown|object|target|untitled|\?+|\d+)$/i.test(name.trim()) ? '' : name;
+  $('guessBox').textContent = 'Not sure what it is? The FITS files often say (the object name or where the telescope pointed).';
   $('moveSheet').style.display = 'flex';
+  if (!$('renameTo').value) guess();
 }
 async function moveTo(section, make) {
   $('moveSheet').style.display = 'none';
@@ -311,6 +321,25 @@ async function moveTo(section, make) {
 }
 $('moveOpts').addEventListener('click', e => { const b = e.target.closest('[data-to]'); if (b) moveTo(b.dataset.to); });
 $('newSecGo').addEventListener('click', () => { const n = $('newSec').value.trim(); if (n) moveTo(n, true); });
+async function guess() {
+  const name = moving; $('guessBox').textContent = 'Reading the subs\' FITS headers on the PC…';
+  try {
+    const g = await api('/api/identify?object=' + enc(name));
+    if (moving !== name) return;
+    $('guessBox').textContent = g.why + (g.name ? ' Best guess: ' + g.name + (g.common ? ' (' + g.common + ')' : '') + '.' : '');
+    if (g.name) $('renameTo').value = g.name;
+  } catch (e) { $('guessBox').textContent = e.message; }
+}
+$('guessGo').addEventListener('click', guess);
+$('renameGo').addEventListener('click', async () => {
+  const to = $('renameTo').value.trim(); if (!to || to === moving) return;
+  $('moveSheet').style.display = 'none';
+  try {
+    await api('/api/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ object: moving, name: to }) });
+    $('list').innerHTML = '<p class="dim">Renaming and reading the archive again…</p>';
+    setTimeout(loadLibrary, 4000);
+  } catch (e) { alert(e.message); }
+});
 $('moveCancel').addEventListener('click', () => { $('moveSheet').style.display = 'none'; });
 $('moveSheet').addEventListener('click', e => { if (e.target.id === 'moveSheet') $('moveSheet').style.display = 'none'; });
 $('list').addEventListener('change', e => {

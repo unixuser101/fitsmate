@@ -123,6 +123,21 @@ class ArchiveServer(private val app: AppState) {
             path == "/api/signature" -> markImage(ex, method, app.signatureImageFile, logo = false)
             path == "/api/logo" -> markImage(ex, method, app.logoImageFile, logo = true)
             path == "/api/card/settings" -> cardSettings(ex, method)
+            path == "/api/identify" -> {
+                val t = onMain { app.libraryTree.firstOrNull { it.name == query["object"] } } ?: return send(ex, 404, json("error" to "No such object in the Library."))
+                val g = runBlocking { app.identifyObject(t) }
+                send(ex, 200, json("name" to g?.name, "why" to (g?.why ?: "The subs' headers don't say what they are (no OBJECT and no RA/Dec)."),
+                    "common" to g?.name?.let { PictureInfo.commonName(it) }))
+            }
+            path == "/api/rename" && method == "POST" -> {
+                val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                val err = onMain {
+                    val t = app.libraryTree.firstOrNull { it.name == b.optString("object") }
+                    if (t == null) "No object ${b.optString("object")} in the Library."
+                    else { app.error = null; app.renameObject(t, b.optString("name")); app.error.also { if (it != null) app.error = null } }
+                }
+                if (err != null) send(ex, 400, json("error" to err)) else send(ex, 200, json("ok" to true))
+            }
             path == "/api/sections" && method == "POST" -> {
                 val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
                 val obj = b.optString("object"); val sec = b.optString("section").trim()

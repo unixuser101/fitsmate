@@ -5,6 +5,15 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Rename an object, with a guess from its FITS files (Windows and Android)
+
+Right-click an object in the Library (or use **Rename…** on its card) to rename it: its folder in the
+archive is renamed, or merged into an existing folder of that name, and its mosaic folder follows. An
+object called **Unknown** shows **What is this? Guess from FITS…**: FitsMate reads a few of its subs'
+headers and suggests a name from the object the telescope wrote, or from the catalogue object where the
+subs point (RA/Dec). On the phone's Star Archive page, press and hold the object: the sheet has
+**Guess from the FITS files** and **Rename**.
+
 ## Mosaics listed under their object (Windows and Android)
 
 The Library no longer shows **Mosaic_M31** (or **M 31_mosaic**) as an object of its own: its subs are
