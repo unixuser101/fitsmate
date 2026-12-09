@@ -1,6 +1,7 @@
 package app.fitsmate.desktop
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -107,7 +108,13 @@ fun LibraryScreen(state: AppState) {
             OutputFolders(state)
             HorizontalDivider()
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                for (t in tree) {
+                val secs = state.librarySections
+                val bySection = tree.groupBy { secs.sectionOf(it.name) }
+                for (sec in secs.order(tree.map { it.name }) + secs.sections.filter { it !in bySection }) {
+                  val members = bySection[sec].orEmpty()
+                  val secOpen = sec in state.librarySectionsOpen
+                  item(key = "sec|$sec") { SectionHeader(state, sec, members, secOpen) }
+                  if (secOpen) for (t in members) {
                     val ids = state.libraryIds(t)
                     val open = t.name in state.libraryOpen
                     item(key = "t|" + t.name) {
@@ -168,9 +175,47 @@ fun LibraryScreen(state: AppState) {
                         }
                     }
                 }
+                }
             }
         }
     }
+}
+
+/** A Library section (a catalogue or one of your own): click to open or close it; right-click for its menu. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SectionHeader(state: AppState, sec: String, members: List<LibraryTree.Target>, open: Boolean) {
+    val own = sec in state.librarySections.sections
+    androidx.compose.foundation.ContextMenuArea(items = {
+        listOfNotNull(
+            androidx.compose.foundation.ContextMenuItem("New section…") { state.askNewSection = "" },
+            if (own) androidx.compose.foundation.ContextMenuItem("Remove section $sec (its objects go back to their catalogues)") { state.removeSection(sec) } else null,
+        )
+    }) {
+        Row(Modifier.fillMaxWidth().clickable { state.toggleSection(sec) }.background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.small).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text((if (open) "▾ " else "▸ ") + sec, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            val picked = members.count { t -> state.libraryIds(t).any { it in state.librarySelected } }
+            Text("${members.size} object${if (members.size == 1) "" else "s"} · ${members.sumOf { it.subs }} subs" + (if (picked > 0) " · $picked ticked" else ""), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** Typing a name for a new section, then moving the object (if one was right-clicked) into it. */
+@Composable
+fun NewSectionDialog(state: AppState) {
+    val forObject = state.askNewSection ?: return
+    var name by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = { state.askNewSection = null },
+        title = { Text("New Library section") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (forObject.isNotEmpty()) Text("$forObject goes into it.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(name, { name = it }, label = { Text("Name, e.g. Winter favourites") }, singleLine = true)
+            }
+        },
+        confirmButton = { Button(onClick = { state.newSection(name, forObject.ifEmpty { null }); state.askNewSection = null }, enabled = name.isNotBlank()) { Text("Make section") } },
+        dismissButton = { TextButton(onClick = { state.askNewSection = null }) { Text("Cancel") } })
 }
 
 /** An object's bad subs (from the sub check), and moving them to the Recycle Bin. */
@@ -575,6 +620,13 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
     val thumb by produceState(state.thumbnails[t.name], t.name, latest?.file?.path, newestFinal?.path, newestFinal?.lastModified(), chosen) {
         if (value == null || latest != null || newestFinal != null) value = state.objectThumbnail(t).also { state.thumbnails[t.name] = it }
     }
+    androidx.compose.foundation.ContextMenuArea(items = {
+        val here = state.librarySections.sectionOf(t.name)
+        val home = app.fitsmate.core.LibrarySections.catalogue(t.name)
+        (listOf(home) + state.librarySections.sections).distinct().filter { it != here }.map { sec ->
+            androidx.compose.foundation.ContextMenuItem(if (sec == home) "Move back to $sec" else "Move to $sec") { state.moveToSection(t.name, sec) }
+        } + androidx.compose.foundation.ContextMenuItem("Move to a new section…") { state.askNewSection = t.name }
+    }) {
     Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Row(Modifier.fillMaxWidth().clickable { state.libraryOpen = if (open) state.libraryOpen - t.name else state.libraryOpen + t.name }.padding(8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -619,6 +671,7 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                 }
             }
         }
+    }
     }
 }
 

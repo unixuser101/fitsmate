@@ -27,6 +27,12 @@
   .obj .name { font-weight:600; font-size:17px; }
   .obj .meta { color:var(--dim); font-size:13px; margin-top:2px; }
   .obj .body { border-top:1px solid var(--line); padding:6px 10px 12px; }
+  .sec { display:flex; align-items:center; gap:8px; padding:12px 12px; margin:14px 0 4px; border-radius:10px; background:var(--card); border:1px solid var(--line); cursor:pointer; font-weight:600; font-size:17px; user-select:none; }
+  .sec .dim { font-weight:400; font-size:13px; margin-left:auto; }
+  .movebtn { font-size:13px; color:var(--accent); background:none; border:none; padding:6px 0; cursor:pointer; }
+  #moveSheet { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:flex-end; justify-content:center; z-index:15; }
+  #moveSheet .box { background:var(--card); border-radius:14px 14px 0 0; padding:14px; width:100%; max-width:520px; max-height:80vh; overflow:auto; }
+  #moveSheet button.opt { display:block; width:100%; text-align:left; padding:12px; margin:4px 0; }
   .scope { margin-top:8px; }
   .scope > label { font-weight:600; }
   label.line { display:flex; gap:10px; align-items:center; padding:7px 2px; font-size:14px; }
@@ -92,6 +98,13 @@
   </details>
   <input type="search" id="filter" placeholder="Find an object (M 31, NGC 7000, Pleiades…)">
   <div id="list"><p class="dim">Reading the archive…</p></div>
+  <div id="moveSheet"><div class="box">
+    <div id="moveTitle" style="font-weight:600;margin-bottom:6px"></div>
+    <div id="moveOpts"></div>
+    <div style="display:flex;gap:8px;margin-top:10px"><input id="newSec" placeholder="New section, e.g. Winter favourites" style="flex:1;font:inherit;padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text)">
+      <button id="newSecGo">Make and move</button></div>
+    <button id="moveCancel" style="margin-top:10px;width:100%">Cancel</button>
+  </div></div>
 </main>
 <footer class="bar">
   <span class="sel" id="sel">Tick nights to stack.</span>
@@ -149,6 +162,8 @@
 <script>
 const $ = id => document.getElementById(id);
 let objects = [], selected = new Set(), open = new Set(), stacking = false;
+// Library sections (catalogues and your own); closed until tapped, remembered on this device.
+let sections = [], ownSections = [], openSecs = new Set(JSON.parse(localStorage.getItem('openSecs') || '[]'));
 const enc = encodeURIComponent;
 const fileUrl = (p, dl) => '/api/file?path=' + enc(p) + (dl ? '&download=1' : '');
 const previewUrl = (p, max) => '/api/preview?path=' + enc(p) + '&max=' + max;
@@ -169,6 +184,7 @@ async function loadLibrary() {
     const lib = await api('/api/library');
     $('path').textContent = lib.archive ? 'Archive: ' + lib.archive : 'No archive open on the PC. Open your Star Archive in the Library on the PC first.';
     objects = lib.objects || [];
+    sections = lib.sections || []; ownSections = lib.ownSections || [];
     const valid = new Set(objects.flatMap(ids));
     selected = new Set([...selected].filter(i => valid.has(i)));
     render();
@@ -181,7 +197,7 @@ function render() {
   const q = $('filter').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   const shown = objects.filter(o => !q || (o.name + (o.common || '')).toUpperCase().replace(/[^A-Z0-9]/g, '').includes(q));
   if (!objects.length) { $('list').innerHTML = '<p class="dim">No objects in the archive yet.</p>'; updateBar(); return; }
-  $('list').innerHTML = shown.map(o => {
+  const objHtml = o => {
     const isOpen = open.has(o.name);
     let h = '<div class="obj"><div class="head" data-open="' + esc(o.name) + '">' +
       '<img class="thumb" loading="lazy" src="/api/thumb?object=' + enc(o.name) + '" onerror="this.style.visibility=\'hidden\'" alt="">' +
@@ -219,10 +235,23 @@ function render() {
           '" data-cap="' + esc(f.name) + '" data-orig="' + esc(fileUrl(f.path)) + '" alt="' + esc(f.name) + '" onerror="finalThumbFailed(this)">' +
           esc(f.name) + '<br><a href="' + fileUrl(f.path, 1) + '">Download</a></div>').join('') + '</div>';
       }
+      h += '<button class="movebtn" data-move="' + esc(o.name) + '">Move to another section…</button>';
       h += '</div>';
     }
     return h + '</div>';
-  }).join('') || '<p class="dim">No object matches.</p>';
+  };
+  // Grouped into sections; a search shows every match with its section open.
+  const groups = (sections.length ? sections : ['']).concat(ownSections.filter(x => !sections.includes(x)));
+  let html = '';
+  for (const sec of groups) {
+    const members = shown.filter(o => !sec || (o.section || '') === sec);
+    if (q && !members.length) continue;
+    const isOpen = !sec || q || openSecs.has(sec);
+    if (sec) html += '<div class="sec" data-sec="' + esc(sec) + '"><span>' + (isOpen ? '▾ ' : '▸ ') + esc(sec) + '</span><span class="dim">' + members.length + (members.length === 1 ? ' object · ' : ' objects · ') +
+      members.reduce((a, o) => a + o.subs, 0) + ' subs</span></div>';
+    if (isOpen) html += members.map(objHtml).join('');
+  }
+  $('list').innerHTML = html || '<p class="dim">No object matches.</p>';
   updateBar();
 }
 
@@ -240,9 +269,50 @@ function updateBar() {
 $('list').addEventListener('click', e => {
   const v = e.target.closest('[data-view]');
   if (v) { showPicture(v.dataset.src || fileUrl(v.dataset.view), v.dataset.cap || '', fileUrl(v.dataset.view), v.dataset.view); return; }
+  const mv = e.target.closest('[data-move]');
+  if (mv) { openMove(mv.dataset.move); return; }
+  const sh = e.target.closest('[data-sec]');
+  if (sh) { const n = sh.dataset.sec; openSecs.has(n) ? openSecs.delete(n) : openSecs.add(n); localStorage.setItem('openSecs', JSON.stringify([...openSecs])); render(); return; }
+  if (Date.now() - longPressAt < 600) return;
   const head = e.target.closest('[data-open]');
   if (head) { const n = head.dataset.open; open.has(n) ? open.delete(n) : open.add(n); render(); }
 });
+// Right-click (PC) or press and hold (phone) on an object: move it to another section.
+let longPressAt = 0, pressTimer = null;
+$('list').addEventListener('contextmenu', e => {
+  const head = e.target.closest('[data-open]'); if (!head) return;
+  e.preventDefault(); longPressAt = Date.now(); openMove(head.dataset.open);
+});
+$('list').addEventListener('touchstart', e => {
+  const head = e.target.closest('[data-open]'); if (!head) return;
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => { longPressAt = Date.now(); openMove(head.dataset.open); }, 550);
+}, { passive: true });
+for (const ev of ['touchend', 'touchmove', 'touchcancel']) $('list').addEventListener(ev, () => clearTimeout(pressTimer), { passive: true });
+let moving = null;
+function openMove(name) {
+  if ($('moveSheet').style.display === 'flex') return;
+  const o = objects.find(x => x.name === name); if (!o) return;
+  moving = name;
+  $('moveTitle').textContent = 'Move ' + name + (o.common ? ' (' + o.common + ')' : '') + ' to:';
+  const opts = [o.catalogue].concat(ownSections).filter((x, i, a) => x && a.indexOf(x) === i && x !== o.section);
+  $('moveOpts').innerHTML = opts.map(x => '<button class="opt" data-to="' + esc(x) + '">' + (x === o.catalogue ? 'Back to ' : '') + esc(x) + '</button>').join('') ||
+    '<p class="dim">No sections of your own yet: make one below.</p>';
+  $('newSec').value = '';
+  $('moveSheet').style.display = 'flex';
+}
+async function moveTo(section, make) {
+  $('moveSheet').style.display = 'none';
+  try {
+    await api('/api/sections', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ object: moving, section, make: !!make }) });
+    openSecs.add(section); localStorage.setItem('openSecs', JSON.stringify([...openSecs]));
+    await loadLibrary();
+  } catch (e) { alert(e.message); }
+}
+$('moveOpts').addEventListener('click', e => { const b = e.target.closest('[data-to]'); if (b) moveTo(b.dataset.to); });
+$('newSecGo').addEventListener('click', () => { const n = $('newSec').value.trim(); if (n) moveTo(n, true); });
+$('moveCancel').addEventListener('click', () => { $('moveSheet').style.display = 'none'; });
+$('moveSheet').addEventListener('click', e => { if (e.target.id === 'moveSheet') $('moveSheet').style.display = 'none'; });
 $('list').addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.id) { t.checked ? selected.add(t.dataset.id) : selected.delete(t.dataset.id); render(); }
