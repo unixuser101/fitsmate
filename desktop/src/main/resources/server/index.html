@@ -88,6 +88,7 @@ const $ = id => document.getElementById(id);
 let objects = [], selected = new Set(), open = new Set(), stacking = false;
 const enc = encodeURIComponent;
 const fileUrl = (p, dl) => '/api/file?path=' + enc(p) + (dl ? '&download=1' : '');
+const previewUrl = (p, max) => '/api/preview?path=' + enc(p) + '&max=' + max;
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 async function api(path, opts) {
@@ -149,9 +150,11 @@ function render() {
           esc(out.saved) + (out.subs ? ' · ' + out.subs + ' subs' : '') + '<br><a href="' + fileUrl(out.path, 1) + '">Download FITS</a></div>').join('') + '</div>';
       }
       if (o.finals.length) {
-        h += '<h3>Final</h3><div class="outputs">' + o.finals.map(f => /\.(jpe?g|png)$/i.test(f.name)
-          ? '<div class="output"><img loading="lazy" src="' + fileUrl(f.path) + '" data-view="' + esc(f.path) + '" data-cap="' + esc(f.name) + '" alt="">' + esc(f.name) + '</div>'
-          : '<div class="output"><a href="' + fileUrl(f.path, 1) + '">' + esc(f.name) + '</a></div>').join('') + '</div>';
+        // Every Final shows as a JPG made on the PC, so TIFF and FITS edits open on a phone too.
+        h += '<h3>Final</h3><div class="outputs">' + o.finals.map(f =>
+          '<div class="output"><img loading="lazy" src="' + previewUrl(f.path, 480) + '" data-src="' + esc(previewUrl(f.path, 2400)) + '" data-view="' + esc(f.path) +
+          '" data-cap="' + esc(f.name) + '" alt="' + esc(f.name) + '" onerror="this.replaceWith(Object.assign(document.createElement(\'span\'),{className:\'dim\',textContent:\'No preview. \'}))">' +
+          esc(f.name) + '<br><a href="' + fileUrl(f.path, 1) + '">Download</a></div>').join('') + '</div>';
       }
       h += '</div>';
     }
@@ -173,7 +176,7 @@ function updateBar() {
 
 $('list').addEventListener('click', e => {
   const v = e.target.closest('[data-view]');
-  if (v) { $('viewImg').src = fileUrl(v.dataset.view); $('viewCap').textContent = v.dataset.cap || ''; $('viewer').style.display = 'flex'; return; }
+  if (v) { showPicture(v.dataset.src || fileUrl(v.dataset.view), v.dataset.cap || ''); return; }
   const head = e.target.closest('[data-open]');
   if (head) { const n = head.dataset.open; open.has(n) ? open.delete(n) : open.add(n); render(); }
 });
@@ -182,7 +185,15 @@ $('list').addEventListener('change', e => {
   if (t.dataset.id) { t.checked ? selected.add(t.dataset.id) : selected.delete(t.dataset.id); render(); }
   if (t.dataset.group) { for (const i of JSON.parse(t.dataset.group)) t.checked ? selected.add(i) : selected.delete(i); render(); }
 });
-$('viewClose').onclick = () => { $('viewer').style.display = 'none'; $('viewImg').src = ''; };
+function showPicture(url, cap) {
+  $('viewCap').textContent = cap ? cap + ' (loading…)' : 'Loading…';
+  $('viewImg').onload = () => { $('viewCap').textContent = cap; };
+  $('viewImg').onerror = () => { $('viewCap').textContent = "Couldn't show this picture. Use Download instead."; };
+  $('viewImg').src = url;
+  $('viewer').style.display = 'flex';
+}
+$('viewClose').onclick = () => { $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); };
+$('viewer').onclick = e => { if (e.target.id === 'viewer') $('viewClose').onclick(); };
 $('filter').oninput = render;
 $('clear').onclick = () => { selected.clear(); render(); };
 $('refresh').onclick = async () => { $('list').innerHTML = '<p class="dim">Reading the archive…</p>'; await api('/api/library/refresh', { method: 'POST' }); setTimeout(loadLibrary, 800); };
@@ -238,7 +249,7 @@ async function pollStatus() {
   }
   const c = $('cancelStack'); if (c) c.onclick = () => api('/api/stack/cancel', { method: 'POST' });
   const cp = $('cancelPull'); if (cp) cp.onclick = () => api('/api/scope/pull/cancel', { method: 'POST' });
-  $('status').querySelectorAll('[data-view]').forEach(i => i.onclick = () => { $('viewImg').src = fileUrl(i.dataset.view); $('viewCap').textContent = ''; $('viewer').style.display = 'flex'; });
+  $('status').querySelectorAll('[data-view]').forEach(i => i.onclick = () => showPicture(fileUrl(i.dataset.view), ''));
   updateBar();
   if (wasBusy && !busy) setTimeout(loadLibrary, 1500);
   wasBusy = busy;

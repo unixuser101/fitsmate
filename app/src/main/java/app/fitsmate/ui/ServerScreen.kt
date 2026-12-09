@@ -60,6 +60,9 @@ fun ServerScreen(state: UiState, vm: ScopeViewModel) {
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    // Pinch to zoom into a Final picture.
+                    settings.builtInZoomControls = true
+                    settings.displayZoomControls = false
                     settings.userAgentString = settings.userAgentString + " FitsMateApp"
                     webViewClient = WebViewClient()
                     webChromeClient = WebChromeClient()

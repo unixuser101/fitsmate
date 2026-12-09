@@ -35,7 +35,7 @@ object StackImport {
     private val FITSMATE = Regex("""^FitsMate_(.+?)(?:_mosaic)?_(?:\d+x_|combined_)""")
     private val SUMMARY = Regex("""^(.+?)_\d+x\d+(?:\.\d+)?s(?:ec)?_""", RegexOption.IGNORE_CASE)
     private val GENERIC = Regex("""^(stacked|stacks?|old stacks|final|results?|output|seestar.*|dwarf.*|my ?works|astronomy|star ?data|\s*)$""", RegexOption.IGNORE_CASE)
-    private val MOSAIC = Regex("""[ _-]+mosaic$""", RegexOption.IGNORE_CASE)
+    private val MOSAIC = Regex("""^mosaic[ _-]+|[ _-]+mosaic$""", RegexOption.IGNORE_CASE)
 
     /** The object a stack is of, from its file name alone, or null. */
     fun targetFromName(name: String): String? {

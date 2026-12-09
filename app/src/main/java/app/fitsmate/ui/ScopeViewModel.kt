@@ -23,6 +23,7 @@ import app.fitsmate.data.Destination
 import app.fitsmate.data.DriveAuth
 import app.fitsmate.data.DriveDestination
 import app.fitsmate.data.DriveQueue
+import app.fitsmate.data.PcQueue
 import app.fitsmate.data.DriveUploadWorker
 import androidx.work.WorkInfo
 import app.fitsmate.core.stack.Resolution as StackResolution
@@ -83,6 +84,8 @@ data class StackState(
     /** The live view while stacking: the sub being prepared, then the stack as it grows. */
     val live: android.graphics.Bitmap? = null,
     val liveCaption: String? = null,
+    /** Sending the subs and this stack to the PC for its full stack: how it is going, or how it went. */
+    val sentToPc: String? = null,
 )
 
 data class CopyState(
@@ -112,6 +115,8 @@ data class UiState(
     val stackedOnly: Boolean = false,
     val includeDarks: Boolean = true,
     val uploadLater: Boolean = false,
+    /** Field mode: phone/USB copies also go to FitsMate on the PC when the phone is back on home WiFi. */
+    val sendToPcLater: Boolean = false,
     /** Light frames marked bad in the reviewer: deleted on request, and never copied. */
     val badFrames: Set<String> = emptySet(),
     val frameStats: Map<String, FrameStats> = emptyMap(),
@@ -150,7 +155,7 @@ data class UiState(
 class ScopeViewModel(app: Application) : AndroidViewModel(app) {
     val repo = ScopeRepository(app)
     private val prefs = app.getSharedPreferences("fitsmate", Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true), uploadLater = prefs.getBoolean("uploadLater", false),
+    private val _state = MutableStateFlow(UiState(host = prefs.getString("host", null) ?: FtpScopeClient.DEFAULT_HOST, includeThumbnails = prefs.getBoolean("thumbs", true), stackedOnly = prefs.getBoolean("stackedOnly", false), includeDarks = prefs.getBoolean("darks", true), uploadLater = prefs.getBoolean("uploadLater", false), sendToPcLater = prefs.getBoolean("sendToPcLater", false),
         badFrames = prefs.getStringSet("badFrames", emptySet())!!.toSet(),
         serverAddress = prefs.getString("serverAddress", "") ?: "", serverKey = prefs.getString("serverKey", "") ?: "",
         // "app" is the Application here, so the package is reached through an import.
@@ -241,7 +246,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         }
         prefs.edit().putString("dest", destination.toString()).apply()
         val name = destinationName(destination)
-        transfer(name, move, queueTree = destination.takeIf { _state.value.uploadLater }) { FolderDestination(app, destination, name) }
+        transfer(name, move, queueTree = destination.takeIf { _state.value.uploadLater }, pcTree = destination.takeIf { _state.value.sendToPcLater && _state.value.serverSet }) { FolderDestination(app, destination, name) }
     }
 
     /** Google sign-in result the screen must act on: a consent screen to show. */
@@ -583,6 +588,12 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(sessions = sessions, screen = Screen.Sessions, selected = emptySet(), filter = "All") }
     }
 
+    fun setSendToPcLater(on: Boolean) {
+        prefs.edit().putBoolean("sendToPcLater", on).apply()
+        _state.update { it.copy(sendToPcLater = on) }
+        if (on) PcQueue.schedule(getApplication(), now = true)
+    }
+
     fun setUploadLater(on: Boolean) {
         prefs.edit().putBoolean("uploadLater", on).apply()
         _state.update { it.copy(uploadLater = on) }
@@ -646,7 +657,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     val lastWasDrive: Boolean get() = prefs.getString("destKind", null) == "drive"
 
-    private fun transfer(label: String, move: Boolean, queueTree: Uri? = null, after: suspend (CopyResult) -> Unit = {}, destination: suspend () -> Destination) {
+    private fun transfer(label: String, move: Boolean, queueTree: Uri? = null, pcTree: Uri? = null, after: suspend (CopyResult) -> Unit = {}, destination: suspend () -> Destination) {
         if (!label.startsWith("Google Drive") && !label.startsWith("Star Archive")) prefs.edit().putString("destKind", "folder").apply()
         val st = _state.value
         val sessions = st.selectedSessions
@@ -675,6 +686,11 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                     DriveQueue.add(getApplication(), sessions.map { DriveQueue.Entry(queueTree, it.path.trim('/').split('/').filter { p -> p.isNotEmpty() }) })
                     DriveQueue.schedule(getApplication())
                     refreshQueue()
+                }
+                if (pcTree != null && result.copied + result.skipped > 0) {
+                    val source = app.fitsmate.core.FolderScheme.clean(repo.brand)
+                    PcQueue.add(getApplication(), sessions.map { PcQueue.Entry(pcTree, it.path.trim('/').split('/').filter { p -> p.isNotEmpty() }, source) })
+                    PcQueue.schedule(getApplication())
                 }
                 if (move && result.deleted > 0) {
                     val sessionsNow = runCatching { repo.scan() }.getOrNull()
@@ -729,6 +745,49 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         val source = app.fitsmate.core.FolderScheme.clean(repo.brand)
         prefs.edit().putString("destKind", "server").apply()
         transfer("Star Archive on PC", move, after = { r -> if (r.copied + r.skipped > 0) withContext(Dispatchers.IO) { s.fileUploads() } }) { ServerDestination(s, source) }
+    }
+
+    /**
+     * Field to home: sends this stack's subs (with their darks) and the phone's own stack to the PC,
+     * which files them into the Star Archive and makes the full stack. The phone's stack goes into
+     * the object's Stacked folder as `…_phone…`, beside the PC's.
+     */
+    fun sendStackToServer(session: Session) {
+        val s = server() ?: run { _state.update { it.copy(error = "Set up the Star Archive server first: on the first screen, under Star Archive on PC.") }; return }
+        fun say(msg: String) = _state.update { it.copy(stack = it.stack.copy(sentToPc = msg)) }
+        viewModelScope.launch {
+            try {
+                say("Sending the phone's stack to the PC…")
+                val dir = File(getApplication<Application>().cacheDir, "tosend").apply { deleteRecursively(); mkdirs() }
+                val files = ArrayList<File>()
+                writeStack(session) { name, _, body -> File(dir, name).also { f -> f.outputStream().buffered().use(body); files += f } }
+                val target = app.fitsmate.core.FolderScheme.clean(session.title)
+                withContext(Dispatchers.IO) {
+                    for (f in files) {
+                        // FitsMate_M 31_120x_winsorized_v2.fits -> FitsMate_M 31_120x_winsorized_phone_v2.fits
+                        val tag = app.fitsmate.core.stack.Stacker.VERSION_TAG
+                        val base = f.name.substringBeforeLast('.')
+                        val named = (if (base.endsWith(tag)) base.removeSuffix(tag) + "_phone" + tag else base + "_phone") + "." + f.name.substringAfterLast('.')
+                        f.inputStream().use { s.upload("${ArchiveServerClient.PHONE_STACKS}/$target/$named", f.length(), it) {} }
+                    }
+                }
+                // The subs (left-out ones stay behind) and their darks.
+                val sessions = stackSessions(session)
+                val darks = sessions.mapNotNull { x -> matchDark(x)?.let { x.path to listOf(it.dark) } }.toMap()
+                val lights = sessions.flatMap { stackFrames(it) }.map { it.path }.toSet()
+                val darkPaths = darks.values.flatten().map { it.path }.toSet()
+                val plan = CopyPlan(CopyPlan.of(sessions, includeThumbnails = false, darks = darks).items.filter { it.entry.path in lights || it.entry.path in darkPaths })
+                val source = app.fitsmate.core.FolderScheme.clean(repo.brand)
+                val r = repo.copy(plan, { ServerDestination(s, source) }, emptySet()) { p -> say("Sending subs to the PC: ${p.filesDone} of ${p.filesTotal}…") }
+                withContext(Dispatchers.IO) { s.fileUploads(stack = true) }
+                say("Sent the stack and ${r.copied + r.skipped} subs" + (if (r.failed.isNotEmpty()) " (${r.failed.size} failed)" else "") +
+                    ". The PC is filing and stacking them: follow it under Star Archive on PC.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Sending to the PC stopped: ${e.message}. Send again to carry on; what arrived is skipped.")
+            }
+        }
     }
 
     fun cancelCopy() {

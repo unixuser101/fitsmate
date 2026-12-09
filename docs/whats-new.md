@@ -5,6 +5,44 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Mosaic_M31 folders move into M31 (Windows)
+
+A mosaic named with "mosaic" first (`Mosaic_M31`, `mosaic_M 31`) is now treated like one named with
+"mosaic" last: it belongs to its object. Building the archive files its subs under `M 31/<scope> mosaic/…`,
+and **Check archive…** offers to move an existing `Mosaic_M31` folder's lights, darks, flats and bias
+there, then removes the folders the move left empty.
+
+## Final pictures open on the phone (Windows and Android)
+
+Tapping a Final picture on the Star Archive page now opens it full screen on the phone, whatever its
+type. The PC turns TIFF, PNG and FITS edits into a phone-sized JPG on the fly (cached, so it is quick
+the second time), each Final has its own Download link for the full file, and you can pinch to zoom.
+
+## Field backups reach the PC by themselves (Android)
+
+- **Phone/USB copies: also send to the PC when back on home WiFi**: in the field, back the night up
+  to the phone or a USB drive as usual; when the phone is next on WiFi and FitsMate on the PC
+  answers, the subs and darks are sent to the Star Archive in the background, and the PC files and
+  stacks them. It keeps trying while the PC can't be reached (on the telescope's WiFi, or the PC off),
+  and carries on where it stopped.
+
+## Send the phone's stack to the PC for full processing (Android and Windows)
+
+- After stacking on the phone, **Send subs and stack to PC for full processing** sends the stack's
+  subs (with their darks, without the subs you left out) and the phone's stack to FitsMate on the PC.
+  The PC files the subs into the Star Archive and makes the full stack; the phone's stack goes into
+  the object's Stacked folder as `…_phone_v2.fits`, beside it.
+- In the field, back the subs up to a phone or USB folder and stack from there; at home, open that
+  folder and send it.
+
+## The PC stacks what the phone sends (Windows)
+
+- **Subs sent from the phone are stacked by themselves** once the PC has filed them into the archive:
+  each night with new subs is stacked, as Pull from the telescope does. Turn it off under Star
+  Archive server (**Stack each night the phone uploads**).
+- The folder each finished stack's FITS is also copied to (Library) is now described as a processing
+  folder: AstroWizard's, or the one you open in PixInsight with RC Astro.
+
 ## Pull from the telescope, from the phone (Windows)
 
 - **Pull tonight's subs from the telescope** on the Star Archive web page: the PC copies the

@@ -1802,6 +1802,15 @@ class AppState {
                         w.println("\"${i.entry.path}\",\"${i.suggested}\",\"$result\"")
                     }
                 } }
+                // Folders the moves left empty (a whole "Mosaic_M31" folder) go too, never the archive itself.
+                val root = j.root.canonicalFile
+                for (i in todo) {
+                    var d = File(j.root, i.entry.path.replace('/', File.separatorChar)).parentFile?.canonicalFile
+                    while (d != null && d != root && d.path.startsWith(root.path + File.separator) && d.isDirectory && d.list().isNullOrEmpty()) {
+                        if (!d.delete()) break
+                        d = d.parentFile
+                    }
+                }
             }
             archiveCheck = cur.copy(moving = false, finished = true)
         }
@@ -2200,6 +2209,10 @@ class AppState {
     // ---- Star Archive server: the phone (or any browser) uploads subs and stacks over the network ----
 
     /** Serve the archive on the network. Remembered, so the server starts with FitsMate. */
+    /** Stack the nights the phone uploads once the server has filed them into the archive. */
+    var stackUploads by mutableStateOf(prefs.getProperty("server.stackUploads", "true") == "true")
+        private set
+    fun chooseStackUploads(on: Boolean) { stackUploads = on; prefs.setProperty("server.stackUploads", on.toString()); savePrefs() }
     var serverOn by mutableStateOf(prefs.getProperty("server.on", "false") == "true")
         private set
     var serverPort by mutableStateOf(prefs.getProperty("server.port", "${ArchiveServer.DEFAULT_PORT}").toIntOrNull() ?: ArchiveServer.DEFAULT_PORT)
@@ -2391,6 +2404,36 @@ class AppState {
         objectThumbnailFile(t)?.let { f -> withContext(Dispatchers.IO) { runCatching { javax.imageio.ImageIO.read(f).toComposeImageBitmap() }.getOrNull() } }
 
     /** The object's small picture as a cached JPG (made on first use), for the window and the Star Archive server. */
+    /**
+     * A JPG of any picture (JPG, PNG, TIFF or FITS), at most [maxSide] pixels on its long side,
+     * cached beside the thumbnails, so a phone can show a Final it can't open itself.
+     */
+    fun previewJpeg(f: File, maxSide: Int): File? {
+        val key = MessageDigest.getInstance("SHA-1").digest("${f.absolutePath}|${f.lastModified()}|${f.length()}|$maxSide".toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(24)
+        val cached = File(thumbDir, "p_$key.jpg")
+        if (cached.isFile) return cached
+        return runCatching {
+            val img: java.awt.image.BufferedImage = if (f.extension.lowercase() in setOf("fit", "fits", "fts"))
+                f.inputStream().buffered(1 shl 16).use { Fits.readPreview(it, maxSide) }.let { p ->
+                    java.awt.image.BufferedImage(p.width, p.height, java.awt.image.BufferedImage.TYPE_INT_RGB).apply { setRGB(0, 0, p.width, p.height, p.pixels, 0, p.width) }
+                }
+            else javax.imageio.ImageIO.read(f) ?: return null
+            val side = minOf(1.0, maxSide.toDouble() / maxOf(img.width, img.height))
+            val w = maxOf(1, (img.width * side).toInt()); val h = maxOf(1, (img.height * side).toInt())
+            val small = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            small.createGraphics().apply {
+                setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                setRenderingHint(java.awt.RenderingHints.KEY_RENDERING, java.awt.RenderingHints.VALUE_RENDER_QUALITY)
+                drawImage(img, 0, 0, w, h, null); dispose()
+            }
+            val part = File(thumbDir, cached.name + ".part")
+            javax.imageio.ImageIO.write(small, "jpg", part)
+            part.renameTo(cached)
+            cached.takeIf { it.isFile }
+        }.getOrNull()
+    }
+
     suspend fun objectThumbnailFile(t: app.fitsmate.core.LibraryTree.Target): File? {
         val out = libraryOutputs[t.name]?.firstOrNull()
         val sub = t.scopes.flatMap { it.nights }.maxByOrNull { it.subs }?.sets?.flatMap { it.lightFrames }?.sortedBy { it.name }?.let { it.getOrNull(it.size / 2) }

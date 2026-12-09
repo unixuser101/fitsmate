@@ -2,6 +2,9 @@ package app.fitsmate.desktop
 
 import app.fitsmate.core.ArchivePlan
 import app.fitsmate.core.DarkMatcher
+import app.fitsmate.core.STACKED_FOLDER
+import app.fitsmate.core.STACKS_FOLDER_NAMES
+import app.fitsmate.core.sky.DeepSky
 import app.fitsmate.core.FtpScopeClient
 import app.fitsmate.core.ScopeClient
 import app.fitsmate.core.ScopePull
@@ -115,8 +118,13 @@ class ArchiveServer(private val app: AppState) {
             path == "/api/thumb" -> thumb(ex, query["object"].orEmpty())
             path == "/api/live.jpg" -> live(ex)
             path == "/api/file" -> archiveFile(ex, query["path"].orEmpty(), query["download"] != null)
+            path == "/api/preview" -> preview(ex, query["path"].orEmpty(), query["max"]?.toIntOrNull() ?: 2400)
             path == "/api/upload" -> upload(ex, method, query["path"].orEmpty())
-            path == "/api/ingest" && method == "POST" -> send(ex, if (startFiling()) 202 else 409, status())
+            path == "/api/ingest" && method == "POST" -> {
+                // The phone says whether to stack what it sent; else the PC's own setting.
+                val stack = query["stack"]?.let { it == "1" || it == "true" } ?: onMain { app.stackUploads }
+                send(ex, if (startFiling(stack)) 202 else 409, status())
+            }
             path == "/api/scope/pull" && method == "POST" -> {
                 val body = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
                 val why = startPull(body.optBoolean("stack", true))
@@ -264,11 +272,25 @@ class ArchiveServer(private val app: AppState) {
         if (!ex.requestMethod.equals("HEAD", true)) ex.responseBody.use { it.write(bytes) }
     }
 
-    /** A stack, picture or sub, only from inside the archive or the stacks folder. */
-    private fun archiveFile(ex: HttpExchange, path: String, download: Boolean) {
+    /** [path] if it is a file inside the archive or the stacks folder, else null. */
+    private fun servable(path: String): File? {
+        if (path.isBlank()) return null
         val f = File(path).canonicalFile
         val roots = listOfNotNull(app.serverArchive, app.batchOutput.takeIf { it.isNotBlank() }?.let(::File)).map { it.canonicalFile }
-        if (roots.none { r -> f.path.startsWith(r.path + File.separator) } || !f.isFile) return send(ex, 404, json("error" to "Not found"))
+        return f.takeIf { roots.any { r -> f.path.startsWith(r.path + File.separator) } && f.isFile }
+    }
+
+    /** A JPG of a picture of any type (a TIFF or FITS Final), sized for a phone screen. */
+    private fun preview(ex: HttpExchange, path: String, max: Int) {
+        val f = servable(path) ?: return send(ex, 404, json("error" to "Not found"))
+        val jpg = app.previewJpeg(f, max.coerceIn(120, 4096)) ?: return send(ex, 415, json("error" to "Can't read ${f.name} as a picture"))
+        ex.responseHeaders.set("Cache-Control", "private, max-age=86400")
+        sendFile(ex, jpg, "image/jpeg", download = false)
+    }
+
+    /** A stack, picture or sub, only from inside the archive or the stacks folder. */
+    private fun archiveFile(ex: HttpExchange, path: String, download: Boolean) {
+        val f = servable(path) ?: return send(ex, 404, json("error" to "Not found"))
         val type = when (f.extension.lowercase()) { "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "tif", "tiff" -> "image/tiff"; "fits", "fit", "fts" -> "application/fits"; else -> "application/octet-stream" }
         sendFile(ex, f, type, download)
     }
@@ -387,11 +409,8 @@ class ArchiveServer(private val app: AppState) {
         pullStatus = "Reading the archive"
         if (!onMain { app.reloadLibraryForServer() }) return "$copied $filedSummary The Library refreshes when the running job finishes."
         waitForLibrary()
-        if (!stack) return "$copied $filedSummary"
-        val ids = onMain { app.libraryIdsUnder(lastFiledFolders) }
-        if (ids.isEmpty()) return "$copied $filedSummary No night to stack."
-        val started = onMain { app.stackForServer(ids) }
-        return "$copied $filedSummary " + (if (started) "Stacking ${ids.size} night(s)." else "Could not start stacking: a stack is already running.")
+        if (!stack || lastFiledFolders.isEmpty()) return "$copied $filedSummary"
+        return "$copied $filedSummary " + stackFiled()
     }
 
     /** The telescope at [host]: a DWARF over FTP, else a Seestar over its network share. */
@@ -414,12 +433,13 @@ class ArchiveServer(private val app: AppState) {
     }
 
     /** Starts filing the inbox into the archive in the background; false when it is already running. */
-    fun startFiling(): Boolean {
+    fun startFiling(stack: Boolean = false): Boolean {
         if (!filing.compareAndSet(false, true)) return false
         filingStatus = "Filing uploads into the archive"
         Thread({
+            var ok = false
             try {
-                lastFiled = fileInbox()
+                lastFiled = fileInbox(); ok = true
             } catch (e: Exception) {
                 lastFiled = "Filing stopped: ${e.message ?: e}"
             } finally {
@@ -428,9 +448,20 @@ class ArchiveServer(private val app: AppState) {
             }
             app.serverActivity = lastFiled
             val reloaded = onMain { app.reloadLibraryForServer() }
-            if (!reloaded) lastFiled += " The Library refreshes when the running stack finishes."
+            if (!reloaded) { lastFiled += " The Library refreshes when the running stack finishes."; return@Thread }
+            if (!ok || !stack || lastFiledFolders.isEmpty()) return@Thread
+            waitForLibrary()
+            lastFiled += " " + stackFiled()
+            app.serverActivity = lastFiled
         }, "fitsmate-filing").apply { isDaemon = true }.start()
         return true
+    }
+
+    /** Stacks the nights the last filing brought in; a line saying so. */
+    private fun stackFiled(): String {
+        val ids = onMain { app.libraryIdsUnder(lastFiledFolders) }
+        if (ids.isEmpty()) return "No night to stack."
+        return if (onMain { app.stackForServer(ids) }) "Stacking ${ids.size} night(s)." else "Not stacked: a stack is already running."
     }
 
     /**
@@ -455,7 +486,8 @@ class ArchiveServer(private val app: AppState) {
         val filedLog = File(inbox, FILED_LIST)
         // Each top folder is one source (the phone names it after the telescope), scanned on its own
         // so a Seestar's MyWorks layout is recognised under it.
-        for (source in inbox.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("_") && !it.name.startsWith(".") }) {
+        val phoneStacks = filePhoneStacks(inbox, archive, existing)
+        for (source in inbox.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("_") && !it.name.startsWith(".") && it.name != PHONE_STACKS }) {
             val sessions = SessionScanner(client).scan("/" + source.name)
             val brandKind = ScopeIdentity.kindOf(source.name)
             val plan = ArchivePlan.plan(sessions, aliases, existing) { s ->
@@ -478,9 +510,10 @@ class ArchiveServer(private val app: AppState) {
                         to.parentFile.mkdirs()
                         Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
                         moved++
+                        // Only nights with new subs are worth stacking again.
+                        folders += item.folders.filter { it != "lights" && it != "darks" }.joinToString("/")
                     }
                     objects += item.target
-                    folders += item.folders.filter { it != "lights" && it != "darks" }.joinToString("/")
                     filedLog.appendText(from.relativeTo(inbox).invariantSeparatorsPath + "\t" + item.source.size + "\n")
                 } catch (e: Exception) {
                     failed++
@@ -493,10 +526,35 @@ class ArchiveServer(private val app: AppState) {
         val left = inbox.walkTopDown().count { it.isFile && it.name != FILED_LIST }
         return buildString {
             if (moved + already == 0) append("No new subs to file.") else append("Filed ${moved + already} subs and darks into ${objects.joinToString()}.")
+            if (phoneStacks > 0) append(" The phone's stack is in the object's Stacked folder.")
             if (already > 0) append(" $already were already in the archive.")
             if (failed > 0) append(" $failed could not be moved.")
             if (left > 0) append(" $left other files (stacks, pictures) stay in ${inbox.path}.")
         }
+    }
+
+    /**
+     * Moves the phone's own stacks (inbox `Phone stacks\Object\…`) into each object's Stacked
+     * folder in the archive, joining an existing object folder of the same object. Returns how many.
+     */
+    private fun filePhoneStacks(inbox: File, archive: File, existing: List<String>): Int {
+        val root = File(inbox, PHONE_STACKS).takeIf { it.isDirectory } ?: return 0
+        fun key(n: String) = n.uppercase().replace(Regex("[^A-Z0-9]"), "")
+        var n = 0
+        for (dir in root.listFiles().orEmpty().filter { it.isDirectory }) {
+            val obj = DeepSky.find(dir.name)
+            val folder = existing.firstOrNull { key(it) == key(dir.name) }
+                ?: obj?.let { o -> existing.firstOrNull { DeepSky.find(it)?.id == o.id } }
+                ?: obj?.name ?: dir.name
+            val objectDir = File(archive, FolderScheme.clean(folder))
+            val stacked = objectDir.listFiles().orEmpty().firstOrNull { it.isDirectory && it.name.trim().lowercase() in STACKS_FOLDER_NAMES }
+                ?: File(objectDir, STACKED_FOLDER)
+            for (f in dir.listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".part") }) {
+                stacked.mkdirs()
+                runCatching { Files.move(f.toPath(), File(stacked, f.name).toPath(), StandardCopyOption.REPLACE_EXISTING); n++ }
+            }
+        }
+        return n
     }
 
     // ---- Helpers ----
@@ -556,6 +614,8 @@ try {
         const val INBOX_NAME = "FitsMate Incoming"
         const val COOKIE = "fitsmate_key"
         private const val FILED_LIST = ".filed.tsv"
+        /** Where the phone puts its own stacks in the inbox (as ArchiveServerClient.PHONE_STACKS). */
+        const val PHONE_STACKS = "Phone stacks"
 
         /** Eight letters and digits, without ones that look alike. */
         fun newKey(): String {

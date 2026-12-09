@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -41,6 +42,10 @@ fun ServerPanel(state: AppState) {
                     "or Tailscale. Leave FitsMate open on this PC.",
                 style = MaterialTheme.typography.bodySmall,
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(state.stackUploads, { state.chooseStackUploads(it) })
+                Text("Stack each night the phone uploads, once it is filed into the archive", style = MaterialTheme.typography.bodySmall)
+            }
             if (state.libraryRoot == null) Text("Open your archive in the Library first; uploads are filed into it.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             var port by remember(state.serverPort) { mutableStateOf(state.serverPort.toString()) }
             var menu by remember { mutableStateOf(false) }

@@ -658,7 +658,7 @@ fun OutputFolders(state: AppState) {
             if (state.batchOutput.isNotBlank()) TextButton(onClick = { state.chooseBatchOutput(null) }) { Text("Reset") }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Also copy each stack's FITS to a folder (optional, not needed to open AstroWizard): " + state.astroWizardFolder.ifBlank { "off" }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Text("Also copy each stack's FITS to a processing folder (AstroWizard, or PixInsight with RC Astro; optional): " + state.astroWizardFolder.ifBlank { "off" }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             TextButton(onClick = { pickFolder("Folder to copy stacks into", state.astroWizardFolder.takeIf { it.isNotBlank() }?.let(::File))?.let(state::chooseAstroWizardFolder) }) { Text("Choose…") }
             if (state.astroWizardFolder.isNotBlank()) TextButton(onClick = { state.chooseAstroWizardFolder(null) }) { Text("Off") }
         }

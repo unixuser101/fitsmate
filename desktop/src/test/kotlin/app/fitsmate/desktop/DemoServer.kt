@@ -127,7 +127,8 @@ private suspend fun serverChecks(state: AppState, archive: File, subs: List<File
         check(size.statusCode() == 200 && size.json().getLong("size") == subs[8].length(), "the phone can ask what is already uploaded")
         check(call("PUT", "/api/upload?path=" + q("../escape.fits"), HttpRequest.BodyPublishers.ofString("x")).statusCode() == 400, "a path that climbs out is refused")
 
-        check(call("POST", "/api/ingest").statusCode() == 202, "filing starts")
+        // stack=0: this demo starts the stack itself below (the PC would otherwise stack the upload on its own).
+        check(call("POST", "/api/ingest?stack=0").statusCode() == 202, "filing starts")
         while (call("GET", "/api/status").json().getBoolean("filing")) delay(300)
         delay(500); idle()
         val status = call("GET", "/api/status").json()
@@ -138,7 +139,9 @@ private suspend fun serverChecks(state: AppState, archive: File, subs: List<File
         val again = call("GET", "/api/upload?path=" + q("$night/${names[1]}"))
         check(again.statusCode() == 200, "a filed sub is not sent again")
 
-        while (state.screen != Screen.Library || state.busy) delay(200)
+        val libDeadline = System.currentTimeMillis() + 120_000
+        while ((state.screen != Screen.Library || state.busy) && System.currentTimeMillis() < libDeadline) delay(200)
+        check(state.screen == Screen.Library, "back on the Library after filing (screen: ${state.screen})")
         val lib2 = call("GET", "/api/library").json()
         val m45 = lib2.getJSONArray("objects").getJSONObject(0)
         val nightIds = (0 until m45.getJSONArray("scopes").length()).flatMap { s ->

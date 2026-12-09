@@ -198,6 +198,11 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                         }
                     }) { Text("Share") }
                 }
+                if (state.serverSet) {
+                    OutlinedButton(onClick = { vm.sendStackToServer(session) }) { Text("Send subs and stack to PC for full processing") }
+                    Text("The PC files the subs into the Star Archive and makes the full stack; this stack goes beside it as a preview.", style = MaterialTheme.typography.bodySmall)
+                }
+                st.sentToPc?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 OutlinedButton(onClick = { vm.openStack(session) }) { Text("Stack again") }
             }
         }
