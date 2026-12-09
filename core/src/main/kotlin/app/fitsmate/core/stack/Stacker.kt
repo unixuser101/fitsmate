@@ -159,6 +159,8 @@ class Stacker(private val workDir: File) {
         val gradientRemoved: Double? = null,
         /** Catalogue stars the colours were calibrated on (0: not colour calibrated). */
         val colourStars: Int = 0,
+        /** A planetary (lucky imaging) stack: [channels] are sharpened; this holds the plain average and the frame counts. */
+        val planetary: PlanetaryInfo? = null,
     ) {
         /** The same stack with other pixels: the comet-only or stars-only image of a comet stack. */
         fun variant(planes: List<FloatArray>): Result = copy(channels = planes, comet = null)
@@ -170,9 +172,23 @@ class Stacker(private val workDir: File) {
          * colour-calibrated stack is stretched as one, so its true colours show.
          */
         fun preview(): IntArray {
+            if (planetary != null) return planetaryPreview()
             val s = if (colourStars > 0 && channels.size == 3) Fits.autoStretchLinked(channels) else channels.map { Fits.autoStretch(it) }
             return IntArray(width * height) { i ->
                 val r = s[0][i]; val g = s.getOrElse(1) { s[0] }[i]; val b = s.getOrElse(2) { s[0] }[i]
+                (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+
+        /** A planet or the Moon: no sky to stretch, so linear from black to the brightest detail, the colours linked. */
+        private fun planetaryPreview(): IntArray {
+            val sample = channels.flatMap { p -> val step = maxOf(1, p.size / 100_000); (p.indices step step).map { p[it] } }.filter { it.isFinite() }.sorted()
+            if (sample.isEmpty()) return IntArray(width * height)
+            val lo = sample[(sample.size * 0.01).toInt()]; val hi = sample[(sample.size * 0.9995).toInt().coerceAtMost(sample.size - 1)]
+            val range = (hi - lo).coerceAtLeast(1e-6f)
+            fun v(p: FloatArray, i: Int): Int { val x = p[i]; return if (!x.isFinite()) 0 else (Math.pow(((x - lo) / range).toDouble().coerceIn(0.0, 1.0), 1 / 1.6) * 255).toInt() }
+            return IntArray(width * height) { i ->
+                val r = v(channels[0], i); val g = v(channels.getOrElse(1) { channels[0] }, i); val b = v(channels.getOrElse(2) { channels[0] }, i)
                 (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
@@ -188,6 +204,7 @@ class Stacker(private val workDir: File) {
                 coverage = if (coverage.size == width * height) IntArray(c.w * c.h) { i -> coverage[(c.y + i / c.w) * width + c.x + i % c.w] } else coverage,
                 originX = originX + c.x, originY = originY + c.y,
                 wcs = wcs?.shifted(c.x, c.y),
+                planetary = planetary?.let { k -> k.copy(linear = k.linear.map(::cut)) },
             )
         }
 
@@ -216,6 +233,7 @@ class Stacker(private val workDir: File) {
             if (isMosaic) add("MOSAIC" to "T")
             if (gradientRemoved != null) add("BKG_SUB" to "T")
             if (colourStars > 0) { add("PCC" to "T"); add("PCCSTARS" to colourStars) }
+            planetary?.let { k -> add("PLANETRY" to "T"); add("FRAMES" to k.framesTotal); add("SHARPEN" to "'${k.sharpening}'") }
             comet?.takeIf { it.found }?.let { add("COMETSTK" to "T"); add("COMETX" to it.nucleusX + 1); add("COMETY" to it.nucleusY + 1) }
             for (k in listOf("OBJECT", "TELESCOP", "INSTRUME", "DATE-OBS", "GAIN", "FOCALLEN", "XPIXSZ", "RA", "DEC")) {
                 if (wcs != null && (k == "RA" || k == "DEC")) continue
@@ -747,6 +765,9 @@ class Stacker(private val workDir: File) {
             workDir.listFiles()?.forEach { it.delete() }
         }
     }
+
+    /** What a planetary stack adds: the unsharpened average, and how many frames the video had. */
+    data class PlanetaryInfo(val linear: List<FloatArray>, val framesTotal: Int, val sharpening: String)
 
     private class CometJob(
         val placed: List<Placed>, val norm: List<Array<DoubleArray>>, val times: List<Double?>, val inputIndex: List<Int>, val channels: Int, val cw: Int, val ch: Int,

@@ -12,7 +12,7 @@ fun fileKindOf(name: String): FileKind = when (name.substringAfterLast('.', "").
     "jpg", "jpeg" -> FileKind.JPG
     "png" -> FileKind.PNG
     "tif", "tiff" -> FileKind.TIFF
-    "mp4", "mov" -> FileKind.VIDEO
+    "mp4", "mov", "ser", "avi" -> FileKind.VIDEO
     "json" -> FileKind.JSON
     else -> FileKind.OTHER
 }

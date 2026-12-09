@@ -5,6 +5,21 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Planetary stacking (Windows)
+
+- **Lucky imaging of the Moon, Sun and planets**, as AutoStakkert and Siril do: open a folder with a
+  planetary video and press **Planetary stack: name.ser** on its page. Every frame is graded on its
+  sharpness, the sharpest are kept (**Best 5 / 10 / 25 / 50%**), aligned on the disc to a fraction of
+  a pixel by phase correlation, and averaged.
+- **Multi-point alignment** on the Moon and Sun: the disc is split into patches, each aligned on its
+  own, which follows the seeing's local warping (in a test, 0.903 → 0.939 likeness to the true surface).
+- **Wavelet sharpening** (None, Mild, Strong), as in RegiStax, on the finished stack.
+- Reads **SER** (FireCapture, SharpCap, ASIStudio; colour and raw Bayer, 8 and 16 bit) and
+  **uncompressed AVI** (grey, raw Bayer with the pattern found by itself, or 24-bit colour). MP4 is too
+  compressed for lucky imaging: record SER or raw AVI, or convert with PIPP.
+- Saves the sharpened stack as FITS and PNG, with the plain (unsharpened) average beside it as
+  `_linear.fits` for your own processing.
+
 ## Dark scaling (Windows and Android)
 
 - **A dark of another exposure or temperature now fits**: the dark's warm and hot pixels are matched

@@ -55,6 +55,8 @@ sealed interface Screen {
     data class Detail(val session: Session) : Screen
     data class Review(val session: Session, val index: Int, val back: Screen? = null) : Screen
     data class Stack(val session: Session) : Screen
+    /** Lucky imaging of one planetary video (SER or raw AVI) in [session]. */
+    data class Planetary(val session: Session, val video: RemoteEntry) : Screen
     /** Combining already-stacked FITS files from one folder; [chosen] holds the ticked paths. */
     data class Combine(val dir: File, val files: List<File>, val chosen: Set<String>) : Screen
     /** Stacking every target in the folder, one after another. */
@@ -74,6 +76,18 @@ data class StackFolder(
 )
 
 data class CopyJob(val progress: CopyProgress? = null, val result: CopyResult? = null, val error: String? = null, val destination: String = "", val move: Boolean = false)
+
+/** A planetary stack: its progress, then the result and preview. */
+data class PlanetaryJob(
+    val running: Boolean = false,
+    val progress: Stacker.Progress? = null,
+    val result: Stacker.Result? = null,
+    val preview: ImageBitmap? = null,
+    val previewArgb: IntArray? = null,
+    val log: List<String> = emptyList(),
+    val error: String? = null,
+    val savedTo: String? = null,
+)
 
 data class StackJob(
     val running: Boolean = false,
@@ -1009,6 +1023,75 @@ class AppState {
         scope.launch { runStack(session.title, list, stackFolders, showWindow = true, comet = comet) }
     }
 
+    // ---- Planetary (lucky imaging) ----
+
+    var planetary by mutableStateOf(PlanetaryJob())
+    var planetaryKeep by mutableStateOf(prefs.getProperty("planetaryKeep", "25").toIntOrNull() ?: 25)
+    var planetarySharpen by mutableStateOf(runCatching { app.fitsmate.core.planetary.Planetary.Sharpen.valueOf(prefs.getProperty("planetarySharpen", "MILD")) }.getOrDefault(app.fitsmate.core.planetary.Planetary.Sharpen.MILD))
+    fun choosePlanetary(keep: Int = planetaryKeep, sharpen: app.fitsmate.core.planetary.Planetary.Sharpen = planetarySharpen) {
+        planetaryKeep = keep; planetarySharpen = sharpen
+        prefs.setProperty("planetaryKeep", keep.toString()); prefs.setProperty("planetarySharpen", sharpen.name); savePrefs()
+    }
+
+    /** The planetary videos in [s]: SER and AVI files. */
+    fun planetaryVideos(s: Session): List<RemoteEntry> = s.files.filter { app.fitsmate.core.planetary.Video.isVideo(it.name) }.sortedBy { it.name }
+
+    fun openPlanetary(s: Session, video: RemoteEntry) {
+        if (!planetary.running) planetary = PlanetaryJob()
+        screen = Screen.Planetary(s, video)
+    }
+
+    fun startPlanetary(video: RemoteEntry) {
+        cancelFlag = false
+        val options = app.fitsmate.core.planetary.Planetary.Options(keepPercent = planetaryKeep, sharpen = planetarySharpen)
+        planetary = PlanetaryJob(running = true)
+        scope.launch {
+            try {
+                planetary = planetary.copy(progress = Stacker.Progress("Reading ${video.name}", 0, 1))
+                val file = local(video)
+                val result = withContext(Dispatchers.Default) {
+                    app.fitsmate.core.planetary.Video.open(file).use { v ->
+                        val r = app.fitsmate.core.planetary.Planetary.stack(v, options,
+                            onProgress = { p -> scope.launch { planetary = planetary.copy(progress = p) } },
+                            isCancelled = { cancelFlag },
+                            log = { line -> scope.launch { planetary = planetary.copy(log = planetary.log + line) } })
+                        app.fitsmate.core.planetary.Planetary.asStackResult(r, video.name, options)
+                    }
+                }
+                val argb = withContext(Dispatchers.Default) { result.preview() }
+                planetary = planetary.copy(running = false, result = result, previewArgb = argb, preview = argbToImage(argb, result.width, result.height))
+            } catch (e: InterruptedException) {
+                planetary = planetary.copy(running = false, error = "Stacking cancelled.")
+            } catch (e: OutOfMemoryError) {
+                planetary = planetary.copy(running = false, error = "Ran out of memory.")
+            } catch (e: Throwable) {
+                planetary = planetary.copy(running = false, error = e.message ?: e.toString())
+            }
+        }
+    }
+
+    fun cancelPlanetary() { cancelFlag = true }
+
+    /** Saves the sharpened stack as [fitsFile], the plain average beside it (`_linear.fits`) and a PNG. */
+    fun savePlanetary(fitsFile: File) = task {
+        val r = planetary.result ?: return@task
+        val argb = planetary.previewArgb ?: return@task
+        val fits = if (fitsFile.name.contains('.')) fitsFile else File(fitsFile.path + ".fits")
+        val base = fits.name.substringBeforeLast('.')
+        val linear = File(fits.parentFile, "${base}_linear.fits")
+        val png = File(fits.parentFile, "$base.png")
+        io {
+            fits.outputStream().buffered().use { r.writeFits(it) }
+            r.planetary?.let { k -> linear.outputStream().buffered().use { r.copy(channels = k.linear).writeFits(it) } }
+            val img = java.awt.image.BufferedImage(r.width, r.height, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            img.setRGB(0, 0, r.width, r.height, argb, 0, r.width)
+            javax.imageio.ImageIO.write(img, "png", png)
+        }
+        prefs.setProperty("stackDest", fits.parentFile.path); savePrefs()
+        planetary = planetary.copy(savedTo = fits.parentFile.path)
+        notice = "Saved the planetary stack:\n${fits.path}\n${linear.path} (not sharpened)\n${png.path}"
+    }
+
     /** Which image of a comet stack the preview shows. */
     enum class CometView(val label: String) { COMBINED("Comet + stars"), COMET("Comet only"), STARS("Stars only") }
 
@@ -1396,6 +1479,7 @@ class AppState {
             is Screen.Files -> s.back
             is Screen.Review -> { if (s.back == null) stopAnalysing(); s.back ?: Screen.Detail(s.session) }
             is Screen.Stack -> if (stack.running) s else Screen.Detail(s.session)
+            is Screen.Planetary -> if (planetary.running) s else Screen.Detail(s.session)
             is Screen.Detail -> Screen.Sessions
             Screen.Sessions -> { disconnect(); Screen.Connect }
             Screen.Connect -> Screen.Connect
