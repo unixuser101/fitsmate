@@ -21,6 +21,14 @@ fun main(args: Array<String>) {
         val mix = SasProWorkflows.rcArgs(ps, mapOf("dn" to 0.5, "dc" to 1.0))
         check(mix == listOf("--dihf", "0.50", "--dilf", "0.50", "--dchf", "1.00", "--dclf", "1.00")) { "dn+dc: $mix" }
         println("rcArgs: ok")
+        // Edge crop: a flat noisy frame with a much noisier 40 px band on the right and 20 px empty rows at the bottom.
+        val w = 400; val h = 300; val rnd = java.util.Random(1)
+        val lum = FloatArray(w * h) { i -> val x = i % w; val y = i / w
+            if (y < 20) 0f else 0.1f + (rnd.nextGaussian() * (if (x >= 360) 0.02 else 0.005)).toFloat() }
+        val c = EdgeCrop.find(listOf(lum), w, h, 1.5, 0.0)
+        check(c.x == 0 && c.y == 20 && c.x + c.w == 360 && c.y + c.h == 300) { "edge crop: ${c.describe()}" }
+        println("edge crop: ok (${c.describe()})")
+        File("/tmp/m1/stack.fits").takeIf { it.isFile }?.let { f -> val o = File.createTempFile("crop", ".fits"); println("M1: " + EdgeCrop.crop(f, o, (System.getenv("TOL") ?: "1.5").toDouble(), 0.01).describe()); SasProWorkflows.writeThumb(f, File("/tmp/m1/crop_before.jpg"), 800, true); SasProWorkflows.writeThumb(o, File("/tmp/m1/crop_after.jpg"), 800, true) }
         if (args.isEmpty()) return
     }
     val out = File(args.getOrElse(1) { "build/saspro-check" }).apply { mkdirs() }

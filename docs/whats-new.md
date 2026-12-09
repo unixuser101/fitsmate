@@ -5,6 +5,16 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Edge crop as the first step of Finish in SASpro (Windows, phone)
+
+Every Finish in SASpro workflow now starts with **Crop edges**, done by FitsMate itself. It trims the
+ragged edges of the stack, where fewer frames overlapped and the noise (colour speckle included) is
+higher than in the middle, before gradient removal and the rest see them. Its box has two sliders:
+**Edge noise allowed** (lower crops more) and **Extra trim each side**. The crop keeps the plate
+solution, moved to match.
+
+NoiseXTerminator no longer fails on Heavy: Light, Standard and Heavy move only the main sliders.
+
 ## Sliders on every step, and defaults by kind of object (Windows, phone)
 
 The step boxes of a Finish in SASpro picture now have sliders:
