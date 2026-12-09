@@ -1708,6 +1708,8 @@ class AppState {
     var renaming by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
     var renameGuess by mutableStateOf<app.fitsmate.core.ObjectIdentify.Guess?>(null)
     var renameLooking by mutableStateOf(false)
+    /** What the guess is doing now, when it takes a while (plate solving). */
+    var renameStep by mutableStateOf<String?>(null)
 
     fun startRename(t: app.fitsmate.core.LibraryTree.Target) {
         renaming = t; renameGuess = null; renameLooking = true
@@ -1720,7 +1722,18 @@ class AppState {
         val subs = t.scopes.flatMap { s -> s.nights.flatMap { n -> n.sets.flatMap { it.lightFrames } } }
         val pick = if (subs.size <= 6) subs else (0 until 6).map { subs[it * (subs.size - 1) / 5] }
         val headers = io { pick.mapNotNull { e -> runCatching { c.fileOf(e.path).inputStream().buffered().use { Fits.readHeader(it) } }.getOrNull() } }
-        return app.fitsmate.core.ObjectIdentify.fromHeaders(headers)
+        val fromHeaders = app.fitsmate.core.ObjectIdentify.fromHeaders(headers)
+        if (fromHeaders?.name != null) return fromHeaders
+        // The headers don't say: plate solve from the stars, on a stack if there is one (more stars), else a sub.
+        renameStep = "Plate solving from the stars (up to a minute the first time)…"
+        val files = t.stacks.map { it.file }.filter { it.name.endsWith(".fit", true) || it.name.endsWith(".fits", true) } +
+            subs.take(3).map { c.fileOf(it.path) }
+        for (f in files) {
+            val g = withContext(Dispatchers.Default) { runCatching { f.inputStream().buffered(1 shl 16).use { app.fitsmate.core.ObjectIdentify.fromImage(it) } }.getOrNull() }
+            if (g != null) { renameStep = null; return g }
+        }
+        renameStep = null
+        return fromHeaders ?: app.fitsmate.core.ObjectIdentify.Guess(null, "The headers don't say where the telescope pointed, and plate solving from the stars found no match.")
     }
 
     /** The object's top folders in the archive (its own and its mosaic's), from where its subs, stacks and pictures are. */

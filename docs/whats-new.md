@@ -5,6 +5,12 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Plate solving with no coordinates (Windows and Android)
+
+**Guess from FITS** now works even when the subs don't say where the telescope pointed: FitsMate
+finds the field from the pattern of its stars alone, offline, with its built-in star catalogue, and
+names what is in it. It takes a few seconds (up to a minute the first time, while it builds its index).
+
 ## Rename an object, with a guess from its FITS files (Windows and Android)
 
 Right-click an object in the Library (or use **Rename…** on its card) to rename it: its folder in the
