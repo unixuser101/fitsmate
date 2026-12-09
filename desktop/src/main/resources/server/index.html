@@ -316,7 +316,7 @@ async function checkUpdate(fresh) {
       if (r._status !== 202) { box.innerHTML = '<div class="banner err">' + esc(r.error || 'Could not start the update.') + '</div>'; return; }
       waitForRestart(u.build, u.latest);
     };
-  } else box.innerHTML = '';
+  } else box.innerHTML = '<div class="dim" style="font-size:12px;margin-bottom:6px">FitsMate on the PC: build ' + esc(String(u.build)) + ' (up to date)</div>';
 }
 async function waitForRestart(from, to) {
   const box = $('update');
