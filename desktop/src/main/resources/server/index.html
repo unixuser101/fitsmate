@@ -140,11 +140,14 @@
   <button class="primary" id="stack" disabled>Stack</button>
 </footer>
 <div class="viewer" id="viewer">
-  <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vSettingsBtn">📝 Steps</button><select class="vbtn" id="vAdjust"><option value="">✨ Adjust…</option><option value="pop">Make it pop</option><option value="warmer">Make it warmer</option><option value="cooler">Make it cooler</option></select><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
+  <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vCrop">✂ Crop</button><button class="vbtn" id="vSettingsBtn">📝 Steps</button><select class="vbtn" id="vAdjust"><option value="">✨ Adjust…</option><option value="pop">Make it pop</option><option value="warmer">Make it warmer</option><option value="cooler">Make it cooler</option></select><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
   <img id="viewImg" alt="">
   <div id="vSteps" hidden style="width:92%;display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;margin:6px 0;align-items:flex-start"></div>
   <pre id="vSettingsText" hidden style="width:92%;box-sizing:border-box;max-height:40vh;overflow:auto;white-space:pre-wrap;font-size:12px;background:#1d2330;color:#e6e8ee;border-radius:8px;padding:8px;margin:6px 0"></pre>
   <div class="cap" id="viewCap"></div>
+  <div id="cropBar" hidden style="display:flex;gap:8px;justify-content:center;margin:6px 0"><button class="vbtn" id="cropSave">✂ Save the crop</button><button class="vbtn" id="cropCancel">Cancel</button></div>
+  <div id="cropBox" hidden style="position:fixed;border:2px solid #ffd54f;box-shadow:0 0 0 9999px rgba(0,0,0,.55);pointer-events:none;z-index:11"></div>
+  <div id="cropPad" hidden style="position:fixed;z-index:11;touch-action:none"></div>
   <div class="vcard" id="vCard" hidden>
     <div style="display:flex;gap:14px;flex-wrap:wrap">
       <label><input type="checkbox" id="vSigned"> Signature</label>
@@ -390,6 +393,7 @@ function showPicture(url, cap, original, path) {
   if (viewPath) { $('vDownload').href = fileUrl(viewPath, 1); $('vShare').hidden = !canShare(); }
   $('vCard').hidden = true; $('vSign').hidden = !viewPath || /\.(fits?|fts)$/i.test(viewPath);
   $('vDelete').hidden = !viewPath || !/[\\/]finals?[\\/]/i.test(viewPath);
+  $('vCrop').hidden = $('vDelete').hidden; cropEnd();
   $('vAdjust').hidden = $('vDelete').hidden; $('vAdjust').value = '';
   $('vSettingsBtn').hidden = $('vDelete').hidden; $('vSettingsText').hidden = true; $('vSteps').hidden = true;
   $('viewCap').textContent = cap ? cap + ' (loading…)' : 'Loading…';
@@ -402,7 +406,7 @@ function showPicture(url, cap, original, path) {
   $('viewImg').src = url;
   $('viewer').style.display = 'grid';
 }
-$('viewClose').onclick = () => { $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); };
+$('viewClose').onclick = () => { cropEnd(); $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); };
 // Share: the phone app shares the file itself; a browser that can share files does too.
 function canShare() { return !!(window.FitsMate && FitsMate.share) || !!(navigator.canShare && navigator.share); }
 $('vShare').onclick = async () => {
@@ -599,6 +603,60 @@ $('cMake').onclick = async () => {
     loadLibrary();
   } catch (e) { $('cMsg').textContent = e.message; } finally { $('cMake').disabled = false; }
 };
+
+// ✂ Crop on the phone: drag a box over the picture; the PC saves the cropped copy beside it in the Final folder.
+let crop = null;
+function imgRect() {
+  const im = $('viewImg'), r = im.getBoundingClientRect();
+  const k = Math.min(r.width / im.naturalWidth, r.height / im.naturalHeight), w = im.naturalWidth * k, h = im.naturalHeight * k;
+  return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
+}
+function cropEnd() { crop = null; ['cropBar', 'cropBox', 'cropPad'].forEach(id => { const e = $(id); if (e) { e.hidden = true; e.style.display = 'none'; } }); }
+function cropDraw() {
+  const b = $('cropBox'), r = crop.rect;
+  b.style.left = (r.left + crop.l * r.width) + 'px'; b.style.top = (r.top + crop.t * r.height) + 'px';
+  b.style.width = ((crop.r - crop.l) * r.width) + 'px'; b.style.height = ((crop.b - crop.t) * r.height) + 'px';
+}
+$('vCrop').onclick = () => {
+  if (!$('viewImg').naturalWidth) return;
+  $('vSteps').hidden = true; $('vCard').hidden = true;
+  const r = imgRect(); crop = { rect: r, l: 0.05, t: 0.05, r: 0.95, b: 0.95 };
+  const pad = $('cropPad'); Object.assign(pad.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', display: 'block' }); pad.hidden = false;
+  $('cropBox').hidden = false; $('cropBox').style.display = 'block'; $('cropBar').hidden = false; $('cropBar').style.display = 'flex';
+  $('viewCap').textContent = 'Drag a box over the part to keep, or drag a corner or edge to adjust it.';
+  cropDraw();
+};
+(() => {
+  const pad = $('cropPad'); let mode = null, start = null;
+  const at = e => ({ x: Math.min(1, Math.max(0, (e.clientX - crop.rect.left) / crop.rect.width)), y: Math.min(1, Math.max(0, (e.clientY - crop.rect.top) / crop.rect.height)) });
+  pad.onpointerdown = e => {
+    if (!crop) return; pad.setPointerCapture(e.pointerId); const p = at(e), near = 0.06;
+    const nl = Math.abs(p.x - crop.l) < near, nr = Math.abs(p.x - crop.r) < near, nt = Math.abs(p.y - crop.t) < near, nb = Math.abs(p.y - crop.b) < near;
+    const inside = p.x > crop.l && p.x < crop.r && p.y > crop.t && p.y < crop.b;
+    mode = (nl || nr || nt || nb) ? { l: nl, r: nr && !nl, t: nt, b: nb && !nt } : inside ? 'move' : 'new';
+    start = { p, l: crop.l, r: crop.r, t: crop.t, b: crop.b };
+  };
+  pad.onpointermove = e => {
+    if (!crop || !mode) return; const p = at(e);
+    if (mode === 'new') { crop.l = Math.min(start.p.x, p.x); crop.r = Math.max(start.p.x, p.x); crop.t = Math.min(start.p.y, p.y); crop.b = Math.max(start.p.y, p.y); }
+    else if (mode === 'move') {
+      const dx = Math.min(1 - start.r, Math.max(-start.l, p.x - start.p.x)), dy = Math.min(1 - start.b, Math.max(-start.t, p.y - start.p.y));
+      crop.l = start.l + dx; crop.r = start.r + dx; crop.t = start.t + dy; crop.b = start.b + dy;
+    } else { if (mode.l) crop.l = Math.min(p.x, crop.r - 0.05); if (mode.r) crop.r = Math.max(p.x, crop.l + 0.05); if (mode.t) crop.t = Math.min(p.y, crop.b - 0.05); if (mode.b) crop.b = Math.max(p.y, crop.t + 0.05); }
+    cropDraw();
+  };
+  pad.onpointerup = pad.onpointercancel = () => { mode = null; };
+})();
+$('cropCancel').onclick = () => { cropEnd(); $('viewCap').textContent = ''; };
+$('cropSave').onclick = async () => {
+  if (!crop) return; $('cropSave').disabled = true; $('viewCap').textContent = 'Cropping on the PC…';
+  try {
+    const r = await api('/api/final/crop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: viewPath, left: crop.l, top: crop.t, right: crop.r, bottom: crop.b }) });
+    if (r.error) { $('viewCap').textContent = r.error; return; }
+    cropEnd(); loadLibrary(); showPicture(previewUrl(r.path, 2400), r.name, fileUrl(r.path), r.path);
+  } catch (e) { $('viewCap').textContent = "Couldn't crop: " + e.message; } finally { $('cropSave').disabled = false; }
+};
+window.addEventListener('resize', () => { if (crop) { crop.rect = imgRect(); const pad = $('cropPad'); Object.assign(pad.style, { left: crop.rect.left + 'px', top: crop.rect.top + 'px', width: crop.rect.width + 'px', height: crop.rect.height + 'px' }); cropDraw(); } });
 $('viewer').onclick = e => { if (e.target.id === 'viewer') $('viewClose').onclick(); };
 $('filter').oninput = render;
 $('clear').onclick = () => { selected.clear(); render(); };
