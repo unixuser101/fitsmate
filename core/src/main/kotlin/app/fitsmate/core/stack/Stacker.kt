@@ -241,7 +241,8 @@ class Stacker(private val workDir: File) {
             if (colourStars > 0) { add("PCC" to "T"); add("PCCSTARS" to colourStars) }
             planetary?.let { k -> add("PLANETRY" to "T"); add("FRAMES" to k.framesTotal); add("SHARPEN" to "'${k.sharpening}'") }
             comet?.takeIf { it.found }?.let { add("COMETSTK" to "T"); add("COMETX" to it.nucleusX + 1); add("COMETY" to it.nucleusY + 1) }
-            for (k in listOf("OBJECT", "TELESCOP", "INSTRUME", "DATE-OBS", "GAIN", "FOCALLEN", "XPIXSZ", "RA", "DEC")) {
+            if (stacked > 0 && totalExposure > 0) add("SUBEXP" to Math.round(totalExposure / stacked * 1000) / 1000.0)
+            for (k in listOf("OBJECT", "TELESCOP", "INSTRUME", "DATE-OBS", "GAIN", "FOCALLEN", "XPIXSZ", "FILTER", "SITELAT", "SITELONG", "SITENAME", "RA", "DEC")) {
                 if (wcs != null && (k == "RA" || k == "DEC")) continue
                 header?.string(k)?.let { v -> add(k to (v.toDoubleOrNull() ?: "'${v.take(60).replace("'", "")}'")) }
             }

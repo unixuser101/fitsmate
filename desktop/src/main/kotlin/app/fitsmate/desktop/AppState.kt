@@ -2213,6 +2213,17 @@ class AppState {
     var stackUploads by mutableStateOf(prefs.getProperty("server.stackUploads", "true") == "true")
         private set
     fun chooseStackUploads(on: Boolean) { stackUploads = on; prefs.setProperty("server.stackUploads", on.toString()); savePrefs() }
+    /** The photographer's own signature, a PNG uploaded from the phone or put here by hand. */
+    val signatureImageFile: File get() = File(home, "signature.png")
+
+    /** Which details go in the info box, and the observing place, as last chosen. */
+    var cardFields: Set<String>
+        get() = prefs.getProperty("card.fields")?.split(',')?.filter { it.isNotBlank() }?.toSet() ?: app.fitsmate.core.PictureInfo.DEFAULT_ON
+        set(v) { prefs.setProperty("card.fields", v.joinToString(",")); savePrefs() }
+    var cardLocation: String
+        get() = prefs.getProperty("card.location", "")
+        set(v) { prefs.setProperty("card.location", v); savePrefs() }
+
     /** The photographer's signature for Final pictures, as last typed. */
     var signature: String
         get() = prefs.getProperty("signature", "")

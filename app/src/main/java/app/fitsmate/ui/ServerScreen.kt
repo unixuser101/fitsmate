@@ -43,6 +43,11 @@ import app.fitsmate.data.ArchiveServerClient
 fun ServerScreen(state: UiState, vm: ScopeViewModel) {
     val base = ArchiveServerClient.normalise(state.serverAddress)
     var web by remember { mutableStateOf<WebView?>(null) }
+    // The page's file inputs (a signature picture): Android's picker, answered back to the page.
+    val pending = remember { arrayOfNulls<android.webkit.ValueCallback<Array<Uri>>>(1) }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        pending[0]?.onReceiveValue(uri?.let { arrayOf(it) } ?: emptyArray()); pending[0] = null
+    }
     BackHandler { val w = web; if (w != null && w.canGoBack()) w.goBack() else vm.back() }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         TopAppBar(
@@ -67,7 +72,14 @@ fun ServerScreen(state: UiState, vm: ScopeViewModel) {
                     settings.displayZoomControls = false
                     settings.userAgentString = settings.userAgentString + " FitsMateApp"
                     webViewClient = WebViewClient()
-                    webChromeClient = WebChromeClient()
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onShowFileChooser(view: WebView?, callback: android.webkit.ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
+                            pending[0]?.onReceiveValue(null)
+                            pending[0] = callback
+                            val type = params?.acceptTypes?.firstOrNull { it.isNotBlank() }?.takeIf { '/' in it } ?: "*/*"
+                            return runCatching { picker.launch(type); true }.getOrElse { pending[0] = null; false }
+                        }
+                    }
                     if (state.nightMode) setBackgroundColor(android.graphics.Color.BLACK)
                     // Stacks and pictures go to the phone's Downloads folder.
                     setDownloadListener { url, _, disposition, mime, _ ->

@@ -21,7 +21,46 @@ object FinalCard {
     private val textFamily by lazy { family("Segoe UI", "Helvetica Neue", "Arial", fallback = Font.SANS_SERIF) }
     private val scriptFamily by lazy { family("Segoe Script", "Brush Script MT", "Lucida Handwriting", "Monotype Corsiva", fallback = Font.SERIF) }
 
-    fun render(src: BufferedImage, info: List<String>, signature: String?): BufferedImage {
+    /**
+     * A signature picture as white ink on transparent, cropped to the ink, for dark astro pictures.
+     * A PNG with a transparent background keeps its shape; one on white paper (a photo or scan) uses
+     * the dark strokes as the ink.
+     */
+    fun trim(img: BufferedImage): BufferedImage {
+        val w = img.width; val h = img.height
+        val px = IntArray(w * h).also { img.getRGB(0, 0, w, h, it, 0, w) }
+        val clear = px.count { (it ushr 24) < 128 }
+        val transparent = img.colorModel.hasAlpha() && clear > px.size / 20
+        val alpha = IntArray(px.size) { i ->
+            val p = px[i]; val a = p ushr 24
+            if (transparent) a else {
+                val lum = (0.299 * ((p shr 16) and 255) + 0.587 * ((p shr 8) and 255) + 0.114 * (p and 255)).toInt()
+                // Paper is not pure white: anything lighter than 85% of the paper is no ink.
+                ((215 - lum).coerceIn(0, 215) * 255 / 215) * a / 255
+            }
+        }
+        var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
+        for (y in 0 until h) for (x in 0 until w) if (alpha[y * w + x] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+        if (x1 < 0) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1 }
+        val out = BufferedImage(x1 - x0 + 1, y1 - y0 + 1, BufferedImage.TYPE_INT_ARGB)
+        for (y in y0..y1) for (x in x0..x1) out.setRGB(x - x0, y - y0, (alpha[y * w + x] shl 24) or 0xFFFFFF)
+        return out
+    }
+
+    private fun drawInk(g: java.awt.Graphics2D, ink: BufferedImage, right: Int, centreY: Int, maxW: Int, maxH: Int, shadow: Boolean) {
+        val k = minOf(maxW.toDouble() / ink.width, maxH.toDouble() / ink.height)
+        val w = maxOf(1, (ink.width * k).toInt()); val h = maxOf(1, (ink.height * k).toInt())
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+        if (shadow) {
+            val off = maxOf(1, h / 40)
+            val dark = BufferedImage(ink.width, ink.height, BufferedImage.TYPE_INT_ARGB)
+            for (y in 0 until ink.height) for (x in 0 until ink.width) dark.setRGB(x, y, ((ink.getRGB(x, y) ushr 24) * 150 / 255) shl 24)
+            g.drawImage(dark, right - w + off, centreY - h / 2 + off, w, h, null)
+        }
+        g.drawImage(ink, right - w, centreY - h / 2, w, h, null)
+    }
+
+    fun render(src: BufferedImage, info: List<String>, signature: String?, signatureImage: BufferedImage? = null): BufferedImage {
         val w = src.width; val h = src.height
         val sig = signature?.trim()?.takeIf { it.isNotEmpty() }
         val lines = info.map { it.trim() }.filter { it.isNotEmpty() }
@@ -45,11 +84,14 @@ object FinalCard {
             g.drawString(lines[0], pad, y)
             g.font = Font(textFamily, Font.PLAIN, fs); g.color = Color(168, 174, 186)
             for (l in lines.drop(1)) { y += lineGap; g.drawString(l, pad, y) }
-            if (sig != null) {
+            if (signatureImage != null) drawInk(g, signatureImage, w - pad, h + band / 2, w / 4, band - pad, shadow = false)
+            else if (sig != null) {
                 g.font = sigFont; g.color = Color(236, 238, 242)
                 val m = g.fontMetrics
                 g.drawString(sig, w - pad - m.stringWidth(sig), h + band / 2 + (m.ascent - m.descent) / 2)
             }
+        } else if (signatureImage != null) {
+            drawInk(g, signatureImage, w - fs * 2, h - fs * 2 - fs * 2, w / 5, fs * 4, shadow = true)
         } else if (sig != null) {
             g.font = sigFont
             val m = g.fontMetrics
