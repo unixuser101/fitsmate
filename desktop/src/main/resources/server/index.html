@@ -47,11 +47,14 @@
   /* Sized from the viewer box, not vh: inside the phone app's WebView vh can be 0, which drew the picture at zero height. */
   .viewer { display:none; grid-template-rows:minmax(0,1fr) auto auto; justify-items:center; align-items:center; padding:8px 0 12px; box-sizing:border-box; touch-action:pinch-zoom; }
   .viewer img { max-width:100%; max-height:100%; min-height:0; object-fit:contain; }
-  .viewer { grid-template-rows:auto minmax(0,1fr) auto auto auto; }
+  .viewer { grid-template-rows:auto minmax(0,1fr) auto auto auto; overflow-y:auto; }
   .vtools { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; padding:4px 8px 8px; }
   .vbtn { background:#1d2330; color:#e6e8ee; border:1px solid #3a4252; border-radius:8px; padding:8px 12px; font-size:14px; text-decoration:none; }
   .vcard { background:#141922; color:#d8dbe2; border:1px solid #3a4252; border-radius:10px; padding:10px 12px; margin:6px 10px; width:calc(100% - 20px); max-width:560px; box-sizing:border-box; display:flex; flex-direction:column; gap:6px; font-size:14px; }
   .vcard[hidden] { display:none; }
+  .cfields { display:grid; grid-template-columns:auto 1fr; gap:4px 8px; align-items:center; }
+  .cfields label { white-space:nowrap; font-size:13px; }
+  .cfields input[type=text] { font-size:13px; padding:4px 6px; }
   .vcard input[type=text], .vcard textarea { width:100%; box-sizing:border-box; background:#0b0e14; color:#e6e8ee; border:1px solid #3a4252; border-radius:6px; padding:6px; font:inherit; }
   .common { font-weight:400; color:var(--dim); font-size:.85em; }
   .viewer .cap { color:#ccc; font-size:13px; padding:8px; }
@@ -97,10 +100,22 @@
   <div class="cap" id="viewCap"></div>
   <div class="vcard" id="vCard" hidden>
     <label><input type="checkbox" id="cSigned" checked> Signature</label>
+    <div style="display:flex;gap:14px;flex-wrap:wrap">
+      <label><input type="radio" name="sigKind" id="cKindText" checked> Typed</label>
+      <label><input type="radio" name="sigKind" id="cKindImage"> My signature picture</label>
+    </div>
     <input type="text" id="cSig" placeholder="Your name, as you sign your pictures">
+    <div id="cImageBox" hidden>
+      <img id="cSigImg" alt="" style="max-width:220px;max-height:70px;background:#000;border-radius:4px;padding:4px;display:none">
+      <div><label class="vbtn" style="display:inline-block;cursor:pointer">Choose a PNG…<input type="file" id="cSigFile" accept="image/png,image/*" hidden></label> <span id="cSigMsg" class="dim" style="font-size:12px"></span></div>
+      <div class="dim" style="font-size:12px">Best: a PNG with a see-through background. A photo of your signature on white paper works too: FitsMate keeps the ink, turns it white for the dark sky and crops it.</div>
+    </div>
     <label><input type="checkbox" id="cInfo" checked> Info box under the picture</label>
+    <div id="cFields" class="cfields"></div>
+    <div class="dim" style="font-size:12px" id="cFrom"></div>
+    <div class="dim" style="font-size:12px">How it will read (you can still edit it):</div>
     <textarea id="cLines" rows="5" spellcheck="false"></textarea>
-    <div class="dim" style="font-size:12px">One line each. The first is the title. FitsMate saves a new picture beside this one in the Final folder; this one is not changed.</div>
+    <div class="dim" style="font-size:12px">FitsMate saves a new picture beside this one in the Final folder; this one is not changed.</div>
     <button class="primary" id="cMake">Make the picture</button> <span id="cMsg" class="dim"></span>
   </div>
   <button id="viewClose">Close</button>
@@ -247,14 +262,48 @@ $('vSign').onclick = async () => {
   $('cMsg').textContent = 'Reading what the archive knows…'; card.hidden = false;
   try {
     const r = await api('/api/card?path=' + enc(viewPath));
-    $('cSig').value = r.signature || ''; $('cLines').value = (r.lines || []).join('\n'); $('cMsg').textContent = '';
+    $('cSig').value = r.signature || ''; $('cMsg').textContent = '';
+    $('cFields').innerHTML = (r.fields || []).map(f =>
+      '<label><input type="checkbox" data-fkey="' + esc(f.key) + '"' + (f.on ? ' checked' : '') + '> ' + esc(f.label) + '</label>' +
+      '<input type="text" data-fval="' + esc(f.key) + '" value="' + esc(f.value) + '"' + (f.key === 'location' ? ' placeholder="Where you observe, e.g. Girona, Spain"' : '') + '>').join('');
+    $('cFrom').textContent = r.stack ? 'Details from ' + r.stack + ' and the Library.' : 'Details from the Library (no stack of this object found).';
+    composeLines();
+    if (r.signatureImage) { $('cKindImage').checked = true; showSigImage(); } else $('cKindText').checked = true;
+    sigKindChanged();
   } catch (e) { $('cMsg').textContent = e.message; }
+};
+// The info box's lines from the ticked details, grouped as the PC does it.
+function composeLines() {
+  const on = {};
+  document.querySelectorAll('#cFields [data-fkey]').forEach(c => {
+    const v = document.querySelector('#cFields [data-fval="' + c.dataset.fkey + '"]').value.trim();
+    if (c.checked && v) on[c.dataset.fkey] = v;
+  });
+  const join = (...k) => k.map(x => on[x]).filter(Boolean).join(' · ');
+  $('cLines').value = [join('catalogue', 'name'), join('type'), join('date', 'location'), join('kit'), join('exposures', 'integration', 'gain'), join('software')]
+    .filter(Boolean).join('\n');
+}
+$('cFields').addEventListener('input', composeLines);
+$('cFields').addEventListener('change', composeLines);
+function sigKindChanged() { const img = $('cKindImage').checked; $('cSig').hidden = img; $('cImageBox').hidden = !img; }
+$('cKindText').onchange = sigKindChanged; $('cKindImage').onchange = sigKindChanged;
+function showSigImage() { const i = $('cSigImg'); i.onload = () => i.style.display = 'block'; i.onerror = () => i.style.display = 'none'; i.src = '/api/signature?t=' + Date.now(); }
+$('cSigFile').onchange = async () => {
+  const f = $('cSigFile').files[0]; if (!f) return;
+  $('cSigMsg').textContent = 'Sending…';
+  try {
+    const r = await api('/api/signature', { method: 'PUT', headers: { 'Content-Type': f.type || 'image/png' }, body: f });
+    $('cSigMsg').textContent = r.error || 'Saved on the PC.'; if (!r.error) showSigImage();
+  } catch (e) { $('cSigMsg').textContent = e.message; }
+  $('cSigFile').value = '';
 };
 $('cMake').onclick = async () => {
   $('cMake').disabled = true; $('cMsg').textContent = 'Making it on the PC…';
   try {
     const r = await api('/api/card', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-      path: viewPath, signed: $('cSigned').checked, signature: $('cSig').value, info: $('cInfo').checked, lines: $('cLines').value.split('\n') }) });
+      path: viewPath, signed: $('cSigned').checked, signature: $('cSig').value, signatureImage: $('cKindImage').checked,
+      fields: [...document.querySelectorAll('#cFields [data-fkey]')].filter(c => c.checked).map(c => c.dataset.fkey),
+      location: (document.querySelector('#cFields [data-fval="location"]') || {}).value || '', info: $('cInfo').checked, lines: $('cLines').value.split('\n') }) });
     if (r.error) { $('cMsg').textContent = r.error; return; }
     showPicture(previewUrl(r.path, 2400), r.name, fileUrl(r.path), r.path);
     loadLibrary();

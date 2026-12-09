@@ -5,6 +5,17 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Your own signature picture, and choose what the info box says (Windows and Android)
+
+In **Sign & info**, pick **My signature picture** and upload a PNG from the phone. A see-through PNG
+is best, but a photo of your signature on white paper works too: FitsMate keeps the ink, turns it
+white for the dark sky and crops it. The PC keeps it for next time.
+
+The info box now lists every detail with a tick box: catalogue number, object name, type, date,
+location, kit used, exposures, total integration, gain and processing. The details come from the
+object's newest stack (its FITS header) and the Library. Your ticks and location are remembered.
+New stacks also keep the subs' filter, sub length and site in their header.
+
 ## Sign a Final and add an info box, share it from the phone (Windows and Android)
 
 The picture viewer on the Star Archive page has **Download**, **Share** and **Sign & info**. Sign & info
