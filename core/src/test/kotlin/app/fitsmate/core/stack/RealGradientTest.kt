@@ -14,7 +14,7 @@ class RealGradientTest {
         val subs = dir.listFiles { f -> f.isFile && f.name.endsWith(".fits", true) }!!.sorted()
         val inputs = subs.map { f -> Stacker.Input(f.name, local = true) { it(f.inputStream()) } }
         val results = listOf(false, true).map { on ->
-            Stacker(Files.createTempDirectory("rg").toFile()).stack(inputs, Stacker.Options(resolution = Resolution.FULL, removeGradient = on, colourCalibrate = on), log = { if ("radient" in it || "olour" in it || "Plate" in it) println(it) })
+            Stacker(Files.createTempDirectory("rg").toFile()).stack(inputs, Stacker.Options(resolution = Resolution.FULL, removeGradient = on, colourCalibrate = on), log = { if ("radient" in it || "olour" in it || "Plate" in it || "istortion" in it) println(it) })
         }
         val w = results[0].width; val h = results[0].height
         val img = BufferedImage(2 * w + 10, h, BufferedImage.TYPE_INT_RGB)

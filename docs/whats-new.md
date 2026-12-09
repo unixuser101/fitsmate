@@ -5,6 +5,19 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Lens distortion correction (Windows and Android)
+
+- **Subs are aligned with their lens distortion**, as Siril's polynomial registration does: after
+  the usual rotation, scale and shift, what's left between each sub and the reference is fitted with
+  a smooth polynomial on 30 or more matched stars, and the sub is warped with it.
+- This matters on wide fields that drift across the sensor over the night (an alt-az mount
+  re-centring, big dithers): the same star sits in differently distorted parts of the lens, and
+  edge stars used to stack into smears. In a test with 2.6 px of barrel distortion at the corners,
+  the edges came out twice as clean.
+- It is only used where it clearly helps (star misfit down by a quarter or more) and stays tame at the
+  edges; the log says in how many subs and by how much. Up to 150 stars per sub are now found for it.
+- Mosaic panels are still joined to each other with a rotation, scale and shift.
+
 ## Photometric colour calibration (Windows and Android)
 
 - **True star colours**: after plate solving, each colour stack's catalogue stars are measured in red,

@@ -31,6 +31,8 @@ class StackerTest {
         val scale: Double = 1.0, val mirror: Boolean = false, val fw: Int = 220, val fh: Int = 170, val gain: Double = 1.0,
         /** Vignetting and a dust shadow, fixed on the sensor, as a flat would record them. */
         val vignette: Boolean = false,
+        /** Barrel distortion of the lens, fixed on the sensor: a frame point r from the centre shows the sky at r (1 + k r²). */
+        val barrel: Double = 0.0,
     )
 
     /** A synthetic sky (stars spread wider than one frame) and frames looking at it. */
@@ -77,13 +79,21 @@ class StackerTest {
     private fun frame(sky: Sky, p: Pose, seed: Int): ByteArray {
         val r = Random(seed)
         // Flux per frame pixel: sky density times pixel area, times the telescope's throughput.
-        val cells = Array(p.fh) { y -> DoubleArray(p.fw) { x -> val (sx, sy) = toSky(p, x.toDouble(), y.toDouble()); p.bg + p.gain * skyValue(sky, sx, sy) / (p.scale * p.scale) } }
+        val cells = Array(p.fh) { y -> DoubleArray(p.fw) { x -> val (ux, uy) = lens(p, x.toDouble(), y.toDouble()); val (sx, sy) = toSky(p, ux, uy); p.bg + p.gain * skyValue(sky, sx, sy) / (p.scale * p.scale) } }
         return fitsBytes(2 * p.fw, 2 * p.fh, extraCards = listOf("BAYERPAT= 'RGGB'", "EXPTIME =                 15.0", "OBJECT  = 'M45'")) { _, x, y ->
             var v = cells[y / 2][x / 2] * (if (p.vignette) optics(x, y, p) else 1.0) + r.nextDouble(-1.0, 1.0) * noise * sqrt(3.0) + darkLevel(p.night, x, y)
             if (p.trail && abs(y / 2 - (0.6 * (x / 2) + 20)) < 1.2) v += 600
             if (p.hot && (x to y) in hotPixels) v += 8000
             v.roundToInt().coerceIn(0, 65535)
         }
+    }
+
+    /** Where frame point x, y would be without the lens's distortion. */
+    private fun lens(p: Pose, x: Double, y: Double): Pair<Double, Double> {
+        if (p.barrel == 0.0) return x to y
+        val dx = x - p.fw / 2.0; val dy = y - p.fh / 2.0
+        val f = 1 + p.barrel * (dx * dx + dy * dy)
+        return (p.fw / 2.0 + dx * f) to (p.fh / 2.0 + dy * f)
     }
 
     /** Light reaching raw pixel x, y: 1 in the centre, 0.6 in the corners, 0.75 under a dust mote. */
@@ -222,6 +232,43 @@ class StackerTest {
         assertTrue(worst(without) > 300, "the test should show walking noise without correction: ${worst(without)}")
         assertTrue(worst(with) < 60, "hot pixels gone: ${worst(with)}")
         assertTrue(log.any { "hot and" in it && "cold pixels fixed" in it }, "the log says what was fixed")
+    }
+
+    /**
+     * A wide field that drifts across the sensor over the night (an alt-az mount re-centring, or a
+     * long session with big dithers) while the lens's barrel distortion stays put: the same star sits
+     * in differently distorted parts of the lens from sub to sub, up to 2 px apart at the edges, and
+     * stacks into a smear. The distortion correction lines them up again.
+     */
+    @Test fun distortionCorrectionSharpensTheEdges() {
+        val k = 1.0e-6 // 2.6 px at the corners (half-size pixels)
+        val poses = List(14) { i -> val r = Random(700 + i); Pose(r.nextDouble(-20.0, 20.0), r.nextDouble(-15.0, 15.0), Math.toRadians(i * 1.2), hot = false, barrel = k) }
+        val wideSky = Sky(11, -40.0, -40.0, 260.0, 210.0, 420)
+        val frames = poses.mapIndexed { i, p -> val b = frame(wideSky, p, 800 + i); Stacker.Input("f$i") { it(b.inputStream()) } }
+        val opts = Stacker.Options(method = RejectMethod.WINSORIZED, resolution = Resolution.HALF, removeGradient = false)
+        fun edgeError(r: Stacker.Result): Double {
+            val ref = poses[r.reference.removePrefix("f").toInt()]
+            val g = r.channels[1]
+            var sum = 0.0; var n = 0
+            for (y in 0 until r.height) for (x in 0 until r.width) {
+                val v = g[y * r.width + x]
+                if (!v.isFinite()) continue
+                val fx = (x + r.originX) / r.scale; val fy = (y + r.originY) / r.scale
+                // The outer part of the reference frame, where distortion is largest.
+                if (hypot(fx - ref.fw / 2.0, fy - ref.fh / 2.0) < 70) continue
+                val (ux, uy) = lens(ref, fx, fy); val (sx, sy) = toSky(ref, ux, uy)
+                val d = v - (ref.bg + skyValue(wideSky, sx, sy))
+                sum += d * d; n++
+            }
+            return sqrt(sum / n)
+        }
+        val plain = Stacker(Files.createTempDirectory("dist0").toFile()).stack(frames, opts.copy(distortion = false))
+        val lines = ArrayList<String>()
+        val fixed = Stacker(Files.createTempDirectory("dist1").toFile()).stack(frames, opts, log = { lines += it })
+        println(lines.filter { "distortion" in it }.joinToString("\n"))
+        println("edge residual: %.1f without distortion correction, %.1f with".format(edgeError(plain), edgeError(fixed)))
+        assertTrue(lines.any { "Lens distortion corrected" in it }, "distortion found")
+        assertTrue(edgeError(fixed) < 0.6 * edgeError(plain), "edges sharper: ${edgeError(fixed)} vs ${edgeError(plain)}")
     }
 
     private fun mosaicPoses(): List<Pose> {

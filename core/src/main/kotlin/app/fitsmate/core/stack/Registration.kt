@@ -184,3 +184,118 @@ object Registration {
         return t1 to all.size
     }
 }
+
+/**
+ * Lens distortion between a sub and its reference, as Siril's polynomial registration: what a
+ * rotation, scale and shift leave over, a smooth polynomial shift of each frame pixel. Wide fields
+ * need it, above all on an alt-az mount, where the sky turns in the frame: a star near the edge then
+ * sits in a differently distorted part of the lens in each sub, and comes out doubled or smeared.
+ *
+ * [shift] gives the correction at a frame position (the sub's half-size star coordinates): add it
+ * to where the similarity transform puts a reference pixel to find it in the sub.
+ */
+class Distortion private constructor(
+    private val cx: Double, private val cy: Double, private val s: Double, private val degree: Int,
+    private val px: DoubleArray, private val py: DoubleArray,
+    /** Star residuals, in pixels, before and after the correction. */
+    val rmsBefore: Double, val rmsAfter: Double, val stars: Int,
+    /** Largest correction anywhere in the frame, in pixels. */
+    val largest: Double,
+) {
+    /** Adds the correction for frame position [x], [y] to [out] (x, y). */
+    fun apply(x: Double, y: Double, out: DoubleArray) {
+        val u = (x - cx) / s; val v = (y - cy) / s
+        var dx = 0.0; var dy = 0.0; var k = 0
+        var ui = 1.0
+        for (i in 0..degree) {
+            var vj = 1.0
+            for (j in 0..degree - i) { val t = ui * vj; dx += px[k] * t; dy += py[k] * t; k++; vj *= v }
+            ui *= u
+        }
+        out[0] = x + dx; out[1] = y + dy
+    }
+
+    companion object {
+        /** The fewest matched stars to fit a distortion on. */
+        const val MIN_STARS = 30
+
+        /**
+         * Fits the distortion left after [t] maps [ref] stars onto [frame] stars ([w]×[h] frame).
+         * Null when there are too few stars, or the correction doesn't clearly help: the frames
+         * then just use [t].
+         */
+        fun fit(ref: List<Star>, frame: List<Star>, t: Transform, w: Int, h: Int, tolerancePx: Double = 3.0): Distortion? {
+            val pairs = ref.mapNotNull { a ->
+                val px = t.x(a.x, a.y); val py = t.y(a.x, a.y)
+                val b = frame.minByOrNull { hypot(it.x - px, it.y - py) } ?: return@mapNotNull null
+                if (hypot(b.x - px, b.y - py) < tolerancePx) Triple(px, py, b) else null
+            }
+            if (pairs.size < MIN_STARS) return null
+            val before = sqrt(pairs.sumOf { (x, y, b) -> (b.x - x) * (b.x - x) + (b.y - y) * (b.y - y) } / pairs.size)
+            // Below a tenth of a pixel there is nothing worth correcting.
+            if (before < 0.1) return null
+            val cx = w / 2.0; val cy = h / 2.0; val s = maxOf(w, h) / 2.0
+            // Degree 3 where there are stars enough, else 2.
+            for (degree in (if (pairs.size >= 60) listOf(3, 2) else listOf(2))) {
+                var use = pairs
+                var model: Distortion? = null
+                repeat(2) {
+                    val m = fitWith(use, cx, cy, s, degree, before) ?: return@repeat
+                    model = m
+                    // Drop mismatched stars (beyond 3× the fit's spread) and fit again.
+                    val res = use.map { (x, y, b) -> val o = DoubleArray(2); m.apply(x, y, o); hypot(b.x - o[0], b.y - o[1]) }
+                    val cut = maxOf(3 * m.rmsAfter, 0.3)
+                    val kept = use.filterIndexed { i, _ -> res[i] <= cut }
+                    if (kept.size == use.size || kept.size < MIN_STARS) return@repeat
+                    use = kept
+                }
+                val m = model ?: continue
+                // Worth it, and tame: a clear gain, and no wild swings at the frame's edges, where
+                // a polynomial can run away from the stars that hold it.
+                if (m.rmsAfter < 0.75 * before && m.largest < 6.0) return m
+            }
+            return null
+        }
+
+        private fun fitWith(pairs: List<Triple<Double, Double, Star>>, cx: Double, cy: Double, s: Double, degree: Int, before: Double): Distortion? {
+            val m = (degree + 1) * (degree + 2) / 2
+            if (pairs.size < 2 * m) return null
+            val ax = Array(m) { DoubleArray(m + 1) }; val ay = Array(m) { DoubleArray(m + 1) }
+            val row = DoubleArray(m)
+            for ((x, y, b) in pairs) {
+                val u = (x - cx) / s; val v = (y - cy) / s
+                var k = 0; var ui = 1.0
+                for (i in 0..degree) { var vj = 1.0; for (j in 0..degree - i) { row[k++] = ui * vj; vj *= v }; ui *= u }
+                for (r in 0 until m) {
+                    for (c in 0 until m) { ax[r][c] += row[r] * row[c]; ay[r][c] += row[r] * row[c] }
+                    ax[r][m] += row[r] * (b.x - x); ay[r][m] += row[r] * (b.y - y)
+                }
+            }
+            val px = solve(ax, m) ?: return null
+            val py = solve(ay, m) ?: return null
+            val probe = Distortion(cx, cy, s, degree, px, py, before, 0.0, pairs.size, 0.0)
+            val o = DoubleArray(2)
+            val after = sqrt(pairs.sumOf { (x, y, b) -> probe.apply(x, y, o); (b.x - o[0]) * (b.x - o[0]) + (b.y - o[1]) * (b.y - o[1]) } / pairs.size)
+            var largest = 0.0
+            for (gy in 0..10) for (gx in 0..10) {
+                val x = gx / 10.0 * 2 * cx; val y = gy / 10.0 * 2 * cy
+                probe.apply(x, y, o)
+                largest = maxOf(largest, hypot(o[0] - x, o[1] - y))
+            }
+            return Distortion(cx, cy, s, degree, px, py, before, after, pairs.size, largest)
+        }
+
+        private fun solve(a: Array<DoubleArray>, m: Int): DoubleArray? {
+            for (col in 0 until m) {
+                val piv = (col until m).maxBy { abs(a[it][col]) }
+                if (abs(a[piv][col]) < 1e-12) return null
+                val t = a[col]; a[col] = a[piv]; a[piv] = t
+                for (r in 0 until m) if (r != col) {
+                    val f = a[r][col] / a[col][col]
+                    if (f != 0.0) for (c in col..m) a[r][c] -= f * a[col][c]
+                }
+            }
+            return DoubleArray(m) { a[it][m] / a[it][it] }
+        }
+    }
+}
