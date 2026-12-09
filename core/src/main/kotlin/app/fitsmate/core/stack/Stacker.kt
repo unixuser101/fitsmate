@@ -73,6 +73,8 @@ class Stacker(private val workDir: File) {
         val removeGradient: Boolean = true,
         /** Give a plate-solved colour stack its stars' true colours, from the catalogue's B-V (photometric colour calibration). */
         val colourCalibrate: Boolean = true,
+        /** Correct lens distortion between subs (wide fields, field rotation), where enough stars are matched. */
+        val distortion: Boolean = true,
         /** Fix lone hot and cold pixels in each sub (cosmetic correction), which a dark would otherwise have to take out. */
         val cosmetic: Boolean = true,
         /** Most disk space the aligned subs may take in [workDir] at full resolution before AUTO drops to half; null: half the free space, up to 50 GB. */
@@ -268,7 +270,25 @@ class Stacker(private val workDir: File) {
     private fun toRaw(p: Prepared): Transform =
         if (p.dw == p.w && p.dh == p.h) Transform.IDENTITY else Transform(p.dw.toDouble() / p.w, 0.0, 0.0, p.dh.toDouble() / p.h, 0.5, 0.5)
 
-    private class Drizzle(val raw: Spill, val w: Int, val h: Int, val toRaw: Transform, val cfa: IntArray?)
+    /**
+     * From canvas pixels to a sub's pixels: [pre] to the sub's half-size star coordinates, its lens
+     * [distortion] correction there (if any), then [post] to the stored data (the raw mosaic).
+     */
+    class Mapping(val pre: Transform, val distortion: Distortion? = null, val post: Transform = Transform.IDENTITY) {
+        val isIdentity: Boolean get() = distortion == null && pre == Transform.IDENTITY && post == Transform.IDENTITY
+        /** How far the distortion can move a point, in [post]'s pixels. */
+        val slack: Double get() = (distortion?.largest ?: 0.0) * post.scale + 1
+        fun map(x: Double, y: Double, out: DoubleArray) {
+            val px = pre.x(x, y); val py = pre.y(x, y)
+            if (distortion != null) distortion.apply(px, py, out) else { out[0] = px; out[1] = py }
+            val u = out[0]; val v = out[1]
+            out[0] = post.x(u, v); out[1] = post.y(u, v)
+        }
+        /** Where the map sends [x], [y] without the distortion. */
+        fun affineY(x: Double, y: Double): Double = pre.then(post).y(x, y)
+    }
+
+    private class Drizzle(val raw: Spill, val w: Int, val h: Int, val toRaw: Mapping, val cfa: IntArray?)
 
     private class Group(val ref: Prepared) {
         val members = ArrayList<Pair<Prepared, Transform>>()
@@ -355,7 +375,7 @@ class Stacker(private val workDir: File) {
                 val hotFixed = fixed.sumOf { it.hot }; val coldFixed = fixed.sumOf { it.cold }
                 val (fw, fh, planes) = debayer(im)
                 val lum = planes[if (planes.size == 3) 1 else 0]
-                val stars = FrameAnalyzer().findStars(lum, fw, fh, im.saturation, max = 80)
+                val stars = FrameAnalyzer().findStars(lum, fw, fh, im.saturation, max = 150)
                 if (stars.size < 4) return@parallelMap Calibrated(null, planes.size, "${f.name} (too few stars)", "${f.name}: left out, only ${stars.size} stars found")
                 if (onPreview != null) {
                     val now = System.currentTimeMillis()
@@ -396,6 +416,7 @@ class Stacker(private val workDir: File) {
         // reference is a good one. A mosaic panel, another night's framing or another telescope
         // makes a new group.
         val groups = ArrayList<Group>()
+        val distortions = java.util.IdentityHashMap<Prepared, Distortion>()
         prepared.sortedWith(compareBy<Prepared> { -it.stars.size }.thenBy { it.noise }).forEachIndexed { i, p ->
             checkCancel()
             onProgress(Progress("Matching stars", i, prepared.size, item = p.name))
@@ -403,13 +424,22 @@ class Stacker(private val workDir: File) {
             for (g in groups.sortedByDescending { it.members.size }) {
                 if (g.ref.w != p.w || g.ref.h != p.h) continue
                 val t = if (g.ref === p) Transform.IDENTITY to p.stars.size else Registration.align(g.ref.stars, p.stars)
-                if (t != null && t.second >= 6) { g.members += p to t.first; joined = true; break }
+                if (t != null && t.second >= 6) {
+                    g.members += p to t.first; joined = true
+                    if (options.distortion && g.ref !== p) Distortion.fit(g.ref.stars, p.stars, t.first, p.w, p.h)?.let { synchronized(distortions) { distortions[p] = it } }
+                    break
+                }
             }
             if (!joined) groups += Group(p).also { it.members += p to Transform.IDENTITY }
         }
         // Link groups through their overlaps (more stars, since only part of the field may be
         // shared), keeping the strongest links: a maximum spanning tree on matched stars. Any
         // pixel scale and a flipped sensor are allowed, so other telescopes join too.
+        if (distortions.isNotEmpty()) {
+            val d = distortions.values
+            log("Lens distortion corrected in ${d.size} of ${prepared.size} subs: star misfit %.2f → %.2f px (half-size pixels), up to %.1f px at the edges.".format(
+                d.map { it.rmsBefore }.average(), d.map { it.rmsAfter }.average(), d.maxOf { it.largest }))
+        }
         log("Matched stars: ${groups.size} group(s) of subs that share a field" + (if (groups.size > 1) ", sizes " + groups.map { it.members.size }.sortedDescending().take(20).joinToString(", ") else "") + ".")
         val main = groups.maxBy { it.members.size }
         val linkable = groups.filter { it === main || it.members.size >= 2 || groups.size <= 20 }
@@ -518,15 +548,16 @@ class Stacker(private val workDir: File) {
             val bx1 = (kotlin.math.ceil(fp[2]).toInt() - ox).coerceAtMost(cw - 1); val by1 = (kotlin.math.ceil(fp[3]).toInt() - oy).coerceAtMost(chh - 1)
             val bw = bx1 - bx0 + 1; val bh = by1 - by0 + 1
             val raw = p.spill.read()
+            val dist = distortions[p]
             val half = if (p.bayer != null) debayerRaw(raw[0], p.dw, p.dh, p.bayer) else raw
             // The planes brightness is matched on, and on what grid: the canvas, or half-size for drizzle.
             val mx0 = bx0 / lf; val my0 = by0 / lf; val mw = minOf(lw - mx0, (bw + lf - 1) / lf + 1); val mh = minOf(lh - my0, (bh + lf - 1) / lf + 1)
             val warped: List<FloatArray> = when {
-                drizzle -> { val tl = Transform.scaling(lf.toDouble()).then(t); half.map { warp(it, p.w, p.h, tl, mx0 + ox / lf, my0 + oy / lf, mw, mh) } }
-                resolution == Resolution.HALF || p.bayer == null && p.dw == p.w -> half.map { warp(it, p.w, p.h, t, bx0 + ox, by0 + oy, bw, bh) }
+                drizzle -> { val tl = Mapping(Transform.scaling(lf.toDouble()).then(t), dist); half.map { warp(it, p.w, p.h, tl, mx0 + ox / lf, my0 + oy / lf, mw, mh) } }
+                resolution == Resolution.HALF || p.bayer == null && p.dw == p.w -> half.map { warp(it, p.w, p.h, Mapping(t, dist), bx0 + ox, by0 + oy, bw, bh) }
                 else -> {
                     val full = if (p.bayer != null) debayerFull(raw[0], p.dw, p.dh, p.bayer) else raw
-                    val td = t.then(toRaw(p))
+                    val td = Mapping(t, dist, toRaw(p))
                     full.map { warp(it, p.dw, p.dh, td, bx0 + ox, by0 + oy, bw, bh) }
                 }
             }
@@ -558,7 +589,7 @@ class Stacker(private val workDir: File) {
             if (drizzle) {
                 // The raw sub stays where it is; the combine samples it.
                 val cfa = p.bayer?.let { b -> IntArray(4) { k -> when (b[k]) { 'R' -> 0; 'G' -> 1; else -> 2 } } }
-                val fromCanvas = Transform(1.0, 0.0, 0.0, 1.0, ox.toDouble(), oy.toDouble()).then(t).then(toRaw(p))
+                val fromCanvas = Mapping(Transform(1.0, 0.0, 0.0, 1.0, ox.toDouble(), oy.toDouble()).then(t), dist, toRaw(p))
                 return Aligned(Placed(p.spill, bx0, by0, bw, bh, Drizzle(p.spill, p.dw, p.dh, fromCanvas, cfa)), nm)
             }
             p.spill.release()
@@ -961,9 +992,12 @@ class Stacker(private val workDir: File) {
      */
     private fun drizzleRows(dz: Drizzle, pl: Placed, c: Int, nm: DoubleArray, cw: Int, y0: Int, a: Int, b: Int, n: Int, i: Int, buf: FloatArray) {
         val t = dz.toRaw
-        // The raw rows these canvas rows can reach (an affine map: its extremes are at the corners).
-        val ys = listOf(t.y(pl.x0.toDouble(), a.toDouble()), t.y((pl.x0 + pl.w).toDouble(), a.toDouble()), t.y(pl.x0.toDouble(), b.toDouble()), t.y((pl.x0 + pl.w).toDouble(), b.toDouble()))
-        val r0 = (floor(ys.min()).toInt() - 1).coerceIn(0, dz.h - 1); val r1 = (kotlin.math.ceil(ys.max()).toInt() + 1).coerceIn(0, dz.h - 1)
+        // The raw rows these canvas rows can reach (an affine map: its extremes are at the corners;
+        // a distortion correction can move them a little further).
+        val ys = listOf(pl.x0 to a, pl.x0 + pl.w to a, pl.x0 to b, pl.x0 + pl.w to b).map { (x, y) -> t.affineY(x.toDouble(), y.toDouble()) }
+        val slack = t.slack
+        val r0 = (floor(ys.min() - slack).toInt() - 1).coerceIn(0, dz.h - 1); val r1 = (kotlin.math.ceil(ys.max() + slack).toInt() + 1).coerceIn(0, dz.h - 1)
+        val q = DoubleArray(2)
         if (r1 < r0) return
         val rows = dz.raw.range(0, r0 * dz.w, (r1 - r0 + 1) * dz.w)
         val k = nm[0]; val add = nm[1]
@@ -971,8 +1005,8 @@ class Stacker(private val workDir: File) {
         for (y in a until b) {
             val dst = (y - y0) * cw
             for (x in pl.x0 until pl.x0 + pl.w) {
-                val sx = t.x(x.toDouble(), y.toDouble()); val sy = t.y(x.toDouble(), y.toDouble())
-                val ix = kotlin.math.round(sx).toInt(); val iy = kotlin.math.round(sy).toInt()
+                t.map(x.toDouble(), y.toDouble(), q)
+                val ix = kotlin.math.round(q[0]).toInt(); val iy = kotlin.math.round(q[1]).toInt()
                 if (ix < 0 || iy < r0 || ix >= dz.w || iy > r1) continue
                 if (cfa != null && cfa[(iy and 1) * 2 + (ix and 1)] != c) continue
                 val v = rows.get((iy - r0) * dz.w + ix)
@@ -1095,12 +1129,17 @@ class Stacker(private val workDir: File) {
         }
 
         /** Bilinear resample of [src] onto the reference grid; outside pixels become NaN. */
-        fun warp(src: FloatArray, w: Int, h: Int, t: Transform, ox: Int = 0, oy: Int = 0, ow: Int = w, oh: Int = h): FloatArray {
-            if (t == Transform.IDENTITY && ox == 0 && oy == 0 && ow == w && oh == h) return src.copyOf()
+        fun warp(src: FloatArray, w: Int, h: Int, t: Transform, ox: Int = 0, oy: Int = 0, ow: Int = w, oh: Int = h): FloatArray =
+            warp(src, w, h, Mapping(t), ox, oy, ow, oh)
+
+        fun warp(src: FloatArray, w: Int, h: Int, t: Mapping, ox: Int = 0, oy: Int = 0, ow: Int = w, oh: Int = h): FloatArray {
+            if (t.isIdentity && ox == 0 && oy == 0 && ow == w && oh == h) return src.copyOf()
             val out = FloatArray(ow * oh)
+            val q = DoubleArray(2)
             for (y in 0 until oh) for (x in 0 until ow) {
                 val rx = (x + ox).toDouble(); val ry = (y + oy).toDouble()
-                val sx = t.x(rx, ry); val sy = t.y(rx, ry)
+                t.map(rx, ry, q)
+                val sx = q[0]; val sy = q[1]
                 val x0 = floor(sx).toInt(); val y0 = floor(sy).toInt()
                 if (x0 < 0 || y0 < 0 || x0 >= w - 1 || y0 >= h - 1) { out[y * ow + x] = Float.NaN; continue }
                 val fx = (sx - x0).toFloat(); val fy = (sy - y0).toFloat()
