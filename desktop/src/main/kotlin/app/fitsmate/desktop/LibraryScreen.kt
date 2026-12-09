@@ -1023,7 +1023,7 @@ private fun StepCard(state: AppState, f: File, steps: List<SasProWorkflows.Shot>
                      setStatus: (String) -> Unit, onSaved: (File) -> Unit, go: (Int?) -> Unit) {
     val st = steps[i]
     val before = steps.take(i).lastOrNull { it.picture != null }
-    var compare by remember { mutableStateOf(true) }
+    var showBefore by remember(st) { mutableStateOf(false) }
     var more by remember(st) { mutableStateOf(false) }
     val sliders = st.sliders
     val values = remember(st) { androidx.compose.runtime.mutableStateMapOf<String, Double>().apply { sliders.forEach { put(it.key, it.value) } } }
@@ -1037,14 +1037,15 @@ private fun StepCard(state: AppState, f: File, steps: List<SasProWorkflows.Shot>
                 Text("Step $i of ${steps.size - 1}: ${st.label}", color = Color.White, fontWeight = FontWeight.SemiBold)
                 Text(stepWho(st.kind) + (st.note?.let { " · $it" } ?: ""), color = Color(0xFFCCD3DD), style = MaterialTheme.typography.bodySmall)
             }
-            if (before != null && st.picture != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(compare, { compare = it }); Text("Compare with the step before", color = Color.White, style = MaterialTheme.typography.bodySmall)
+            // One picture, the result; Before flips to the step before so the two can be compared in place.
+            if (before != null && st.picture != null) androidx.compose.material3.FilledTonalButton(onClick = { showBefore = !showBefore }) {
+                Text(if (showBefore) "◉ Before: showing ${before.label}" else "◎ Before")
             }
             Button(onClick = { go(i + 1) }, enabled = i < steps.size - 1) { Text("Next ▶") }
         }
         // The picture: as big as the window allows.
         Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((shot, caption) in listOfNotNull(before?.takeIf { compare }?.let { it to "Before: ${it.label}" }, st to (if (compare) "After: ${st.label}" else null))) {
+            for ((shot, caption) in listOf((if (showBefore && before != null) before to "Before (${before.label})" else st to "After")) ) {
                 val p = shot.picture
                 val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p?.path, p?.lastModified()) { value = p?.let { state.fileImage(it, 2000) } }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -1082,7 +1083,7 @@ private fun StepCard(state: AppState, f: File, steps: List<SasProWorkflows.Shot>
         if (extra.isNotEmpty()) TextButton(onClick = { more = !more }) {
             Text(if (more) "Hide the fine-tuning settings" else "More settings (${extra.size} fine-tuning ones, usually left alone)", color = Color(0xFFFFD54F))
         }
-        if (sliders.isNotEmpty() && meta != null) Text("Move a slider, then press ▶ Re-run from here: FitsMate redoes this step and the ones after it, and the new result shows here with the step before beside it to compare.",
+        if (sliders.isNotEmpty() && meta != null) Text("Move a slider, then press ▶ Re-run from here: FitsMate redoes this step and the ones after it, and the new result shows here. Press Before to flip to the step before and compare.",
             color = Color(0xFFCCD3DD), style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)) {
