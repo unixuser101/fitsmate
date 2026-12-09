@@ -5,6 +5,18 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Gradient removal (Windows and Android)
+
+- **Gradients are taken out of every stack**: light pollution, moonlight and leftover vignetting, as
+  Siril's background extraction does. The sky is sampled in a grid with the stars clipped away, a
+  smooth surface is fitted to it, and any box that stands above the surface (a galaxy or nebula) is
+  left out and the surface fitted again. The surface is then subtracted. The data stays linear and the
+  object keeps its light: a test galaxy covering a fifth of the frame kept 99.6% of it.
+- **The sky comes out neutral grey**: every colour's sky is put on the same level, so a light-polluted
+  orange or a moonlit blue cast goes too.
+- On by default; untick **Remove gradients** on the Stack screen (or on the phone) to keep the stack as
+  it came out. Comet stacks are left as they are. The log says how much the sky varied before.
+
 ## Hot pixel removal (Windows and Android)
 
 - **Hot and dead pixels are fixed in every sub** before stacking, without needing darks (cosmetic

@@ -124,6 +124,8 @@ data class UiState(
     val stack: StackState = StackState(),
     val stackMethod: app.fitsmate.core.stack.RejectMethod = app.fitsmate.core.stack.RejectMethod.AUTO,
     val stackResolution: app.fitsmate.core.stack.Resolution = app.fitsmate.core.stack.Resolution.AUTO,
+    /** Take gradients (light pollution, moon, vignetting) out of each new stack. */
+    val removeGradient: Boolean = true,
     /** Other sessions (nights) of the same target to stack together with the open one. */
     val stackExtra: Set<String> = emptySet(),
     /** Phone or USB folders added to the stack, e.g. another telescope's frames. */
@@ -148,7 +150,8 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         badFrames = prefs.getStringSet("badFrames", emptySet())!!.toSet(),
         serverAddress = prefs.getString("serverAddress", "") ?: "", serverKey = prefs.getString("serverKey", "") ?: "",
         // "app" is the Application here, so the package is reached through an import.
-        stackResolution = runCatching { StackResolution.valueOf(prefs.getString("resolution", "AUTO") ?: "AUTO") }.getOrDefault(StackResolution.AUTO)))
+        stackResolution = runCatching { StackResolution.valueOf(prefs.getString("resolution", "AUTO") ?: "AUTO") }.getOrDefault(StackResolution.AUTO),
+        removeGradient = prefs.getBoolean("removeGradient", true)))
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var copyJob: Job? = null
 
@@ -308,6 +311,10 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("resolution", r.name).apply()
         _state.update { it.copy(stackResolution = r) }
     }
+    fun setRemoveGradient(on: Boolean) {
+        prefs.edit().putBoolean("removeGradient", on).apply()
+        _state.update { it.copy(removeGradient = on) }
+    }
 
     /** Frames that go into a stack: every light frame not marked bad. */
     fun stackFrames(session: Session) = session.lightFrames.filter { it.path !in _state.value.badFrames }.sortedBy { it.name }
@@ -398,6 +405,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         val sessions = stackSessions(session)
         val method = _state.value.stackMethod
         val resolution = _state.value.stackResolution
+        val removeGradient = _state.value.removeGradient
         stackCancelled = false
         stackJob = viewModelScope.launch {
             _state.update { it.copy(stack = StackState(running = true, frames = stackFrameCount(session), nights = sessions.size + it.stackFolders.sumOf { f -> f.sessions })) }
@@ -423,7 +431,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
                     val work = File(getApplication<Application>().cacheDir, "stackwork")
                     app.fitsmate.core.stack.Stacker(work).stack(
                         inputs,
-                        app.fitsmate.core.stack.Stacker.Options(method, comet = comet, resolution = resolution),
+                        app.fitsmate.core.stack.Stacker.Options(method, comet = comet, resolution = resolution, removeGradient = removeGradient),
                         onProgress = { p -> _state.update { it.copy(stack = it.stack.copy(progress = p)) } },
                         isCancelled = { stackCancelled },
                         onPreview = { lp ->

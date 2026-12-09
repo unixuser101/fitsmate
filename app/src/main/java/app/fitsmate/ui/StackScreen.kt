@@ -128,6 +128,10 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                     app.fitsmate.core.stack.Resolution.FULL -> "Every sensor pixel, interpolated as Siril and DeepSkyStacker do. Sharper stars; slower."
                     app.fitsmate.core.stack.Resolution.DRIZZLE -> "Bayer drizzle at twice the sensor's size: the sharpest, for 50+ subs that moved a little between them. Noisier with few subs."
                 }, style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = state.removeGradient, onCheckedChange = { vm.setRemoveGradient(it) }, enabled = !st.running)
+                    Text("Remove gradients (light pollution, moon, vignetting) and make the sky neutral grey", style = MaterialTheme.typography.bodySmall)
+                }
                 if (st.running) {
                     val p = st.progress
                     Text((if (st.nights > 1) "${st.nights} nights, ${st.frames} frames. " else "") + (p?.toString() ?: "Starting…"))
