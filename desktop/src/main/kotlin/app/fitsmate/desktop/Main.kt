@@ -232,6 +232,7 @@ fun App(state: AppState) {
     ArchiveCheckDialog(state)
     BadSubsDialog(state)
     NewSectionDialog(state)
+    RenameDialog(state)
     state.error?.let { e ->
         AlertDialog(onDismissRequest = { state.error = null }, confirmButton = { TextButton(onClick = { state.error = null }) { Text("OK") } }, title = { Text("Something went wrong") }, text = { Text(e) })
     }

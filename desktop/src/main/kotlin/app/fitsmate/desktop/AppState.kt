@@ -1703,6 +1703,82 @@ class AppState {
 
     fun removeSection(sec: String) { reloadSections(); saveSections(librarySections.remove(sec)) }
 
+    // ---- Renaming an object (its folders), with a name suggested from its subs' FITS headers ----
+
+    var renaming by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
+    var renameGuess by mutableStateOf<app.fitsmate.core.ObjectIdentify.Guess?>(null)
+    var renameLooking by mutableStateOf(false)
+
+    fun startRename(t: app.fitsmate.core.LibraryTree.Target) {
+        renaming = t; renameGuess = null; renameLooking = true
+        scope.launch { renameGuess = identifyObject(t); renameLooking = false }
+    }
+
+    /** What the object's subs say they are: the OBJECT card, or the catalogue object where they point. */
+    suspend fun identifyObject(t: app.fitsmate.core.LibraryTree.Target): app.fitsmate.core.ObjectIdentify.Guess? {
+        val c = client as? FileScopeClient ?: return null
+        val subs = t.scopes.flatMap { s -> s.nights.flatMap { n -> n.sets.flatMap { it.lightFrames } } }
+        val pick = if (subs.size <= 6) subs else (0 until 6).map { subs[it * (subs.size - 1) / 5] }
+        val headers = io { pick.mapNotNull { e -> runCatching { c.fileOf(e.path).inputStream().buffered().use { Fits.readHeader(it) } }.getOrNull() } }
+        return app.fitsmate.core.ObjectIdentify.fromHeaders(headers)
+    }
+
+    /** The object's top folders in the archive (its own and its mosaic's), from where its subs, stacks and pictures are. */
+    private fun objectFolders(t: app.fitsmate.core.LibraryTree.Target, root: File): List<File> {
+        val c = client as? FileScopeClient
+        val fromSubs = t.scopes.flatMap { s -> s.nights.flatMap { n -> n.sets.map { it.path } } }
+            .mapNotNull { p -> c?.fileOf(p) }
+        val fromFiles = t.stacks.map { it.file } + t.finals
+        val rootPath = root.canonicalFile
+        return (fromSubs + fromFiles).mapNotNull { f ->
+            var x: File? = f.canonicalFile
+            while (x != null && x.parentFile?.canonicalFile != rootPath) x = x.parentFile
+            x?.takeIf { it.isDirectory }
+        }.distinctBy { it.path.lowercase() }
+    }
+
+    private val badName = Regex("""[\\/:*?"<>|]""")
+
+    /** Renames the object: its folders are renamed (or merged into an existing folder of that name), then the Library reloads. */
+    fun renameObject(t: app.fitsmate.core.LibraryTree.Target, newName: String) {
+        val name = newName.trim()
+        val root = libraryRoot ?: archiveSource ?: run { error = "Open your Library first."; return }
+        if (name.isEmpty() || badName.containsMatchIn(name) || name.endsWith(".")) { error = "A folder name can't be empty or contain \\ / : * ? \" < > |."; return }
+        if (stack.running || batchRunning) { error = "Wait for the stack to finish before renaming."; return }
+        renaming = null
+        task {
+            val folders = objectFolders(t, root)
+            if (folders.isEmpty()) throw java.io.IOException("Could not find ${t.name}'s folder in ${root.path}.")
+            val mosaic = Regex("""^mosaic[ _-]+|[ _-]+mosaic$""", RegexOption.IGNORE_CASE)
+            var skipped = 0
+            io {
+                for (f in folders) {
+                    val target = File(root, if (mosaic.containsMatchIn(f.name)) "Mosaic_$name" else name)
+                    if (f.canonicalPath == target.canonicalPath) continue
+                    skipped += moveInto(f, target)
+                }
+            }
+            val old = librarySections.moved.entries.firstOrNull { it.key.equals(t.name.trim().uppercase().replace(Regex("\\s+"), " ")) }?.value
+            if (old != null) { saveSections(librarySections.move(t.name, app.fitsmate.core.LibrarySections.catalogue(t.name)).move(name, old)) }
+            if (skipped > 0) notice = "Renamed ${t.name} to $name. $skipped file(s) were already in $name with the same name and were left where they were."
+            openLibraryAt(root)
+        }
+    }
+
+    /** Moves [src] to [dst], merging into folders that already exist. Returns how many files were left because [dst] already had them. */
+    private fun moveInto(src: File, dst: File): Int {
+        if (!dst.exists()) {
+            dst.parentFile?.mkdirs()
+            java.nio.file.Files.move(src.toPath(), dst.toPath())
+            return 0
+        }
+        if (!src.isDirectory || !dst.isDirectory) return 1
+        var left = 0
+        for (c in src.listFiles().orEmpty()) left += moveInto(c, File(dst, c.name))
+        if (src.list().isNullOrEmpty()) src.delete()
+        return left
+    }
+
     var showingFinals by mutableStateOf<app.fitsmate.core.LibraryTree.Target?>(null)
     /** The picture the Final pictures window opens on (from the Pictures gallery). */
     var showingFinal by mutableStateOf<File?>(null)

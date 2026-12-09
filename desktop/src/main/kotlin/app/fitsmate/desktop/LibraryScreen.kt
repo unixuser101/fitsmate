@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Card
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -199,6 +200,50 @@ fun SectionHeader(state: AppState, sec: String, members: List<LibraryTree.Target
             Text("${members.size} object${if (members.size == 1) "" else "s"} · ${members.sumOf { it.subs }} subs" + (if (picked > 0) " · $picked ticked" else ""), style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+private val VAGUE_NAME = Regex("""^(unknown|object|target|untitled|new target|lights?|no name|\?+|\d+)$""", RegexOption.IGNORE_CASE)
+fun looksUnnamed(name: String) = VAGUE_NAME.matches(name.trim())
+
+/** Renaming an object's folders, with a guess at what it is from its subs' FITS headers. */
+@Composable
+fun RenameDialog(state: AppState) {
+    val t = state.renaming ?: return
+    var name by remember(t.name) { mutableStateOf(if (looksUnnamed(t.name)) "" else t.name) }
+    val guess = state.renameGuess
+    androidx.compose.runtime.LaunchedEffect(guess) { if (guess?.name != null && name.isBlank()) name = guess.name!! }
+    AlertDialog(onDismissRequest = { state.renaming = null },
+        title = { Text("Rename ${t.name}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.width(480.dp)) {
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
+                    Column(Modifier.padding(10.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Guess from the FITS files", style = MaterialTheme.typography.titleSmall)
+                        when {
+                            state.renameLooking -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp)); Text("Reading the subs' headers…", style = MaterialTheme.typography.bodySmall)
+                            }
+                            guess == null -> Text("The subs' headers don't say what they are (no OBJECT and no RA/Dec).", style = MaterialTheme.typography.bodySmall)
+                            else -> {
+                                Text(guess.why, style = MaterialTheme.typography.bodySmall)
+                                guess.name?.let { g ->
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("Best guess: " + g + (app.fitsmate.core.PictureInfo.commonName(g)?.let { " · $it" } ?: ""), fontWeight = FontWeight.SemiBold)
+                                        TextButton(onClick = { name = g }) { Text("Use it") }
+                                    }
+                                }
+                            }
+                        }
+                        if (!state.renameLooking) TextButton(onClick = { state.startRename(t) }) { Text("Guess again") }
+                    }
+                }
+                OutlinedTextField(name, { name = it }, label = { Text("New name, e.g. M 31") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Renames the object's folder in the archive (and its mosaic folder). If a folder with that name exists, its subs are merged into it.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { Button(onClick = { state.renameObject(t, name) }, enabled = name.isNotBlank() && name.trim() != t.name) { Text("Rename") } },
+        dismissButton = { TextButton(onClick = { state.renaming = null }) { Text("Cancel") } })
 }
 
 /** Typing a name for a new section, then moving the object (if one was right-clicked) into it. */
@@ -626,7 +671,8 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
         // Every section, the catalogues' and your own, as one list to pick from.
         (listOf(home) + app.fitsmate.core.LibrarySections.CATALOGUES + state.librarySections.sections).distinct().filter { it != here }.map { sec ->
             androidx.compose.foundation.ContextMenuItem(if (sec == home) "Move back to $sec" else "Move to $sec") { state.moveToSection(t.name, sec) }
-        } + androidx.compose.foundation.ContextMenuItem("Move to a new section…") { state.askNewSection = t.name }
+        } + androidx.compose.foundation.ContextMenuItem("Move to a new section…") { state.askNewSection = t.name } +
+            androidx.compose.foundation.ContextMenuItem("Rename… (with a guess from its FITS files)") { state.startRename(t) }
     }) {
     Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Row(Modifier.fillMaxWidth().clickable { state.libraryOpen = if (open) state.libraryOpen - t.name else state.libraryOpen + t.name }.padding(8.dp),
@@ -669,6 +715,9 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                     TextButton(onClick = { state.showingStacks = t }) { Text("Stacked ($nStacks)") }
                     TextButton(onClick = { state.showingFinals = t }, enabled = t.finals.isNotEmpty()) { Text("Final (${t.finals.size})") }
                     TextButton(onClick = { state.checkBadSubs(t) }, enabled = t.subs > 0 && state.isLocal && state.badSubs == null && !state.batchRunning) { Text("Bad subs…") }
+                    TextButton(onClick = { state.startRename(t) }, enabled = state.isLocal && !state.batchRunning) {
+                        Text(if (looksUnnamed(t.name)) "What is this? Guess from FITS…" else "Rename…")
+                    }
                 }
             }
         }
