@@ -2561,6 +2561,7 @@ class AppState {
                 val base = stack.name.substringBeforeLast('.') + "_SASpro_" + wf.name.replace(Regex("[^A-Za-z0-9]+"), "")
                 val out = File(dir, freeName(dir, "$base.fits"))
                 val log = StringBuilder("SASpro workflow: ${wf.name} (from SASpro's ${wf.basedOn})\nStack: ${stack.path}\nFitsMate build ${BuildInfo.BUILD}\n\n${wf.settings()}\nRun\n")
+                sasProWorking = "${wf.name}: starting (${stack.name})"   // shows the progress bar and clock at once, even when every step is kept
                 val report = io {
                     SasProWorkflows.run(sas, wf, stack, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
                         count = sasProCount, progress = { step -> sasProWorking = "${wf.name}: $step (${stack.name})"; status("SASpro: $step") }, rc = rcAstro,
@@ -2648,6 +2649,7 @@ class AppState {
                 val isLook = SasProWorkflows.adjustments.any { it.id == base.id }
                 val log = StringBuilder("SASpro ${if (isLook) "look" else "workflow"}: ${wf.name} (from ${wf.basedOn})\nFrom: ${meta.input.path}\nFitsMate build ${BuildInfo.BUILD}\n" +
                     "Re-run after changing $step\n\n${wf.settings()}\nRun\n")
+                sasProWorking = "${wf.name}: re-running from $step (${out.name})"   // shows the progress bar and clock at once, even when every step is kept
                 val report = io {
                     SasProWorkflows.run(sas, wf, meta.input, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
                         count = sasProCount, progress = { st -> sasProWorking = "${wf.name}: $st (${out.name})" }, rc = rcAstro, stepsDir = SasProWorkflows.stepsFolder(out),
@@ -2690,6 +2692,7 @@ class AppState {
                 val dir = src.absoluteFile.parentFile
                 val out = File(dir, freeName(dir, src.name.substringBeforeLast('.') + "_" + adj.id + ".fits"))
                 val log = StringBuilder("SASpro look: ${adj.name} (${adj.basedOn})\nPicture: ${src.path}\nFitsMate build ${BuildInfo.BUILD}\n\n${adj.settings()}\nRun\n")
+                sasProWorking = "${adj.name}: starting (${f.name})"   // shows the progress bar and clock at once, even when every step is kept
                 val report = io {
                     SasProWorkflows.run(sas, adj, src, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
                         count = sasProCount, progress = { step -> sasProWorking = "${adj.name}: $step (${f.name})" }, stepsDir = SasProWorkflows.stepsFolder(out),
