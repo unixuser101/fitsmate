@@ -52,6 +52,9 @@
   .vbtn { background:#1d2330; color:#e6e8ee; border:1px solid #3a4252; border-radius:8px; padding:8px 12px; font-size:14px; text-decoration:none; }
   .vcard { background:#141922; color:#d8dbe2; border:1px solid #3a4252; border-radius:10px; padding:10px 12px; margin:6px 10px; width:calc(100% - 20px); max-width:560px; box-sizing:border-box; display:flex; flex-direction:column; gap:6px; font-size:14px; }
   .vcard[hidden] { display:none; }
+  .upl { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .upl .vbtn { display:inline-block; cursor:pointer; font-size:13px; padding:6px 10px; }
+  .vcard img.mark { max-width:160px; max-height:56px; object-fit:contain; background:#000; border-radius:4px; padding:3px; display:none; }
   .cfields { display:grid; grid-template-columns:auto 1fr; gap:4px 8px; align-items:center; }
   .cfields label { white-space:nowrap; font-size:13px; }
   .cfields input[type=text] { font-size:13px; padding:4px 6px; }
@@ -99,16 +102,21 @@
   <img id="viewImg" alt="">
   <div class="cap" id="viewCap"></div>
   <div class="vcard" id="vCard" hidden>
-    <label><input type="checkbox" id="cSigned" checked> Signature</label>
-    <div style="display:flex;gap:14px;flex-wrap:wrap">
-      <label><input type="radio" name="sigKind" id="cKindText" checked> Typed</label>
-      <label><input type="radio" name="sigKind" id="cKindImage"> My signature picture</label>
-    </div>
+    <label><input type="checkbox" id="cSigned" checked> <b>Signature</b></label>
+    <label><input type="radio" name="sigKind" id="cKindText" checked> Typed</label>
     <input type="text" id="cSig" placeholder="Your name, as you sign your pictures">
-    <div id="cImageBox" hidden>
-      <img id="cSigImg" alt="" style="max-width:220px;max-height:70px;background:#000;border-radius:4px;padding:4px;display:none">
-      <div><label class="vbtn" style="display:inline-block;cursor:pointer">Choose a PNG…<input type="file" id="cSigFile" accept="image/png,image/*" hidden></label> <span id="cSigMsg" class="dim" style="font-size:12px"></span></div>
-      <div class="dim" style="font-size:12px">Best: a PNG with a see-through background. A photo of your signature on white paper works too: FitsMate keeps the ink, turns it white for the dark sky and crops it.</div>
+    <label><input type="radio" name="sigKind" id="cKindImage"> My signature picture</label>
+    <div class="upl">
+      <img id="cSigImg" alt="" class="mark">
+      <label class="vbtn">⬆ Upload signature PNG<input type="file" id="cSigFile" accept="image/png,image/*" hidden></label>
+      <span id="cSigMsg" class="dim" style="font-size:12px"></span>
+    </div>
+    <div class="dim" style="font-size:12px">A see-through PNG is best. A photo of your signature on white paper works too: FitsMate keeps the ink, turns it white and crops it.</div>
+    <label><input type="checkbox" id="cLogo"> <b>Observatory or company logo</b>, beside the signature</label>
+    <div class="upl">
+      <img id="cLogoImg" alt="" class="mark">
+      <label class="vbtn">⬆ Upload logo PNG<input type="file" id="cLogoFile" accept="image/png,image/*" hidden></label>
+      <span id="cLogoMsg" class="dim" style="font-size:12px"></span>
     </div>
     <label><input type="checkbox" id="cInfo" checked> Info box under the picture</label>
     <div id="cFields" class="cfields"></div>
@@ -269,6 +277,7 @@ $('vSign').onclick = async () => {
     $('cFrom').textContent = r.stack ? 'Details from ' + r.stack + ' and the Library.' : 'Details from the Library (no stack of this object found).';
     composeLines();
     if (r.signatureImage) { $('cKindImage').checked = true; showSigImage(); } else $('cKindText').checked = true;
+    if (r.logoImage) showMark($('cLogoImg'), '/api/logo'); else $('cLogoImg').style.display = 'none';
     sigKindChanged();
   } catch (e) { $('cMsg').textContent = e.message; }
 };
@@ -285,23 +294,28 @@ function composeLines() {
 }
 $('cFields').addEventListener('input', composeLines);
 $('cFields').addEventListener('change', composeLines);
-function sigKindChanged() { const img = $('cKindImage').checked; $('cSig').hidden = img; $('cImageBox').hidden = !img; }
+function sigKindChanged() { $('cSig').disabled = $('cKindImage').checked; }
 $('cKindText').onchange = sigKindChanged; $('cKindImage').onchange = sigKindChanged;
-function showSigImage() { const i = $('cSigImg'); i.onload = () => i.style.display = 'block'; i.onerror = () => i.style.display = 'none'; i.src = '/api/signature?t=' + Date.now(); }
-$('cSigFile').onchange = async () => {
-  const f = $('cSigFile').files[0]; if (!f) return;
-  $('cSigMsg').textContent = 'Sending…';
-  try {
-    const r = await api('/api/signature', { method: 'PUT', headers: { 'Content-Type': f.type || 'image/png' }, body: f });
-    $('cSigMsg').textContent = r.error || 'Saved on the PC.'; if (!r.error) showSigImage();
-  } catch (e) { $('cSigMsg').textContent = e.message; }
-  $('cSigFile').value = '';
-};
+function showMark(img, url) { img.onload = () => img.style.display = 'block'; img.onerror = () => img.style.display = 'none'; img.src = url + '?t=' + Date.now(); }
+function showSigImage() { showMark($('cSigImg'), '/api/signature'); }
+function uploader(input, url, msg, after) {
+  input.onchange = async () => {
+    const f = input.files[0]; if (!f) return;
+    msg.textContent = 'Sending…';
+    try {
+      const r = await api(url, { method: 'PUT', headers: { 'Content-Type': f.type || 'image/png' }, body: f });
+      msg.textContent = r.error || 'Saved on the PC.'; if (!r.error) after();
+    } catch (e) { msg.textContent = e.message; }
+    input.value = '';
+  };
+}
+uploader($('cSigFile'), '/api/signature', $('cSigMsg'), () => { showSigImage(); $('cKindImage').checked = true; $('cSigned').checked = true; sigKindChanged(); });
+uploader($('cLogoFile'), '/api/logo', $('cLogoMsg'), () => { showMark($('cLogoImg'), '/api/logo'); $('cLogo').checked = true; });
 $('cMake').onclick = async () => {
   $('cMake').disabled = true; $('cMsg').textContent = 'Making it on the PC…';
   try {
     const r = await api('/api/card', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-      path: viewPath, signed: $('cSigned').checked, signature: $('cSig').value, signatureImage: $('cKindImage').checked,
+      path: viewPath, signed: $('cSigned').checked, signature: $('cSig').value, signatureImage: $('cKindImage').checked, logo: $('cLogo').checked,
       fields: [...document.querySelectorAll('#cFields [data-fkey]')].filter(c => c.checked).map(c => c.dataset.fkey),
       location: (document.querySelector('#cFields [data-fval="location"]') || {}).value || '', info: $('cInfo').checked, lines: $('cLines').value.split('\n') }) });
     if (r.error) { $('cMsg').textContent = r.error; return; }

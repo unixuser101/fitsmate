@@ -2215,6 +2215,8 @@ class AppState {
     fun chooseStackUploads(on: Boolean) { stackUploads = on; prefs.setProperty("server.stackUploads", on.toString()); savePrefs() }
     /** The photographer's own signature, a PNG uploaded from the phone or put here by hand. */
     val signatureImageFile: File get() = File(home, "signature.png")
+    /** An observatory or company logo, shown beside the signature (its colours kept). */
+    val logoImageFile: File get() = File(home, "logo.png")
 
     /** Which details go in the info box, and the observing place, as last chosen. */
     var cardFields: Set<String>

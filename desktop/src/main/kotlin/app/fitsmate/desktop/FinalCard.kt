@@ -47,7 +47,8 @@ object FinalCard {
         return out
     }
 
-    private fun drawInk(g: java.awt.Graphics2D, ink: BufferedImage, right: Int, centreY: Int, maxW: Int, maxH: Int, shadow: Boolean) {
+    /** Draws [ink] scaled into [maxW]×[maxH], its right edge at [right]; returns its left edge. */
+    private fun drawInk(g: java.awt.Graphics2D, ink: BufferedImage, right: Int, centreY: Int, maxW: Int, maxH: Int, shadow: Boolean): Int {
         val k = minOf(maxW.toDouble() / ink.width, maxH.toDouble() / ink.height)
         val w = maxOf(1, (ink.width * k).toInt()); val h = maxOf(1, (ink.height * k).toInt())
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
@@ -58,9 +59,21 @@ object FinalCard {
             g.drawImage(dark, right - w + off, centreY - h / 2 + off, w, h, null)
         }
         g.drawImage(ink, right - w, centreY - h / 2, w, h, null)
+        return right - w
     }
 
-    fun render(src: BufferedImage, info: List<String>, signature: String?, signatureImage: BufferedImage? = null): BufferedImage {
+    /** A logo as it is (its colours kept), cropped to what isn't see-through. */
+    fun trimLogo(img: BufferedImage): BufferedImage {
+        val w = img.width; val h = img.height
+        var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
+        for (y in 0 until h) for (x in 0 until w) if ((img.getRGB(x, y) ushr 24) > 16) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+        if (x1 < 0) return img
+        val out = BufferedImage(x1 - x0 + 1, y1 - y0 + 1, BufferedImage.TYPE_INT_ARGB)
+        out.createGraphics().apply { drawImage(img, -x0, -y0, null); dispose() }
+        return out
+    }
+
+    fun render(src: BufferedImage, info: List<String>, signature: String?, signatureImage: BufferedImage? = null, logo: BufferedImage? = null): BufferedImage {
         val w = src.width; val h = src.height
         val sig = signature?.trim()?.takeIf { it.isNotEmpty() }
         val lines = info.map { it.trim() }.filter { it.isNotEmpty() }
@@ -84,20 +97,32 @@ object FinalCard {
             g.drawString(lines[0], pad, y)
             g.font = Font(textFamily, Font.PLAIN, fs); g.color = Color(168, 174, 186)
             for (l in lines.drop(1)) { y += lineGap; g.drawString(l, pad, y) }
-            if (signatureImage != null) drawInk(g, signatureImage, w - pad, h + band / 2, w / 4, band - pad, shadow = false)
+            // Right of the band: the signature, the logo to its left.
+            var right = w - pad
+            val mid = h + band / 2
+            if (signatureImage != null) right = drawInk(g, signatureImage, right, mid, w / 4, band - pad, shadow = false) - pad
             else if (sig != null) {
                 g.font = sigFont; g.color = Color(236, 238, 242)
                 val m = g.fontMetrics
-                g.drawString(sig, w - pad - m.stringWidth(sig), h + band / 2 + (m.ascent - m.descent) / 2)
+                g.drawString(sig, right - m.stringWidth(sig), mid + (m.ascent - m.descent) / 2)
+                right -= m.stringWidth(sig) + pad
             }
-        } else if (signatureImage != null) {
-            drawInk(g, signatureImage, w - fs * 2, h - fs * 2 - fs * 2, w / 5, fs * 4, shadow = true)
-        } else if (sig != null) {
-            g.font = sigFont
-            val m = g.fontMetrics
-            val x = w - fs * 2 - m.stringWidth(sig); val y = h - fs * 2
-            g.color = Color(0, 0, 0, 150); g.drawString(sig, x + maxOf(1, fs / 10), y + maxOf(1, fs / 10))
-            g.color = Color(255, 255, 255, 225); g.drawString(sig, x, y)
+            if (logo != null) drawInk(g, logo, right, mid, w / 6, band - pad, shadow = false)
+        } else {
+            // On the picture: the signature bottom right, the logo bottom left.
+            if (signatureImage != null) drawInk(g, signatureImage, w - fs * 2, h - fs * 4, w / 5, fs * 4, shadow = true)
+            else if (sig != null) {
+                g.font = sigFont
+                val m = g.fontMetrics
+                val x = w - fs * 2 - m.stringWidth(sig); val y = h - fs * 2
+                g.color = Color(0, 0, 0, 150); g.drawString(sig, x + maxOf(1, fs / 10), y + maxOf(1, fs / 10))
+                g.color = Color(255, 255, 255, 225); g.drawString(sig, x, y)
+            }
+            if (logo != null) {
+                val k = minOf((w / 6).toDouble() / logo.width, (fs * 5).toDouble() / logo.height)
+                val lw = maxOf(1, (logo.width * k).toInt())
+                drawInk(g, logo, fs * 2 + lw, h - fs * 2 - (logo.height * k).toInt() / 2, w / 6, fs * 5, shadow = false)
+            }
         }
         g.dispose()
         return out

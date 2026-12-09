@@ -5,6 +5,13 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Observatory or company logo, and easier signature upload (Windows and Android)
+
+Sign & info now shows the **Upload signature PNG** button straight away (it was hidden until you
+picked "My signature picture"). There is also an **Observatory or company logo** option: upload a PNG
+once and tick it. Its colours are kept. With the info box it sits beside the signature; on the
+picture alone it goes in the bottom-left corner.
+
 ## Your own signature picture, and choose what the info box says (Windows and Android)
 
 In **Sign & info**, pick **My signature picture** and upload a PNG from the phone. A see-through PNG
