@@ -5,6 +5,13 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Delete Final pictures (PC and phone)
+
+**🗑 Delete…** on a Final picture (in the **Final (n)** window or from **Pictures**) moves it to the
+Recycle Bin after you confirm, with the files saved with it: its FITS or JPG twin, its SASpro log, and
+its starless and stars-only images in Final\Parts. On the phone, open a Final picture and press
+**🗑 Delete**. Handy while trying SASpro workflows: you can restore anything from the Recycle Bin.
+
 ## Seti Astro Suite Pro in place of AstroWizard (Windows)
 
 FitsMate now drives [Seti Astro Suite Pro](https://www.setiastro.com) (SASpro) as its own program,

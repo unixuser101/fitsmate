@@ -1621,8 +1621,8 @@ class AppState {
      * Looks at the Final folders again and updates each object's versions (and so its picture),
      * so a new edit saved from AstroWizard shows without a Refresh. Cheap: only lists folders.
      */
-    suspend fun refreshFinals() {
-        if ((screen != Screen.Library && screen != Screen.Pictures) || libraryTree.isEmpty()) return
+    suspend fun refreshFinals(always: Boolean = false) {
+        if ((!always && screen != Screen.Library && screen != Screen.Pictures) || libraryTree.isEmpty()) return
         val root = libraryRoot ?: archiveSource ?: return
         val finals = io { findFinals(root) }
         val now = libraryTree.associate { nameKey(it.name) to it.finals.map { f -> f.path to f.lastModified() } }
@@ -1888,6 +1888,29 @@ class AppState {
         val shown = showingStacks?.name
         openLibrary().join()
         showingStacks = shown?.let { n -> libraryTree.firstOrNull { it.name == n } }
+    }
+
+    /**
+     * A Final picture and what was saved with it: the other files of the same name beside it (the
+     * FITS and JPG of a SASpro result), its log, and its starless and stars-only images in Parts.
+     * Signed and cropped versions have their own names, so they stay.
+     */
+    fun finalFamily(f: File): List<File> {
+        val dir = f.absoluteFile.parentFile ?: return listOf(f)
+        val base = f.name.substringBeforeLast('.')
+        val same = dir.listFiles().orEmpty().filter { it.isFile && it.name.substringBeforeLast('.') == base }
+        val parts = File(dir, SasProWorkflows.PARTS_FOLDER).listFiles().orEmpty()
+            .filter { it.isFile && it.name.substringBeforeLast('.') in setOf("${base}_starless", "${base}_stars") }
+        return (listOf(f.absoluteFile) + same + File(dir, "${base}_log.txt") + parts).filter { it.exists() }.distinctBy { it.absolutePath }
+    }
+
+    /** Moves a Final picture and its family ([finalFamily]) to the Recycle Bin. Returns what happened, for the PC or the phone. */
+    suspend fun deleteFinal(f: File): String {
+        val files = finalFamily(f)
+        val (bin, folder, problem) = io { trash(files) }
+        thumbnails.clear()
+        refreshFinals(always = true)
+        return trashedText(bin, folder, if (files.size == 1) "file (${f.name})" else "files of ${f.name}") + (problem?.let { " Not moved: $it" } ?: "")
     }
 
     data class BadSubsJob(

@@ -120,7 +120,7 @@
   <button class="primary" id="stack" disabled>Stack</button>
 </footer>
 <div class="viewer" id="viewer">
-  <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button></div>
+  <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
   <img id="viewImg" alt="">
   <div class="cap" id="viewCap"></div>
   <div class="vcard" id="vCard" hidden>
@@ -358,6 +358,7 @@ function showPicture(url, cap, original, path) {
   $('vTools').style.visibility = viewPath ? 'visible' : 'hidden';
   if (viewPath) { $('vDownload').href = fileUrl(viewPath, 1); $('vShare').hidden = !canShare(); }
   $('vCard').hidden = true; $('vSign').hidden = !viewPath || /\.(fits?|fts)$/i.test(viewPath);
+  $('vDelete').hidden = !viewPath || !/[\\/]finals?[\\/]/i.test(viewPath);
   $('viewCap').textContent = cap ? cap + ' (loading…)' : 'Loading…';
   $('viewImg').onload = () => { $('viewCap').textContent = cap; };
   $('viewImg').onerror = () => {
@@ -380,6 +381,17 @@ $('vShare').onclick = async () => {
     const file = new File([blob], name, { type: blob.type || 'image/jpeg' });
     if (navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: name });
   } catch (e) { if (e.name !== 'AbortError') $('viewCap').textContent = 'Could not share: ' + e.message; }
+};
+// Delete a Final (with its FITS/JPG twin, log and starless/stars parts): on the PC it goes to the Recycle Bin.
+$('vDelete').onclick = async () => {
+  if (!viewPath) return;
+  const name = viewPath.split(/[\\/]/).pop();
+  if (!confirm('Delete ' + name + '?\n\nIt goes to the Recycle Bin on the PC, with the files saved with it (its JPG or FITS twin, log, and starless and stars-only parts). You can restore them from there.')) return;
+  try {
+    await api('/api/final/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: viewPath }) });
+    $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src');
+    await loadLibrary();
+  } catch (e) { $('viewCap').textContent = 'Could not delete: ' + e.message; }
 };
 $('vSign').onclick = async () => {
   const card = $('vCard');

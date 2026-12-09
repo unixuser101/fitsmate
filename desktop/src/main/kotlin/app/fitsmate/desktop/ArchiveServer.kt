@@ -148,6 +148,14 @@ class ArchiveServer(private val app: AppState) {
                 }
                 if (err != null) send(ex, 400, json("error" to err)) else send(ex, 200, json("ok" to true))
             }
+            path == "/api/final/delete" && method == "POST" -> {
+                val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
+                if (targetOf(f) == null) return send(ex, 400, json("error" to "Only Final pictures can be deleted here."))
+                val said = runBlocking(Dispatchers.Main) { app.deleteFinal(f) }
+                app.serverActivity = said
+                send(ex, 200, json("ok" to true, "message" to said))
+            }
             path == "/api/card" && method == "GET" -> cardInfo(ex, query["path"].orEmpty())
             path == "/api/card" && method == "POST" -> makeCard(ex)
             path == "/api/preview" -> preview(ex, query["path"].orEmpty(), query["max"]?.toIntOrNull() ?: 2400)
