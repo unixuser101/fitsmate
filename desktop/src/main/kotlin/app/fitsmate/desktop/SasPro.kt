@@ -493,7 +493,7 @@ object SasProWorkflows {
     )
 
     /** What a run did: [done] and [skipped] are step labels, the latter with the reason; [extra] are other files kept (starless, stars). */
-    class Report(val output: File, val done: List<String>, val skipped: List<String>, val extra: List<File> = emptyList())
+    class Report(val output: File, val done: List<String>, val skipped: List<String>, val extra: List<File> = emptyList(), val grade: app.fitsmate.core.ResultGrade.Grade? = null)
 
     private class Run(val sas: SasPro, val rc: RcAstro?, val header: app.fitsmate.core.FitsHeader, val colour: Boolean, val work: File,
                       val log: (String) -> Unit, val progress: (String) -> Unit, val rcValues: Map<String, Map<String, Double>> = emptyMap()) {
@@ -742,9 +742,12 @@ object SasProWorkflows {
             current.copyTo(output, overwrite = true)
             r.closeCache()
             if (r.reused > 0) log("Kept from the last run: ${r.reused} step(s) before the first change.")
+            // FitsMate's own look at the result: colour cast, burnt core, sky, grain.
+            val grade = runCatching { gradeOf(output) }.getOrNull()
+            grade?.let { g -> log(""); g.lines().forEach(log) }
             stepsDir?.let { d -> runCatching { d.mkdirs(); File(d, STEPS_JSON).writeText(JSONObject(about).put("workflow", wf.name).put("workflowId", wf.id).put("input", input.absolutePath)
-                .put("steps", JSONArray(r.shots.map { it.json() })).toString(2)) } }
-            return Report(output, r.done, r.skipped, extra)
+                .put("steps", JSONArray(r.shots.map { it.json() })).put("grade", grade?.let(::gradeJson) ?: JSONObject.NULL).toString(2)) } }
+            return Report(output, r.done, r.skipped, extra, grade)
         } finally {
             r.temps.forEach { it.delete() }
         }
@@ -843,6 +846,33 @@ object SasProWorkflows {
         fun opt(k: String) = j.optString(k).takeIf { it.isNotEmpty() }
         return StepsMeta(id, j.optString("workflow"), input, opt("profile"), opt("profileWhy"), opt("object"))
     }
+    /** FitsMate's grade of a finished picture ([fits], stretched, 0..1). */
+    fun gradeOf(fits: File): app.fitsmate.core.ResultGrade.Grade {
+        val im = fits.inputStream().buffered(1 shl 16).use { Fits.readImage(it) }
+        return app.fitsmate.core.ResultGrade.grade(im.planes, im.width, im.height)
+    }
+    fun gradeJson(g: app.fitsmate.core.ResultGrade.Grade): JSONObject = JSONObject().put("level", g.level.name.lowercase()).put("label", g.level.label)
+        .put("issues", JSONArray(g.issues.map { JSONObject().put("key", it.key).put("level", it.level.name.lowercase()).put("text", it.text) }))
+        .put("measures", JSONObject(g.measures))
+
+    /** What the steps file of [f]'s result says: FitsMate's grade, and the grade the person gave it (good, ok, poor). */
+    fun readGrade(f: File): JSONObject? = runCatching { JSONObject(File(stepsFolder(f), STEPS_JSON).readText()).optJSONObject("grade") }.getOrNull()
+    fun readRating(f: File): String? = runCatching { JSONObject(File(stepsFolder(f), STEPS_JSON).readText()).optString("rating").takeIf { it.isNotEmpty() } }.getOrNull()
+    /** Grades [f]'s result now (an older result, made before FitsMate graded) and keeps it in its steps file. */
+    fun gradeNow(f: File): JSONObject? {
+        val file = File(stepsFolder(f), STEPS_JSON)
+        val j = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return null
+        j.optJSONObject("grade")?.let { return it }
+        val g = runCatching { gradeJson(gradeOf(f)) }.getOrNull() ?: return null
+        runCatching { file.writeText(j.put("grade", g).toString(2)) }
+        return g
+    }
+    fun writeRating(f: File, rating: String) {
+        val file = File(stepsFolder(f), STEPS_JSON)
+        val j = JSONObject(file.readText())
+        file.writeText(j.put("rating", rating).put("ratedAt", java.time.Instant.now().toString()).toString(2))
+    }
+
     fun anyWorkflow(id: String): Workflow? = (all + adjustments).firstOrNull { it.id == id }
 
     /** The file in a steps folder that lists the steps ([Shot]s) in order. */

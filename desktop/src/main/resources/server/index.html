@@ -188,6 +188,7 @@
   <div id="vSteps" hidden style="width:92%;display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;margin:6px 0;align-items:flex-start"></div>
   <pre id="vSettingsText" hidden style="width:92%;box-sizing:border-box;max-height:40vh;overflow:auto;white-space:pre-wrap;font-size:12px;background:#1d2330;color:#e6e8ee;border-radius:8px;padding:8px;margin:6px 0"></pre>
   <div class="cap" id="viewCap"></div>
+  <div id="vGrade" hidden style="width:92%;box-sizing:border-box;border:1px solid #555;border-radius:8px;padding:6px 8px;margin:4px 0;font-size:13px;color:#e6e8ee"></div>
   <div id="cropBar" hidden style="display:flex;gap:8px;justify-content:center;margin:6px 0"><button class="vbtn" id="cropSave">✂ Save the crop</button><button class="vbtn" id="cropCancel">Cancel</button></div>
   <div id="cropBox" hidden style="position:fixed;border:2px solid #ffd54f;box-shadow:0 0 0 9999px rgba(0,0,0,.55);pointer-events:none;z-index:11"><i class="ch" style="left:0;top:0"></i><i class="ch" style="left:50%;top:0"></i><i class="ch" style="left:100%;top:0"></i><i class="ch" style="left:100%;top:50%"></i><i class="ch" style="left:100%;top:100%"></i><i class="ch" style="left:50%;top:100%"></i><i class="ch" style="left:0;top:100%"></i><i class="ch" style="left:0;top:50%"></i></div>
   <div id="cropPad" hidden style="position:fixed;z-index:11;touch-action:none"></div>
@@ -543,8 +544,39 @@ function showPicture(url, cap, original, path) {
     $('viewCap').textContent = "Couldn't show this picture. Use Download instead.";
   };
   $('viewImg').src = url;
+  showGrade();
   if ($('viewer').style.display !== 'grid' && !(history.state && history.state.view)) history.pushState({ view: 1, card: open.size ? 1 : 0 }, '');
   $('viewer').style.display = 'grid';
+}
+// FitsMate's grade of a Final picture, and the person's own (kept with its settings, so FitsMate learns which work).
+async function showGrade() {
+  const box = $('vGrade'); box.hidden = true; box.innerHTML = '';
+  const path = viewPath;
+  if (!path || $('vDelete').hidden) return;
+  let r; try { r = await api('/api/final/settings?path=' + enc(path)); } catch (e) { return; }
+  if (path !== viewPath || !r.grade) return;
+  const g = r.grade, col = g.level === 'good' ? '#2e9e4f' : g.level === 'check' ? '#e0a020' : '#d04040';
+  box.style.borderColor = col;
+  let h = '<b style="color:' + col + '">FitsMate\'s grade: ' + esc(g.label) + '</b>';
+  (g.issues || []).forEach(i => { h += '<div>' + (i.level === 'poor' ? '✗ ' : '! ') + esc(i.text) + '</div>'; });
+  h += '<div style="margin-top:6px">Your grade: ' + [['good', '👍 Good'], ['ok', '👌 OK'], ['poor', '👎 Poor']].map(([k, l]) =>
+    '<button class="vbtn" data-rate="' + k + '"' + (r.rating === k ? ' style="background:#2e5d8f"' : '') + '>' + l + '</button>').join(' ') + '</div>';
+  if (r.rating === 'good') h += '<div><button class="vbtn" id="vDefaults">Use these settings as the starting point for this kind of object</button></div>';
+  h += '<div class="dim" id="vGradeMsg" style="font-size:12px;margin-top:4px">' + esc(r.ratings || '') + '</div>';
+  box.innerHTML = h; box.hidden = false;
+  box.querySelectorAll('[data-rate]').forEach(b => b.onclick = async () => {
+    try {
+      const x = await api('/api/final/rate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, rating: b.dataset.rate }) });
+      if (x.error) { $('vGradeMsg').textContent = x.error; return; }
+      await showGrade(); $('vGradeMsg').textContent = 'Thanks: kept with this picture\'s settings. ' + (x.ratings || '');
+    } catch (e) { $('vGradeMsg').textContent = e.message; }
+  });
+  const d = $('vDefaults'); if (d) d.onclick = async () => {
+    try {
+      const x = await api('/api/final/defaults', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+      $('vGradeMsg').textContent = x.error || ('Saved: new ' + x.profile + ' pictures start from these settings.');
+    } catch (e) { $('vGradeMsg').textContent = e.message; }
+  };
 }
 function closeViewer() { cropEnd(); $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); }
 $('viewClose').onclick = () => { if (history.state && history.state.view) history.back(); else closeViewer(); };

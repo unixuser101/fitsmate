@@ -162,7 +162,23 @@ class ArchiveServer(private val app: AppState) {
                 val meta = app.finalFits(f)?.let { SasProWorkflows.readMeta(it) }
                 send(ex, 200, json("settings" to app.finalSettings(f), "steps" to JSONArray(steps),
                     "profile" to meta?.profile?.let { SasProWorkflows.profileLabels[it] ?: it }, "profileWhy" to meta?.profileWhy, "object" to meta?.objectName,
-                    "canRerun" to (meta != null && app.sasPro != null)))
+                    "canRerun" to (meta != null && app.sasPro != null),
+                    "grade" to (runCatching { app.finalGrade(f) }.getOrNull() ?: JSONObject.NULL), "rating" to app.finalRating(f), "ratings" to app.ratingSummary()))
+            }
+            path == "/api/final/rate" && method == "POST" -> {
+                // The person's grade of a result (good, ok, poor), kept with its settings and FitsMate's grade.
+                val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
+                runCatching { app.rateFinal(f, b.optString("rating")) }
+                    .onSuccess { send(ex, 200, json("ok" to true, "ratings" to app.ratingSummary())) }
+                    .onFailure { e -> send(ex, 400, json("error" to (e.message ?: e.toString()))) }
+            }
+            path == "/api/final/defaults" && method == "POST" -> {
+                val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
+                runCatching { onMain { app.useAsDefaults(f) } }
+                    .onSuccess { p -> send(ex, 200, json("ok" to true, "profile" to p)) }
+                    .onFailure { e -> send(ex, 400, json("error" to (e.message ?: e.toString()))) }
             }
             path == "/api/final/adjust" && method == "POST" -> {
                 val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
