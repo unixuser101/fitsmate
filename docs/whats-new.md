@@ -5,6 +5,22 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## One picture per result, Sign & info and Back on the PC, a green progress bar (Windows, phone)
+
+- **One picture per result.** A Finish in SASpro result now shows once in Final (its JPG), not twice
+  as a JPG and its FITS. The full-quality FITS is still kept and goes with the picture if you delete it.
+- **Sign & info on the PC.** In the Final pictures window, **✍ Sign & info…** adds your signature,
+  logo and info box, as the phone does. It makes a new picture beside the original, which becomes
+  the object's picture.
+- **Back.** **← Back to the Library** (or Esc) leaves the Final pictures window.
+- **Clearer delete.** **Delete…** says it removes this one picture, lists its own working files that
+  go with it (FITS, starless and stars-only parts, log), and that signed or cropped versions stay.
+- **Green progress bar.** While SASpro works, a thick bar on the picture fills green step by step.
+- **Phone crop fixed.** The crop box lines up with the picture, its top and bottom edges can be
+  grabbed even at the edge of the screen, and its height can be changed.
+
+<p align="center"><img src="images/phone-progress.png" alt="SASpro on the PC, 1:23: Beginner OSC with RC Astro, NoiseXTerminator, Step 6 of 15" width="420"></p>
+
 ## A web gallery of your pictures, and your astronomer profile (Windows)
 
 Two new entries in the left menu:
@@ -26,6 +42,9 @@ Two new entries in the left menu:
   telescopes, telescopes, cameras, mounts, filters, guiding, accessories and software, each with
   its picture; **Add my telescopes from the Library** fills in the ones FitsMate has seen.
   It saves as you type.
+
+<p align="center"><img src="images/gallery-screen.png" alt="The Gallery page in FitsMate: title, options, the profile card and the pictures to include" width="440"> <img src="images/profile.png" alt="The Profile page: name, photo, story, links, observing site with map rounding, and kit" width="440"><br>
+<img src="images/gallery-web.jpg" alt="The finished web gallery with totals and filter buttons" width="440"> <img src="images/gallery-large.jpg" alt="The web gallery's large view with the info box" width="440"></p>
 
 ## Build your own workflows from SASpro, RC Astro, Siril, GraXpert and StarNet (Windows)
 
@@ -59,6 +78,8 @@ menus under **My workflows**, in the list of what to run after each new stack, a
 picture of every step, and its sliders: change one and **▶ Re-run from here** saves the new value in
 the workflow and runs only from that box on.
 
+<p align="center"><img src="images/workflows.png" alt="The Workflows page with FitsMate, GraXpert, Siril, SASpro and StarNet boxes joined by pipes" width="900"></p>
+
 ## Download stacked FITS to the phone for other processing apps (phone)
 
 A stack made on the phone now has **Save to Downloads**, which puts the 32-bit FITS and the JPG in
@@ -78,6 +99,8 @@ kept from the last run and nothing needs to run again.
 
 ## Open a step large and compare it with the step before (Windows, phone)
 
+<img src="images/phone-steps.jpg" alt="The phone's step boxes with Open large and adjust and sliders" width="270" align="right">
+
 **Steps & sliders** now shows the step boxes in place of the picture, in rows that scroll with the
 mouse wheel, so every step, its sliders and **▶ Re-run from here** are within reach on Windows.
 
@@ -95,6 +118,8 @@ row instead of running off the right edge.
 The **Crop edges** box shows the whole stack with the part that was kept outlined in yellow.
 
 ## Crop a Final picture on the phone (Android)
+
+<img src="images/phone-crop.jpg" alt="Cropping a Final picture on the phone" width="270" align="right">
 
 Open a Final picture on the phone and press **✂ Crop**. Drag a box (or its edges and corners) over
 the part to keep and press **Save**. The PC saves the cropped copy beside the original in Final, at
