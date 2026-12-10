@@ -5,6 +5,22 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Results graded by FitsMate and by you (Finish in SASpro, PC and phone)
+
+- **FitsMate's grade.** After every Finish in SASpro, FitsMate looks at the finished picture and grades
+  it **Good**, **Check** or **Poor**. It checks for a colour cast in the sky, one colour taking over the
+  picture, a core burnt out to white, a sky that is washed out or crushed to black, and a grainy sky.
+  Each problem names the slider to try. The grade is in the log, in the Final pictures window on the
+  PC, and under the picture on the phone. Results made before this are graded the first time you
+  open them.
+- **Your grade.** Press 👍 Good, 👌 OK or 👎 Poor under any result. Your grade is kept with that
+  picture's settings and FitsMate's grade, in `ratings.jsonl` in FitsMate's folder. The line under the
+  buttons shows how often FitsMate's grade agreed with yours, so the grader can be tuned against your
+  eye. Grading the Messier objects first gives a good mix.
+- **Learn from a good one.** Once you grade a result Good, **Use these settings as the starting point
+  for this kind of object** makes its slider values the defaults for its profile (for example Bright
+  nebula or Galaxy).
+
 ## Bright nebulae keep their core (Finish in SASpro)
 
 - **Core protection for bright nebulae.** M 42, M 43, M 8, M 16, M 17, M 20, Carina (NGC 3372), the Tarantula

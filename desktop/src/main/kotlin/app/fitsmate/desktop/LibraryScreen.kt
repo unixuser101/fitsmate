@@ -616,6 +616,50 @@ fun FinalsWindow(state: AppState) {
     }
 }
 
+/**
+ * FitsMate's grade of a Finish result (Good / Check / Poor, with what to try), and the person's own
+ * grade beside it. Each grade the person gives is kept with the settings, so FitsMate learns which
+ * settings work; a Good one can become the starting values for that kind of object.
+ */
+@Composable
+private fun GradeRow(state: AppState, f: File) {
+    var tick by remember(f.path) { mutableStateOf(0) }
+    val grade by produceState<org.json.JSONObject?>(null, f.path, f.lastModified()) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { state.finalGrade(f) }.getOrNull() } }
+    val rating by produceState<String?>(null, f.path, tick) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { state.finalRating(f) } }
+    val summary by produceState<String?>(null, tick) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { state.ratingSummary() } }
+    var said by remember(f.path) { mutableStateOf<String?>(null) }
+    val g = grade ?: return
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val colour = when (g.optString("level")) { "good" -> Color(0xFF2E9E4F); "check" -> Color(0xFFE0A020); else -> Color(0xFFD04040) }
+    Column(Modifier.fillMaxWidth().border(1.dp, colour, RoundedCornerShape(6.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("FitsMate's grade: " + g.optString("label"), color = colour, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Text("Your grade:", style = MaterialTheme.typography.bodySmall)
+            for ((key, label) in listOf("good" to "👍 Good", "ok" to "👌 OK", "poor" to "👎 Poor")) {
+                val on = rating == key
+                if (on) Button(onClick = {}) { Text(label) }
+                else OutlinedButton(onClick = {
+                    scope.launch {
+                        val r = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { state.rateFinal(f, key) } }
+                        said = r.exceptionOrNull()?.let { it.message ?: it.toString() } ?: "Thanks: kept with this picture's settings."
+                        tick++
+                    }
+                }) { Text(label) }
+            }
+        }
+        val issues = g.optJSONArray("issues")
+        if (issues != null) for (k in 0 until issues.length()) issues.optJSONObject(k)?.let { i ->
+            Text((if (i.optString("level") == "poor") "✗ " else "! ") + i.optString("text"), style = MaterialTheme.typography.bodySmall)
+        }
+        if (rating == "good") TextButton(onClick = {
+            scope.launch { said = runCatching { "Saved: new pictures of this kind start from these settings (" + state.useAsDefaults(f) + ")." }.getOrElse { it.message ?: it.toString() } }
+        }) { Text("Use these settings as the starting point for this kind of object") }
+        (said ?: summary)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+    }
+}
+
 /** Sign & info on the PC: the same signature, logo and info box as the phone, saved as a new picture beside [f]. */
 @Composable
 private fun SignPanel(state: AppState, f: File, onClose: () -> Unit, onSaved: (File) -> Unit) {
@@ -741,6 +785,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
         if (settings != null || steps.isNotEmpty()) Button(onClick = { showSettings = !showSettings }) { Text(if (showSettings) "Back to the picture" else "Steps & sliders (${steps.size})") }
         if (!confirmDelete) TextButton(onClick = { confirmDelete = true }) { Text("🗑 Delete…", color = MaterialTheme.colorScheme.error) }
     }
+    if (!cropping) GradeRow(state, f)
     if (showSettings) SasProProgress(state)
     if (signing) SignPanel(state, f, onClose = { signing = false }) { out -> message = "Saved ${out.name}. It's now the object's picture."; signing = false; onSaved(out) }
     if (showSettings && steps.isNotEmpty()) StepsStrip(state, f, steps, onSaved)

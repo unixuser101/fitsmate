@@ -2828,6 +2828,56 @@ class AppState {
     }
 
     /** The FITS of a Final picture: itself, or the FITS of the same name beside it (a SASpro result's JPG). Null when there is none. */
+    /** FitsMate's grade of Final picture [f] (graded now if it was made before grading), or null when it has no steps file. */
+    fun finalGrade(f: File): org.json.JSONObject? = finalFits(f)?.let { SasProWorkflows.gradeNow(it) }
+    fun finalRating(f: File): String? = finalFits(f)?.let { SasProWorkflows.readRating(it) }
+
+    /** Every grade the person gave, with FitsMate's grade and the settings used: what FitsMate learns from. */
+    val ratingsFile: File get() = File(home, "ratings.jsonl")
+
+    /**
+     * Keeps the person's grade of [f] ([rating]: good, ok or poor) in its steps file and adds a line to
+     * [ratingsFile] with the object, profile, every slider value and FitsMate's own grade.
+     */
+    fun rateFinal(f: File, rating: String) {
+        require(rating in setOf("good", "ok", "poor")) { "Grade good, ok or poor." }
+        val fits = finalFits(f) ?: throw IOException("${f.name} has no FITS beside it, so it can't be graded.")
+        if (!File(SasProWorkflows.stepsFolder(fits), SasProWorkflows.STEPS_JSON).isFile) throw IOException("${f.name} wasn't made by Finish in SASpro, so there are no settings to learn from.")
+        SasProWorkflows.writeRating(fits, rating)
+        val meta = SasProWorkflows.readMeta(fits)
+        val settings = org.json.JSONObject()
+        for (st in SasProWorkflows.readSteps(fits)) if (st.sliders.isNotEmpty()) settings.put(st.step ?: st.label, org.json.JSONObject(st.sliders.associate { it.key to it.value }))
+        val line = org.json.JSONObject().put("time", java.time.Instant.now().toString()).put("picture", fits.path).put("object", meta?.objectName)
+            .put("profile", meta?.profile).put("workflow", meta?.workflowId).put("rating", rating)
+            .put("grade", SasProWorkflows.gradeNow(fits) ?: org.json.JSONObject.NULL).put("settings", settings)
+        synchronized(this) { ratingsFile.appendText(line.toString() + "\n") }
+    }
+
+    /** How the person's grades compare with FitsMate's: "12 graded: 7 Good, 3 OK, 2 Poor. FitsMate agreed on 10." */
+    fun ratingSummary(): String? {
+        val lines = runCatching { ratingsFile.readLines() }.getOrNull()?.mapNotNull { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: return null
+        // The latest grade of each picture counts.
+        val last = lines.associateBy { it.optString("picture") }.values
+        if (last.isEmpty()) return null
+        val n = last.groupingBy { it.optString("rating") }.eachCount()
+        val agree = last.count { j -> val mine = j.optJSONObject("grade")?.optString("level"); val yours = j.optString("rating")
+            mine != null && (mine == yours || (mine == "check" && yours == "ok")) }
+        return "${last.size} graded by you: ${n["good"] ?: 0} Good, ${n["ok"] ?: 0} OK, ${n["poor"] ?: 0} Poor. FitsMate's grade agreed on $agree."
+    }
+
+    /** Makes the slider values [f] was made with the starting values for its kind of object (its profile). Returns the profile's name. */
+    fun useAsDefaults(f: File): String {
+        val fits = finalFits(f) ?: throw IOException("${f.name} has no FITS beside it.")
+        val meta = SasProWorkflows.readMeta(fits) ?: throw IOException("${f.name} has no saved settings.")
+        if (meta.workflowId.startsWith("pipe-")) throw IOException("Pictures from your own workflows keep their settings in the workflow.")
+        val profile = meta.profile ?: "other"
+        for (st in SasProWorkflows.readSteps(fits)) {
+            val step = st.step ?: continue
+            if (st.sliders.isNotEmpty()) saveKnobs("${meta.workflowId}.$profile", step, st.sliders.associate { it.key to it.value })
+        }
+        return SasProWorkflows.profileLabels[profile] ?: profile
+    }
+
     fun finalFits(f: File): File? {
         if (f.extension.lowercase() in setOf("fits", "fit", "fts")) return f
         val base = f.name.substringBeforeLast('.')
@@ -2877,7 +2927,8 @@ class AppState {
         val r = finishInSasPro(stack, wf)
         notice = "SASpro finished ${wf.name}. Your picture: ${r.output.path} (and .jpg)" +
             (if (r.extra.isNotEmpty()) "\nStarless and stars-only images, for your own editing: ${r.extra.first().parentFile.path}" else "") +
-            (if (r.skipped.isNotEmpty()) "\nSkipped: " + r.skipped.joinToString("; ") else "")
+            (if (r.skipped.isNotEmpty()) "\nSkipped: " + r.skipped.joinToString("; ") else "") +
+            (r.grade?.let { "\nFitsMate's grade: " + it.summary() + ". Give yours in the Final window." } ?: "")
     }
 
     // ---- Running a workflow you built ----
