@@ -50,7 +50,14 @@ What is counted, and what is left out:
 Each object card shows a picture: its newest stack, or a sub when there is no stack yet. Under the
 name it lists the telescopes and nights and the newest stack. When a night is newer than that stack,
 the card says so, for example **Subs from 2026-12-08 are newer than this stack: stack again to
-include them.** **Show stack** opens the stack, and **Open in AstroWizard** hands it on.
+include them.** **Show stack** opens the stack, and **Open in SASpro** hands it on (or **Open in AstroWizard** when
+SASpro isn't on the PC). **Finish in SASpro ▾** turns the newest stack into a finished picture (see
+[Finish in SASpro, step by step](#finish-in-saspro-step-by-step)).
+
+The Library is one list that scrolls as a whole. **Ingest new subs…**, **Stack** and **☄ Stack
+comet** stay pinned at the top. The objects are grouped into sections (Messier, NGC, IC, Caldwell,
+Sharpless, Barnard, Comets, Solar system, Other, and your own), which open and close with a click.
+Right-click an object to move it to another section or to rename it.
 
 ## 3. Build a clean archive
 
@@ -123,7 +130,7 @@ The stacks run as a batch:
 - Nights, telescopes and sub lengths of an object go into one stack. Broadband subs (IRCUT, Astro)
   and dual-band subs (LP, duo-band) are stacked apart.
 - Each stack is auto-cropped and saved as a 32-bit FITS, a JPG and a log.
-- **Stack at:** (above the object list) sets the resolution: **Auto** (full resolution where there
+- **Stack at:** (in **Settings**) sets the resolution: **Auto** (full resolution where there
   is room), **Half size** (fastest, one pixel per 2×2 colour cell), **Full resolution** (every sensor
   pixel, as Siril and DeepSkyStacker do) or **Drizzle ×2** (twice the sensor's resolution, for 50+
   subs). The log says which was used, and why if it had to step down.
@@ -245,7 +252,7 @@ archive, never overwritten, and each move is listed in `fitsmate-check-<time>.cs
 ### Standard folders and Final
 
 Every object folder in a clean archive has a **Stacked** folder and a **Final** folder, made when the
-archive is built or opened. Keep your finished, edited versions (from AstroWizard) in **Final**,
+archive is built or opened. Keep your finished, edited versions (from SASpro, AstroWizard or any editor) in **Final**,
 as many as you like; name your signed ones with `_signed`. The object card shows how many Final
 versions there are and uses the newest as the object's picture: a new edit saved in Final shows
 within a few seconds. Click the picture to choose a different Final version (or go back to
@@ -266,7 +273,8 @@ since they hold the same subs again.
 
 ## 6. Output, SASpro and AstroWizard
 
-The settings above the object list decide where stacks go and what happens to them:
+These settings are in **Settings** (the menu on the left), and decide where stacks go and what
+happens to them:
 
 - **SASpro folder:** FitsMate finds Seti Astro Suite Pro by itself, for example in
   `D:\Astronomy\code\setiastrosuitepro` (a source copy set up with `.venv`), and shows **Found: …**.
@@ -294,6 +302,44 @@ The settings above the object list decide where stacks go and what happens to th
   by hand. An open SASpro gets the file straight away.
 - **AstroWizard program** shows only when SASpro isn't found. FitsMate finds `AstroWizard.exe` in a
   folder with "wizard" in its name; if it says **Not found**, press **Browse…** and pick the .exe.
+- **Leave gradients and colour to SASpro** (stacking options, on by default when SASpro is found):
+  the stacker skips its own gradient removal and colour calibration, so the stack isn't processed
+  twice. A stack that already had them done skips SASpro's own.
+
+### Finish in SASpro, step by step
+
+<p align="center"><img src="images/saspro-looks.jpg" alt="M 1 finished in SASpro, then with Make it pop, Make it warmer and Make it cooler, side by side" width="900"><br>
+<em>M 1 finished with Beginner OSC with RC Astro, then Make it pop, warmer and cooler.</em></p>
+
+**Finish in SASpro ▾** on an object runs a whole workflow on its newest stack with no clicking, and
+puts the result in the object's **Final** folder. **Beginner OSC with RC Astro** is the fullest: crop
+the noisy edges, remove gradients, calibrate colour, sharpen and denoise with BlurXTerminator and
+NoiseXTerminator, stretch, remove green, take the stars off with StarXTerminator, add contrast and
+colour to the object, shrink the stars and put them back.
+
+1. **Watch it work.** A **Step n of N** bar and a running clock show while SASpro works, in the
+   Library, in the Final pictures window and on the phone.
+2. **See every step.** Open the picture from **Final (n)** and press **Steps & sliders**. One coloured
+   box per step shows who did it (FitsMate, SASpro, RC Astro, Cosmic Clarity, or Skipped and why),
+   its exact settings and a small picture of the image after it. So if a result looks wrong, you can
+   see which step did it.
+3. **Open a step large.** **🔍 Open large and adjust** fills the window with that step's picture.
+   Press **Before** to flip to the step before and back. **Previous**, **Next** and **All steps** move
+   around.
+4. **Adjust it.** Each step has sliders (stretch brightness, sky darkness, green removal, contrast,
+   colour, star size and brightness, star amount, and RC Astro's own settings, with **Light /
+   Standard / Heavy** buttons). Each slider says what it does and which way to move it. Move one and
+   press **▶ Re-run from here**: only that step and the ones after it run again, so a star change
+   takes seconds.
+5. **Defaults learn from you.** FitsMate picks a starting profile from the kind of object and the
+   filter: **Galaxy**, **Nebula (broadband)**, **Nebula (dual-band filter)**, **Reflection nebula**,
+   **Star cluster** or **Other**. The values you re-run with become the new defaults for that kind of
+   object, or for that one object if you tick **only M 1** (or whichever object it is).
+6. **Pick a look.** **Adjust ▾** on a finished picture gives **Make it pop**, **Make it warmer** and
+   **Make it cooler**. Each saves a new picture beside the old one, with its own step box.
+
+The other workflows are **RC Astro Cleanup**, **Beginner OSC (Cosmic Clarity)**, **Cosmic Clarity
+Cleanup** and **Quick finish (no AI)**, for a PC without RC Astro or a GPU.
 
 ## Use the archive from your phone (Star Archive server)
 
@@ -323,6 +369,13 @@ server to one network, such as the PC's Tailscale address. Any browser works too
   the PC now**. FitsMate on the PC downloads and installs it, restarts with the server still on, and
   the page reconnects by itself. It won't start while a stack, copy or archive build is running.
 - **Live view**: a stack started from the phone shows the same live picture on the page as it builds.
+- **Finish in SASpro from the phone.** Each object has **✨ Finish in SASpro…**. It runs on the PC from
+  the newest stack, and the banner shows the step bar and clock. In the picture viewer, **📝 Steps**
+  shows the step boxes; tap one to open it full width, with its sliders, **Before**, and **Re-run from
+  here**. **✨ Adjust…** gives Make it pop, warmer and cooler.
+- **Finish pictures from the phone.** Open a Final picture to **Download** or **Share** it, **✂ Crop**
+  it by dragging a box, **Sign & info** it with your signature and an info box, or **🗑 Delete** it (to
+  the PC's Recycle Bin). A signed version becomes the object's picture.
 
 
 ## Back up the archive
