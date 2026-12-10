@@ -24,6 +24,7 @@ import app.fitsmate.data.DriveAuth
 import app.fitsmate.data.DriveDestination
 import app.fitsmate.data.DriveQueue
 import app.fitsmate.data.PcQueue
+import app.fitsmate.data.PhoneDownloads
 import app.fitsmate.data.DriveUploadWorker
 import androidx.work.WorkInfo
 import app.fitsmate.core.stack.Resolution as StackResolution
@@ -526,6 +527,24 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
             app.contentResolver.openOutputStream(doc.uri)?.use { out -> body(out) } ?: throw java.io.IOException("Can't write $name")
         }
         _state.update { it.copy(stack = it.stack.copy(savedTo = destinationName(folder))) }
+    }
+
+    /** Saves the stack (FITS and JPG) to Downloads/FitsMate/<session>, where other apps can open it. */
+    fun saveStackToDownloads(session: Session) = task {
+        val app = getApplication<Application>()
+        val folder = "FitsMate/" + PhoneDownloads.safeName(session.title)
+        writeStack(session) { name, mime, body -> PhoneDownloads.write(app, folder, name, mime, body) }
+        _state.update { it.copy(stack = it.stack.copy(savedTo = "Downloads/$folder")) }
+    }
+
+    /** Writes just the stacked FITS to a share file, for "Open with" another app. */
+    fun stackFitsFile(session: Session, onReady: (File) -> Unit) = task {
+        val dir = File(getApplication<Application>().cacheDir, "share").apply { deleteRecursively(); mkdirs() }
+        var fits: File? = null
+        writeStack(session) { name, _, body ->
+            if (fits == null && name.endsWith(".fits")) fits = File(dir, name).also { f -> f.outputStream().buffered().use(body) }
+        }
+        onReady(fits ?: throw java.io.IOException("Stack first, then open the FITS in another app."))
     }
 
     fun shareStack(session: Session, onReady: (List<File>) -> Unit) = task {

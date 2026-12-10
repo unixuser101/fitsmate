@@ -1,6 +1,8 @@
 package app.fitsmate.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -37,7 +39,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import app.fitsmate.data.PhoneDownloads
 import app.fitsmate.core.Session
 import app.fitsmate.core.stack.RejectMethod
 
@@ -56,6 +60,9 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
     }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) vm.saveStack(session, uri)
+    }
+    val askStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) vm.saveStackToDownloads(session)
     }
     Scaffold(
         topBar = {
@@ -185,7 +192,16 @@ fun StackScreen(session: Session, state: UiState, vm: ScopeViewModel) {
                 Text("Saved as a 32-bit FITS (for Siril, PixInsight, etc.) and a stretched JPG.", style = MaterialTheme.typography.bodySmall)
                 st.savedTo?.let { Text("Saved to $it.", color = MaterialTheme.colorScheme.primary) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { pickFolder.launch(vm.savedDestination()) }) { Text("Save to folder") }
+                    Button(onClick = {
+                        if (PhoneDownloads.needsPermission && ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
+                            askStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        else vm.saveStackToDownloads(session)
+                    }) { Text("Save to Downloads") }
+                    OutlinedButton(onClick = { vm.stackFitsFile(session) { f -> PhoneDownloads.openWith(context, f) } }) { Text("Open FITS in…") }
+                }
+                Text("Save to Downloads puts the FITS and JPG in Downloads/FitsMate, where FITS and astro processing apps can find them. Open FITS in… hands the FITS straight to another app.", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { pickFolder.launch(vm.savedDestination()) }) { Text("Save to folder") }
                     OutlinedButton(onClick = {
                         vm.shareStack(session) { files ->
                             val uris = ArrayList(files.map { FileProvider.getUriForFile(context, "app.fitsmate.files", it) })

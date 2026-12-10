@@ -376,6 +376,9 @@ server to one network, such as the PC's Tailscale address. Any browser works too
 - **Finish pictures from the phone.** Open a Final picture to **Download** or **Share** it, **✂ Crop**
   it by dragging a box, **Sign & info** it with your signature and an info box, or **🗑 Delete** it (to
   the PC's Recycle Bin). A signed version becomes the object's picture.
+- **Stacked FITS on the phone.** Under each object's **Stacks**, **Download FITS** saves the stack to the
+  phone's **Downloads/FitsMate** folder, and **Open in…** (in the FitsMate app) hands it straight to
+  another app on the phone, such as a FITS viewer or processing app.
 
 
 ## Back up the archive

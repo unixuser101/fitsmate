@@ -261,7 +261,9 @@ function render() {
       if (o.outputs.length) {
         h += '<h3>Stacks</h3><div class="outputs">' + o.outputs.map(out =>
           '<div class="output">' + (out.jpg ? '<img loading="lazy" src="' + fileUrl(out.jpg) + '" data-view="' + esc(out.jpg) + '" data-cap="' + esc(out.name) + '" alt="">' : '') +
-          esc(out.saved) + (out.subs ? ' · ' + out.subs + ' subs' : '') + '<br><a href="' + fileUrl(out.path, 1) + '">Download FITS</a></div>').join('') + '</div>';
+          esc(out.saved) + (out.subs ? ' · ' + out.subs + ' subs' : '') + '<br><a href="' + fileUrl(out.path, 1) + '">Download FITS</a>' +
+          (inApp('open') ? ' · <a href="#" data-openfits="' + esc(out.path) + '">Open in…</a>' : '') + '</div>').join('') + '</div>';
+        if (inApp('open')) h += '<div class="dim" style="font-size:12px;margin:2px 0 6px">Download FITS saves it to the phone\'s Downloads/FitsMate folder. Open in… hands it straight to another app on the phone.</div>';
       }
       if (o.finals.length) {
         // Every Final shows as a JPG made on the PC, so TIFF and FITS edits open on a phone too.
@@ -304,6 +306,8 @@ function updateBar() {
 }
 
 $('list').addEventListener('click', e => {
+  const of = e.target.closest('[data-openfits]');
+  if (of) { e.preventDefault(); FitsMate.open(location.origin + fileUrl(of.dataset.openfits), of.dataset.openfits.split(/[\\/]/).pop()); return; }
   const v = e.target.closest('[data-view]');
   if (v) { showPicture(v.dataset.src || fileUrl(v.dataset.view), v.dataset.cap || '', fileUrl(v.dataset.view), v.dataset.view); return; }
   const mv = e.target.closest('[data-move]');
@@ -410,6 +414,8 @@ function showPicture(url, cap, original, path) {
 }
 $('viewClose').onclick = () => { cropEnd(); $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); };
 // Share: the phone app shares the file itself; a browser that can share files does too.
+// The FitsMate phone app's own helpers (share, open in another app), when this page runs inside it.
+function inApp(fn) { return !!(window.FitsMate && FitsMate[fn]); }
 function canShare() { return !!(window.FitsMate && FitsMate.share) || !!(navigator.canShare && navigator.share); }
 $('vShare').onclick = async () => {
   if (!viewPath) return;

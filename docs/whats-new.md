@@ -5,6 +5,16 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Download stacked FITS to the phone for other processing apps (phone)
+
+A stack made on the phone now has **Save to Downloads**, which puts the 32-bit FITS and the JPG in
+**Downloads/FitsMate/<night>**, where file managers and FITS or astro processing apps can find
+them. **Open FITS in…** hands the stacked FITS straight to another app, the way "Open with" does.
+
+In **Star Archive on PC**, each stack still has **Download FITS** (saved to Downloads/FitsMate on the
+phone) and now also **Open in…**, which fetches the stack from the PC and offers every app on the
+phone that opens files. **Share** on a FITS now offers every app instead of only picture apps.
+
 ## Watch SASpro work: a step bar and a clock (Windows, phone)
 
 While Finish in SASpro is running, the Library and the Final pictures window on the PC show a
