@@ -63,7 +63,9 @@ private fun Section.icon(): ImageVector = when (this) {
     Section.TELESCOPE -> Icons.Filled.Wifi
     Section.STACKING -> Icons.Filled.Layers
     Section.PICTURES -> Icons.Filled.PhotoLibrary
+    Section.GALLERY -> PictureFrameIcon
     Section.WORKFLOWS -> PipeworkIcon
+    Section.PROFILE -> ProfileIcon
     Section.ARCHIVE -> Icons.Filled.Build
     Section.SETTINGS -> Icons.Filled.Settings
 }

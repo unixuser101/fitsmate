@@ -124,3 +124,10 @@ tasks.register<JavaExec>("demoWorkflows") {
     mainClass.set("app.fitsmate.desktop.DemoWorkflowsKt")
     args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path)
 }
+
+// The web gallery and the profile: a Library of six objects, the gallery built from it, and both pages.
+tasks.register<JavaExec>("demoGallery") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("app.fitsmate.desktop.DemoGalleryKt")
+    args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path, project.findProperty("galleryPictures")?.toString() ?: "")
+}

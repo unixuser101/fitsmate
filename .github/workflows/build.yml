@@ -112,6 +112,10 @@ jobs:
           set -o pipefail
           (sudo apt-get update -qq && sudo apt-get install -y siril) >/dev/null 2>&1 || echo "Siril not installed: the demo uses a stand-in"
           xvfb-run -a -s "-screen 0 1400x900x24" ./gradlew :desktop:demoWorkflows --stacktrace | tee -a demo.log
+      - name: Web gallery and profile (the gallery built from a Library, its map, both pages)
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1500x1000x24" ./gradlew :desktop:demoGallery --stacktrace | tee -a demo.log
       - name: Collect screenshots
         run: |
           mkdir shots

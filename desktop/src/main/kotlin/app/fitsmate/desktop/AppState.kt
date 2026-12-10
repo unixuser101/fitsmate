@@ -50,7 +50,7 @@ import java.net.URI
 import java.security.MessageDigest
 
 /** The left menu's sections. */
-enum class Section(val label: String) { LIBRARY("Library"), TELESCOPE("Telescope"), STACKING("Stacking"), PICTURES("Pictures"), WORKFLOWS("Workflows"), ARCHIVE("Archive tools"), SETTINGS("Settings") }
+enum class Section(val label: String) { LIBRARY("Library"), TELESCOPE("Telescope"), STACKING("Stacking"), PICTURES("Pictures"), GALLERY("Gallery"), WORKFLOWS("Workflows"), ARCHIVE("Archive tools"), PROFILE("Profile"), SETTINGS("Settings") }
 
 sealed interface Screen {
     data object Connect : Screen
@@ -72,6 +72,10 @@ sealed interface Screen {
     data object Pictures : Screen
     /** The workflow builder: boxes for tools from SASpro, RC Astro, Siril, GraXpert and StarNet, joined by pipes. */
     data object Workflows : Screen
+    /** The web gallery: a page of your Final pictures with the info boxes, telescopes and your profile. */
+    data object Gallery : Screen
+    /** About you: name, photo, bio, where you observe from and your kit. */
+    data object Profile : Screen
     data object ArchiveTools : Screen
     data object Settings : Screen
     /** FITS files opened one by one (Open FITS files…, or "Open with" from Explorer). */
@@ -168,6 +172,8 @@ class AppState {
         Screen.Stacking, Screen.Batch, is Screen.Combine, is Screen.Files -> Section.STACKING
         Screen.Pictures -> Section.PICTURES
         Screen.Workflows -> Section.WORKFLOWS
+        Screen.Gallery -> Section.GALLERY
+        Screen.Profile -> Section.PROFILE
         Screen.ArchiveTools -> Section.ARCHIVE
         Screen.Settings -> Section.SETTINGS
         Screen.Sessions, is Screen.Detail, is Screen.Review, is Screen.Stack, is Screen.Planetary -> if (isLocal) Section.STACKING else Section.TELESCOPE
@@ -175,7 +181,7 @@ class AppState {
 
     /** The last work screen of each section (a telescope's nights, a running stack), to come back to from the menu. */
     private val sectionWork = mutableMapOf<Section, Screen>()
-    private fun isSectionPage(s: Screen) = s == Screen.Connect || s == Screen.Telescope || s == Screen.Stacking || s == Screen.Pictures || s == Screen.Workflows || s == Screen.ArchiveTools || s == Screen.Settings
+    private fun isSectionPage(s: Screen) = s == Screen.Connect || s == Screen.Telescope || s == Screen.Stacking || s == Screen.Pictures || s == Screen.Workflows || s == Screen.Gallery || s == Screen.Profile || s == Screen.ArchiveTools || s == Screen.Settings
 
     /** A click on the left menu: the section's work in progress if there is one, else its page. A second click shows the page. */
     fun goTo(sec: Section) {
@@ -192,6 +198,8 @@ class AppState {
             Section.STACKING -> Screen.Stacking
             Section.PICTURES -> Screen.Pictures
             Section.WORKFLOWS -> Screen.Workflows
+            Section.GALLERY -> Screen.Gallery
+            Section.PROFILE -> Screen.Profile
             Section.ARCHIVE -> Screen.ArchiveTools
             Section.SETTINGS -> Screen.Settings
         }
@@ -1573,7 +1581,7 @@ class AppState {
             is Screen.Planetary -> if (planetary.running) s else Screen.Detail(s.session)
             is Screen.Detail -> Screen.Sessions
             Screen.Sessions -> { val home = if (isLocal) Screen.Stacking else Screen.Telescope; disconnect(); home }
-            Screen.Connect, Screen.Telescope, Screen.Stacking, Screen.Pictures, Screen.Workflows, Screen.ArchiveTools, Screen.Settings -> s
+            Screen.Connect, Screen.Telescope, Screen.Stacking, Screen.Pictures, Screen.Workflows, Screen.Gallery, Screen.Profile, Screen.ArchiveTools, Screen.Settings -> s
             Screen.Batch -> if (batchRunning) s else if (libraryTree.isNotEmpty() && client != null) { libraryOutputs = findOutputs(libraryTree); Screen.Library } else Screen.Sessions
             Screen.Library -> Screen.Sessions
             is Screen.Combine -> if (stack.running) s else { stack = StackJob(); Screen.Stacking }
@@ -3041,6 +3049,138 @@ class AppState {
     }
 
     init { if (serverOn) restartServer() }
+
+    // ---- Profile: the astronomer behind the pictures ----
+
+    private val profileFile = File(home, "profile.json")
+    /** Your profile, as last saved. */
+    var profile by mutableStateOf(Profile.load(profileFile))
+        private set
+    /** Your photo for the profile and the gallery, a square JPG kept beside the settings. */
+    val profilePhotoFile: File get() = File(home, "profile-photo.jpg")
+    /** Changes each time the photo is replaced, so the page shows the new one. */
+    var profilePhotoStamp by mutableStateOf(profilePhotoFile.lastModified())
+        private set
+
+    fun saveProfile(p: Profile) {
+        try { Profile.save(profileFile, p); profile = p }
+        catch (e: Exception) { error = "Could not save your profile: ${e.message}" }
+    }
+
+    /** Uses picture [f] as your photo: cropped square and kept by FitsMate (the original isn't touched). */
+    fun chooseProfilePhoto(f: File?) {
+        if (f == null) { profilePhotoFile.delete(); profilePhotoStamp = 0L; return }
+        task {
+            io {
+                val img = javax.imageio.ImageIO.read(f) ?: throw IOException("${f.name} isn't a picture FitsMate can read (use a JPG or PNG).")
+                FinalCard.writeJpeg(Profile.squarePhoto(img), profilePhotoFile, 0.92f)
+            }
+            profilePhotoStamp = profilePhotoFile.lastModified()
+        }
+    }
+
+    /** The telescopes in your Library, by name, for "Add my telescopes" on the Profile page. */
+    fun libraryScopes(): List<app.fitsmate.core.ScopeIdentity.Scope> = libraryTree.flatMap { it.scopes }.filter { it.subs > 0 }
+        .groupBy { it.name.trim().lowercase() }.values.map { g -> app.fitsmate.core.ScopeIdentity.Scope(g.first().kind, g.first().name.trim()) }
+        .sortedBy { it.label.lowercase() }
+
+    /** The observing site written in your newest stacks (SITELAT / SITELONG), for the map. Runs off the main thread. */
+    suspend fun siteFromStacks(): Pair<Double, Double>? = io {
+        libraryTree.flatMap { t -> (libraryOutputs[t.name]?.map { it.file } ?: emptyList()) + t.stacks.map { it.file } }
+            .filter { it.isFile }.sortedByDescending { it.lastModified() }.take(40).firstNotNullOfOrNull { f ->
+                runCatching { f.inputStream().buffered().use { app.fitsmate.core.Fits.readHeader(it) } }.getOrNull()?.let { h ->
+                    val lat = h.double("SITELAT"); val lon = h.double("SITELONG")
+                    if (lat != null && lon != null && (lat != 0.0 || lon != 0.0) && lat in -90.0..90.0 && lon in -180.0..180.0) lat to lon else null
+                }
+            }
+    }
+
+    // ---- Gallery: a web page of your Final pictures ----
+
+    var galleryOptions by mutableStateOf(GalleryOptions(
+        title = prefs.getProperty("gallery.title", ""), subtitle = prefs.getProperty("gallery.subtitle", ""),
+        showInfo = prefs.getProperty("gallery.info", "true") == "true", showScopes = prefs.getProperty("gallery.scopes", "true") == "true",
+        showProfile = prefs.getProperty("gallery.profile", "true") == "true", showMap = prefs.getProperty("gallery.map", "true") == "true",
+        sign = prefs.getProperty("gallery.sign", "false") == "true",
+    ))
+        private set
+    fun chooseGalleryOptions(o: GalleryOptions) {
+        galleryOptions = o
+        prefs.setProperty("gallery.title", o.title); prefs.setProperty("gallery.subtitle", o.subtitle)
+        prefs.setProperty("gallery.info", o.showInfo.toString()); prefs.setProperty("gallery.scopes", o.showScopes.toString())
+        prefs.setProperty("gallery.profile", o.showProfile.toString()); prefs.setProperty("gallery.map", o.showMap.toString())
+        prefs.setProperty("gallery.sign", o.sign.toString()); savePrefs()
+    }
+
+    /** Where the gallery is written: chosen once, else a Gallery folder in the Library. */
+    var galleryFolder by mutableStateOf(prefs.getProperty("gallery.folder")?.let(::File))
+        private set
+    fun chooseGalleryFolder(f: File) { galleryFolder = f; prefs.setProperty("gallery.folder", f.path); savePrefs() }
+    val galleryOut: File? get() = galleryFolder ?: (libraryRoot ?: archiveSource)?.let { File(it, "Gallery") }
+
+    /** Pictures left out of the gallery by hand, by path. */
+    var galleryLeftOut by mutableStateOf(prefs.getProperty("gallery.leftOut", "").split('\n').filter { it.isNotBlank() }.toSet())
+        private set
+    fun setInGallery(f: File, on: Boolean) {
+        galleryLeftOut = if (on) galleryLeftOut - f.path else galleryLeftOut + f.path
+        prefs.setProperty("gallery.leftOut", galleryLeftOut.joinToString("\n")); savePrefs()
+    }
+
+    /** "Building…" while the gallery is made, with the picture it is on. */
+    var galleryWorking by mutableStateOf<String?>(null)
+        private set
+    /** The gallery's index.html once it has been built in this run of FitsMate (or found from before). */
+    var galleryIndex by mutableStateOf<File?>(null)
+        private set
+
+    /**
+     * The picture each object shows in the gallery: the one chosen as its picture in the Library,
+     * else its newest Final that a browser can show (not FITS).
+     */
+    fun galleryCandidates(): List<Pair<app.fitsmate.core.LibraryTree.Target, File>> = libraryTree.mapNotNull { t ->
+        val ok = t.finals.filter { it.extension.lowercase() in setOf("jpg", "jpeg", "png", "tif", "tiff") }
+        val pick = thumbnailChoice(t)?.takeIf { it in ok } ?: ok.firstOrNull()
+        pick?.let { t to it }
+    }.sortedByDescending { it.second.lastModified() }
+
+    /** What the gallery says about picture [f] of [t]: its title, kind, telescopes and info box. */
+    fun galleryPicture(t: app.fitsmate.core.LibraryTree.Target, f: File): GalleryPicture {
+        val dsoType = app.fitsmate.core.sky.DeepSky.find(t.name)?.type?.let { app.fitsmate.core.PictureInfo.typeName(it) }
+        val info = runCatching { cardStart(f).lines }.getOrDefault(app.fitsmate.core.PictureInfo.lines(t))
+        return GalleryPicture(
+            file = f, objectName = t.name, title = app.fitsmate.core.PictureInfo.title(t.name), type = dsoType,
+            scopes = t.scopes.filter { it.subs > 0 }.map { app.fitsmate.core.ScopeIdentity.Scope(it.kind, it.name) }.distinctBy { it.label.lowercase() },
+            info = info, integration = if (t.seconds > 0) app.fitsmate.core.LibraryTree.minutes(t.seconds) else null,
+            seconds = t.seconds, nights = t.nights, newest = t.scopes.flatMap { it.nights }.mapNotNull { it.night }.maxOrNull(),
+        )
+    }
+
+    /** Builds the gallery into [galleryOut] and opens it in the browser. */
+    fun buildGallery(open: Boolean = true) {
+        val out = galleryOut ?: run { error = "Open your Library first, or choose a folder for the gallery."; return }
+        val picks = galleryCandidates().filter { it.second.path !in galleryLeftOut }
+        task {
+            galleryWorking = "Getting ready…"
+            try {
+                val sigOn = cardFlag("sigImage", false) && signatureImageFile.isFile
+                val sigImg = if (sigOn) io { runCatching { javax.imageio.ImageIO.read(signatureImageFile) }.getOrNull() } else null
+                val logoImg = if (logoImageFile.isFile) io { runCatching { javax.imageio.ImageIO.read(logoImageFile) }.getOrNull() } else null
+                val pics = io { picks.map { (t, f) -> galleryPicture(t, f) } }
+                val o = galleryOptions.copy(signature = signature)
+                val r = io {
+                    Gallery.build(out, pics, profile, profilePhotoFile.takeIf { it.isFile }, o, sigImg, logoImg.takeIf { o.sign }, cacheDir) { galleryWorking = it }
+                }
+                galleryIndex = r.index
+                if (open) browse(r.index.toURI().toString())
+                val mapNote = if (o.showProfile && o.showMap && profile.showMap && profile.hasLocation && !r.map) "\nThe map couldn't be fetched (no internet?): the gallery shows your place with a link to the map instead." else ""
+                notice = "Gallery ready: ${r.pictures} pictures in ${out.path}. Open index.html in any browser, or copy the whole folder to a web host." +
+                    (if (r.skipped.isNotEmpty()) "\nLeft out: " + r.skipped.joinToString("; ") else "") + mapNote
+            } finally { galleryWorking = null }
+        }
+    }
+
+    /** The gallery from an earlier build, if its page is there. */
+    fun galleryBuilt(): File? = galleryIndex ?: galleryOut?.let { File(it, "index.html") }?.takeIf { it.isFile }
 
     // Thumbnails: the newest stack's JPG, else a stretched preview of a sub from the biggest night.
     val thumbnails = mutableStateMapOf<String, ImageBitmap?>()

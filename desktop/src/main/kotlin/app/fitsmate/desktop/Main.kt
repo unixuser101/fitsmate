@@ -209,6 +209,8 @@ fun App(state: AppState) {
                 Screen.Stacking -> StackingScreen(state)
                 Screen.Pictures -> PicturesScreen(state)
                 Screen.Workflows -> WorkflowsScreen(state)
+                Screen.Gallery -> GalleryScreen(state)
+                Screen.Profile -> ProfileScreen(state)
                 Screen.ArchiveTools -> ArchiveToolsScreen(state)
                 Screen.Settings -> SettingsScreen(state)
                 Screen.Sessions -> SessionsScreen(state)
