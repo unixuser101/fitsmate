@@ -2735,6 +2735,112 @@ class AppState {
         }
     }
 
+    // ---- Training mode: several versions of one stack, the person picks the best ----
+
+    class TrainingVersion(val variant: SasProWorkflows.Variant, val fits: File, val jpg: File, val grade: app.fitsmate.core.ResultGrade.Grade?)
+    data class TrainingJob(val stack: File, val workflowId: String, val profile: String, val profileLabel: String, val objectName: String?,
+                           val round: Int, val centre: Map<String, Map<String, Double>>, val versions: List<TrainingVersion> = emptyList(),
+                           val running: Boolean = true, val error: String? = null, val picked: String? = null)
+    var training by mutableStateOf<TrainingJob?>(null)
+
+    private fun trainingDir(stack: File) = File(File(finalFolderFor(stack), SasProWorkflows.PARTS_FOLDER), "Training_" + stack.name.substringBeforeLast('.').take(60))
+
+    /** Training mode, from a button: round 1 on [stack] with workflow [chosen]. */
+    fun startTraining(stack: File, chosen: SasProWorkflows.Workflow) = task {
+        runCatching { train(stack, chosen.id, emptyMap(), 1) }.onFailure { e -> training = training?.copy(running = false, error = e.message ?: e.toString()) }
+    }
+
+    /**
+     * Makes the versions of round [round] (see [SasProWorkflows.trainingVariants]) around [centre], the
+     * slider values of the last pick. The steps before the stretch run once and are shared.
+     */
+    suspend fun train(stack: File, workflowId: String, centre: Map<String, Map<String, Double>>, round: Int) {
+        val base = SasProWorkflows.byId(workflowId) ?: throw IOException("Unknown workflow $workflowId.")
+        val sas = sasPro ?: throw IOException("SASpro isn't on this PC.")
+        val (objectName, profile) = io { profileOf(stack) }
+        val wf = tuned(base, profile.key, objectName).with(centre)
+        val spread = if (round <= 1) 1.0 else maxOf(0.25, 1.0 / round)
+        val variants = SasProWorkflows.trainingVariants(wf, spread)
+        training = TrainingJob(stack, workflowId, profile.key, profile.label, objectName, round, centre)
+        sasProLock.withLock {
+            try {
+                val dir = trainingDir(stack).apply { io { deleteRecursively(); mkdirs() } }
+                val cache = stepCache(File(dir, "training.fits"))
+                val done = ArrayList<TrainingVersion>()
+                for ((k, v) in variants.withIndex()) {
+                    val out = File(dir, "Version ${v.name}.fits")
+                    val run = wf.with(v.overrides)
+                    sasProWorking = "Training, version ${v.name} of ${variants.size}: ${v.about}"
+                    val rep = io {
+                        SasProWorkflows.run(sas, run, stack, out, sasProWork, log = {}, rc = rcAstro, stepsDir = SasProWorkflows.stepsFolder(out), cacheDir = cache,
+                            count = { d, t -> sasProDone = k * t + d; sasProTotal = variants.size * t },
+                            progress = { step -> sasProWorking = "Training, version ${v.name} of ${variants.size}: $step" },
+                            about = mapOf("profile" to profile.key, "profileWhy" to profile.why, "object" to (objectName ?: ""), "training" to v.about))
+                    }
+                    val jpg = File(dir, "Version ${v.name}.jpg")
+                    io { SasProWorkflows.writeJpg(out, jpg) }
+                    done += TrainingVersion(v, out, jpg, rep.grade)
+                    training = training?.copy(versions = done.toList())
+                }
+                training = training?.copy(running = false)
+            } finally { sasProWorking = null }
+        }
+    }
+
+    /**
+     * The person picked version [name]: it becomes the object's Final result (like a Finish), the pick is
+     * kept in the ratings (picked = good, the others = passed over), and its sliders become the starting
+     * values for this kind of object. Returns the new Final picture (JPG).
+     */
+    suspend fun pickTraining(name: String): File {
+        val t = training ?: throw IOException("No training run.")
+        val v = t.versions.firstOrNull { it.variant.name == name } ?: throw IOException("No version $name.")
+        val wfName = SasProWorkflows.byId(t.workflowId)?.name ?: t.workflowId
+        val dir = finalFolderFor(t.stack)
+        val baseName = t.stack.name.substringBeforeLast('.') + "_SASpro_" + wfName.replace(Regex("[^A-Za-z0-9]+"), "")
+        val jpg = io {
+            val out = File(dir, freeName(dir, "$baseName.fits"))
+            v.fits.copyTo(out, overwrite = true)
+            val jpg = File(dir, out.name.substringBeforeLast('.') + ".jpg")
+            v.jpg.copyTo(jpg, overwrite = true)
+            SasProWorkflows.stepsFolder(v.fits).copyRecursively(SasProWorkflows.stepsFolder(out), overwrite = true)
+            File(dir, out.name.substringBeforeLast('.') + "_log.txt").writeText("Training mode, round ${t.round}: picked version ${v.variant.name} (${v.variant.about}) of " +
+                t.versions.joinToString { it.variant.name + " " + it.variant.about } + "\nStack: ${t.stack.path}\nFitsMate build ${BuildInfo.BUILD}\n\n" +
+                SasProWorkflows.byId(t.workflowId)!!.let { tuned(it, t.profile, t.objectName).with(t.centre).with(v.variant.overrides).settings() } +
+                (v.grade?.let { "\n" + it.lines().joinToString("\n") } ?: ""))
+            jpg
+        }
+        refreshFinals(always = true)
+        io {
+            rateFinal(jpg, "good")
+            for (o in t.versions) if (o !== v) runCatching {
+                val line = org.json.JSONObject().put("time", java.time.Instant.now().toString()).put("picture", o.fits.path).put("object", t.objectName)
+                    .put("profile", t.profile).put("workflow", t.workflowId).put("rating", "passed").put("training", o.variant.about)
+                    .put("grade", o.grade?.let { SasProWorkflows.gradeJson(it) } ?: org.json.JSONObject.NULL)
+                synchronized(this) { ratingsFile.appendText(line.toString() + "\n") }
+            }
+        }
+        useAsDefaults(jpg)
+        training = t.copy(picked = name)
+        return jpg
+    }
+
+    /** Another round around the pick: its sliders are the new middle, and the versions are closer together. */
+    fun trainAgain() = task {
+        val t = training ?: return@task
+        val v = t.versions.firstOrNull { it.variant.name == t.picked } ?: return@task
+        val centre = HashMap<String, HashMap<String, Double>>()
+        for (m in listOf(t.centre, v.variant.overrides)) for ((step, vals) in m) centre.getOrPut(step) { HashMap() }.putAll(vals)
+        runCatching { train(t.stack, t.workflowId, centre, t.round + 1) }.onFailure { e -> training = training?.copy(running = false, error = e.message ?: e.toString()) }
+    }
+
+    /** Ends training and removes its versions (the picked one is already in Final). */
+    fun endTraining() {
+        val t = training ?: return
+        training = null
+        if (!t.running) runCatching { trainingDir(t.stack).deleteRecursively() }
+    }
+
     // ---- Sliders on the step boxes: saved per workflow, they become its defaults ----
 
     /** The slider values saved for workflow (or look) [id]: step label → slider key → value. */

@@ -873,6 +873,41 @@ object SasProWorkflows {
         file.writeText(j.put("rating", rating).put("ratedAt", java.time.Instant.now().toString()).toString(2))
     }
 
+    /** One version in Training mode: what it changes, as slider overrides (step label → slider → value). */
+    class Variant(val name: String, val about: String, val overrides: Map<String, Map<String, Double>>)
+
+    /**
+     * Training mode's versions of [wf] (its sliders as they stand: profile, saved values and the last
+     * pick): as it is, softer with the core held back, punchier, and darker with fewer stars. [spread]
+     * is how far apart they are: 1 for a first round, smaller each round after, so the picks close in.
+     */
+    fun trainingVariants(wf: Workflow, spread: Double): List<Variant> {
+        val all = wf.steps + wf.starless.orEmpty() + wf.stars
+        fun change(vararg d: Triple<String, String, Double>): Map<String, Map<String, Double>> {
+            val out = LinkedHashMap<String, LinkedHashMap<String, Double>>()
+            for ((step, key, delta) in d) {
+                if (step == PUT_BACK) {
+                    if (wf.starless == null) continue
+                    out.getOrPut(step) { LinkedHashMap() }[key] = Math.round((wf.starAmount + delta * spread).coerceIn(starAmountKnob.min, starAmountKnob.max) * 1000) / 1000.0; continue
+                }
+                val t = all.filterIsInstance<Step.Tool>().firstOrNull { it.label == step } ?: continue
+                val k = t.knobs.firstOrNull { it.key == key } ?: continue
+                out.getOrPut(step) { LinkedHashMap() }[key] = Math.round((t.value(k) + delta * spread).coerceIn(k.min, k.max) * 1000) / 1000.0
+            }
+            return out
+        }
+        val st = "Statistical Stretch"
+        return listOf(
+            Variant("A", "As now", emptyMap()),
+            Variant("B", "Softer, core held back", change(Triple(st, "target_median", -0.02), Triple(st, "hdr_amount", 0.15), Triple(HDR_STEP, "amount", 0.5),
+                Triple("Curves", "amount", -0.12), Triple("Saturation", "strength", -0.3))),
+            Variant("C", "Punchier: more contrast and colour", change(Triple(st, "target_median", 0.02), Triple(st, "hdr_amount", -0.1),
+                Triple("Curves", "amount", 0.15), Triple("Saturation", "strength", 0.35))),
+            Variant("D", "Darker sky, fewer stars", change(Triple(st, "target_median", -0.015), Triple(st, "blackpoint_sigma", -0.5),
+                Triple(PUT_BACK, "star_amount", -0.3), Triple("Remove Green (SCNR)", "amount", 0.15))),
+        )
+    }
+
     fun anyWorkflow(id: String): Workflow? = (all + adjustments).firstOrNull { it.id == id }
 
     /** The file in a steps folder that lists the steps ([Shot]s) in order. */
