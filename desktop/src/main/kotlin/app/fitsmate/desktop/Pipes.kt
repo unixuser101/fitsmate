@@ -122,6 +122,8 @@ object Pipes {
         PipeTool(FINAL, PipeProgram.FITSMATE, "Final picture", "Where the result goes: saved in the object's Final folder as FITS and JPG.", outputs = emptyList()),
         PipeTool("fm.crop", PipeProgram.FITSMATE, "Crop edges", "Trims the ragged, thinly stacked edges of a stack. Best first, before anything measures the background.",
             params = SasProWorkflows.cropKnobs.map { k -> PipeParam(k.key, k.label, k.min, k.max, k.default, k.whole, help = SasProWorkflows.sliderHelp("Crop edges", k.key)) }),
+        PipeTool("fm.neutral", PipeProgram.FITSMATE, SasProWorkflows.NEUTRAL_STEP, "Evens out the sky's colour while the image is linear, so the sky comes out grey. Put it just before the stretch.",
+            params = SasProWorkflows.neutralKnobs.map { k -> PipeParam(k.key, k.label, k.min, k.max, k.default, k.whole, help = SasProWorkflows.sliderHelp(SasProWorkflows.NEUTRAL_STEP, k.key)) }),
         PipeTool("fm.starsback", PipeProgram.FITSMATE, "Put stars back", "Screen-blends a stars-only image back onto a starless one, as SASpro's Add Stars does.",
             inputs = listOf("starless", "stars"),
             params = listOf(PipeParam("star_amount", "Star amount", 0.0, 1.5, 1.0, help = SasProWorkflows.sliderHelp(SasProWorkflows.PUT_BACK, "star_amount")))),
@@ -267,6 +269,7 @@ object Pipes {
         fun box(tool: String, x: Float, y: Float, values: Map<String, Double> = emptyMap()) = PipeNode(newId(), tool, x, y, values).also { nodes += it }
         fun join(a: PipeNode, ao: String, b: PipeNode, bi: String) { links += PipeLink(a.id, ao, b.id, bi) }
         fun toolFor(st: SasProWorkflows.Step): Pair<String, Map<String, Double>> = when (st) {
+            is SasProWorkflows.Step.Neutral -> "fm.neutral" to SasProWorkflows.neutralKnobs.associate { it.key to st.value(it) }
             is SasProWorkflows.Step.Crop -> "fm.crop" to SasProWorkflows.cropKnobs.associate { it.key to st.value(it) }
             is SasProWorkflows.Step.Rc -> "rc.${st.product}" to wf.rcValues[st.label].orEmpty()
             is SasProWorkflows.Step.Tool -> "sas." + slug(st.label) to st.knobs.associate { it.key to st.value(it) }
@@ -487,6 +490,7 @@ object Pipes {
         fun num(x: Double) = String.format(java.util.Locale.ROOT, "%.4f", x).trimEnd('0').trimEnd('.')
         return when (t.program) {
             PipeProgram.FITSMATE -> when (t.id) {
+                "fm.neutral" -> { val o = temp(""); log("  Neutral sky: " + SkyNeutral.apply(input, o, d("amount"))); one(o) }
                 "fm.crop" -> { val o = temp(""); val c = EdgeCrop.crop(input, o, d("tolerance"), d("extra") / 100.0); log("  Edge crop: ${c.describe()}"); one(o) }
                 "fm.starsback" -> { val a = d("star_amount").toFloat(); val o = temp("")
                     SasProWorkflows.combine(ins[0], ins[1], o, header) { s, st -> 1f - (1f - s.coerceIn(0f, 1f)) * (1f - (st * a).coerceIn(0f, 1f)) }; one(o) }

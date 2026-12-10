@@ -296,7 +296,14 @@ object SasProWorkflows {
             fun value(k: Knob) = values[k.key] ?: k.default
             fun with(v: Map<String, Double>?): Crop = if (v.isNullOrEmpty()) this else Crop(label, values + v.filterKeys { k -> cropKnobs.any { it.key == k } })
         }
+        /** FitsMate's own sky colour fix while linear: lifts the lower colours of the sky to the highest, so the background comes out grey (see [SkyNeutral]). */
+        class Neutral(label: String, val values: Map<String, Double> = emptyMap()) : Step(label) {
+            fun value(k: Knob) = values[k.key] ?: k.default
+            fun with(v: Map<String, Double>?): Neutral = if (v.isNullOrEmpty()) this else Neutral(label, values + v.filterKeys { k -> neutralKnobs.any { it.key == k } })
+        }
     }
+    val neutralKnobs = listOf(Knob("amount", "Neutral sky (0 = off)", 0.0, 1.0, 1.0))
+    const val NEUTRAL_STEP = "Neutral sky"
     val cropKnobs = listOf(Knob("tolerance", "Edge noise allowed (lower crops more)", 1.1, 3.0, 1.5), Knob("extra", "Extra trim each side (%)", 0.0, 10.0, 1.0))
 
     /**
@@ -316,7 +323,7 @@ object SasProWorkflows {
     ) {
         /** This workflow with the sliders set from [o] (step label → slider key → value). */
         fun with(o: Map<String, Map<String, Double>>): Workflow {
-            fun List<Step>.set() = map { st -> when (st) { is Step.Tool -> st.with(o[st.label]); is Step.Crop -> st.with(o[st.label]); else -> st } }
+            fun List<Step>.set() = map { st -> when (st) { is Step.Tool -> st.with(o[st.label]); is Step.Crop -> st.with(o[st.label]); is Step.Neutral -> st.with(o[st.label]); else -> st } }
             val rcLabels = (steps + starless.orEmpty() + stars).filterIsInstance<Step.Rc>().map { it.label } + "StarXTerminator"
             return Workflow(id, name, basedOn, description, steps.set(), starless?.set(), stars.set(), o[PUT_BACK]?.get("star_amount") ?: starAmount,
                 rcValues + o.filterKeys { it in rcLabels })
@@ -344,6 +351,7 @@ object SasProWorkflows {
             (if (st.colourOnly) " (colour only)" else "") + (st.skipWhen?.let { " (skipped when the stack says $it=T: FitsMate already did it)" } ?: "")
         is Step.Ai -> "SASpro " + st.args.joinToString(" ")
         is Step.Rc -> "rc-astro ${st.product}" + (if (st.args.isEmpty()) ", RC Astro's own settings" else " " + st.args.joinToString(" "))
+        is Step.Neutral -> "FitsMate neutral sky: the sky's colours evened out before the stretch, amount %.2f".format(st.value(neutralKnobs[0]))
         is Step.Crop -> "FitsMate edge crop: trims edges noisier than %.2fx the middle, then %.1f%% more each side".format(st.value(cropKnobs[0]), st.value(cropKnobs[1]))
     }
 
@@ -368,6 +376,11 @@ object SasProWorkflows {
     private val green = Step.Tool("Remove Green (SCNR)", "remove_green", mapOf("amount" to 0.6), colourOnly = true,
         knobs = listOf(Knob("amount", "Green removed", 0.0, 1.0, 0.6)))
     private val cropEdges = Step.Crop("Crop edges")
+    // A colour cast in the sky (teal or navy with a dual-band LP filter, where the sky is mostly OIII)
+    // comes from the sky sitting at different levels in R, G and B before the stretch: the stretch then
+    // crushes the lowest one to black. Found on David's M 16: red was 0 in the whole sky. Evening the
+    // sky out first gives a grey sky and keeps the faint red nebula; David picked it blind over the old one.
+    private val skyNeutral = Step.Neutral(NEUTRAL_STEP)
     // Core protection for bright nebulae (M 42, M 8, M 17...): SASpro's WaveScale HDR squeezes the
     // bright large-scale structure so the core keeps its detail instead of going white. Off (0) for
     // other objects; the bright-nebula profile turns it on. Tried on David's M 42 stack: the area
@@ -391,20 +404,20 @@ object SasProWorkflows {
         Workflow("osc_rc", "Beginner OSC with RC Astro", "Beginner OSC Workflow",
             "The whole canned workflow: gradient, background, colour, BlurXTerminator and NoiseXTerminator while linear, then the stretch. " +
                 "StarXTerminator then takes the stars off so contrast and colour go on the nebula or galaxy alone, and the stars are reduced and put back.",
-            listOf(cropEdges, gradient, neutral, balance, blurX, noiseX, stretch, green),
+            listOf(cropEdges, gradient, neutral, balance, blurX, noiseX, skyNeutral, stretch, green),
             starless = listOf(coreHdr, curves, saturation), stars = listOf(halos, shrink)),
         Workflow("rc", "RC Astro Cleanup", "Cosmic Clarity Cleanup, with RC Astro",
             "Gradient removal, BlurXTerminator and NoiseXTerminator, stretch, contrast and colour. Stars stay in.",
-            listOf(cropEdges, gradient, blurX, noiseX, stretch, green, coreHdr, curves, saturation)),
+            listOf(cropEdges, gradient, blurX, noiseX, skyNeutral, stretch, green, coreHdr, curves, saturation)),
         Workflow("osc", "Beginner OSC (Cosmic Clarity)", "Beginner OSC Workflow",
             "Gradient removal, neutral background, colour balance, Cosmic Clarity sharpen and denoise while linear, stretch, contrast and colour. Stars stay in.",
-            listOf(cropEdges, gradient, neutral, balance, sharpen, denoise, stretch, green, coreHdr, curves, saturation)),
+            listOf(cropEdges, gradient, neutral, balance, sharpen, denoise, skyNeutral, stretch, green, coreHdr, curves, saturation)),
         Workflow("cc", "Cosmic Clarity Cleanup", "Cosmic Clarity Cleanup",
             "Gradient removal, Cosmic Clarity sharpen and denoise, stretch, contrast and colour.",
-            listOf(cropEdges, gradient, sharpen, denoise, stretch, green, coreHdr, curves, saturation)),
+            listOf(cropEdges, gradient, sharpen, denoise, skyNeutral, stretch, green, coreHdr, curves, saturation)),
         Workflow("quick", "Quick finish (no AI)", "Beginner OSC Workflow, without the AI steps",
             "Gradient, background, colour, stretch, contrast and colour. Quickest; needs no GPU or RC Astro.",
-            listOf(cropEdges, gradient, neutral, balance, stretch, green, coreHdr, curves, saturation)),
+            listOf(cropEdges, gradient, neutral, balance, skyNeutral, stretch, green, coreHdr, curves, saturation)),
     )
 
     /** Folder in Final that holds a workflow's starless and stars-only images; the Library leaves it out of the versions. */
@@ -429,7 +442,7 @@ object SasProWorkflows {
         "nebula" to emptyMap(),
         // Bright-cored nebulae (M 42, M 8, M 17, M 20...): core protection on, highlights eased in the
         // stretch, and gentler contrast and colour, which otherwise push the core to white.
-        "nebula-bright" to mapOf(HDR_STEP to mapOf("amount" to 1.0), "Statistical Stretch" to mapOf("hdr_amount" to 0.55), "Remove Green (SCNR)" to mapOf("amount" to 0.8),
+        "nebula-bright" to mapOf(HDR_STEP to mapOf("amount" to 1.0), "Statistical Stretch" to mapOf("hdr_amount" to 0.55), "Remove Green (SCNR)" to mapOf("amount" to 0.4),
             "Curves" to mapOf("amount" to 0.3), "Saturation" to mapOf("strength" to 1.5)),
         // Dual-band (Ha + OIII): strong colour, more green to take out.
         "nebula-dualband" to mapOf("Remove Green (SCNR)" to mapOf("amount" to 0.8), "Saturation" to mapOf("strength" to 2.0)),
@@ -606,6 +619,21 @@ object SasProWorkflows {
                     is Step.Rc -> {
                         current = rcStep(s.product, s.label + lane, s.args, current, s.label) ?: current
                     }
+                    is Step.Neutral -> {
+                        val from = current
+                        val amount = s.value(neutralKnobs[0])
+                        val knobs = JSONArray(neutralKnobs.map { it.json(amount) })
+                        if (amount <= 0.0) { shot(s.label + lane, describe(s), "skipped", null, "off", knobs = knobs); continue }
+                        var what = ""
+                        val (out, kept) = cached(s.label + lane, describe(s)) {
+                            progress(s.label)
+                            val o = temp()
+                            what = SkyNeutral.apply(from, o, amount); log("Neutral sky: $what"); o
+                        }
+                        done += s.label
+                        shot(s.label + lane, describe(s), "split", out, if (kept) "kept from the last run" else what, knobs = knobs)
+                        current = out!!
+                    }
                     is Step.Crop -> {
                         val from = current
                         var what = ""
@@ -778,6 +806,7 @@ object SasProWorkflows {
     fun sliderHelp(step: String, key: String): String? {
         val s = step.lowercase()
         return when {
+            s.startsWith("neutral sky") -> "Evens out the colour of the sky before the stretch, so it comes out grey instead of teal, navy or brown, and faint red nebula isn't lost. 1 is fully grey, 0 switches it off."
             s.startsWith("core protection") && key == "amount" -> "Keeps a bright core (M 42, M 8) from burning out to white by squeezing its brightest large shapes, so the detail inside shows. 0 switches it off; 1 is full strength. On by itself for bright nebulae."
             key == "compression_factor" -> "How hard the bright core is squeezed. Higher shows more inside the core but can look flat or grey; lower keeps more punch."
             key == "tolerance" -> "How much noisier than the middle an edge may be before it is cut off. Lower trims more of the ragged stacking edges; higher keeps more of the picture."
@@ -1001,7 +1030,63 @@ object SasProWorkflows {
  * Finds and trims the edges of a stack that are noisier than its middle (where fewer frames
  * overlapped as the mount drifted or rotated), or empty, before any other processing.
  */
+/**
+ * Evens out the sky's colour while the image is linear: the sky level of each colour is measured on
+ * the darkest 30% of the picture (in blocks, so stars and nebula stay out of it), and the lower
+ * colours are lifted to the highest one. Nothing is clipped, and the object keeps its colour.
+ */
+object SkyNeutral {
+    /** The sky level of each colour plane: the median of the pixels in the darkest 30% of blocks. */
+    fun skyLevels(planes: List<FloatArray>, w: Int, h: Int): DoubleArray {
+        val bs = maxOf(4, minOf(w, h) / 60)
+        val bw = w / bs; val bh = h / bs
+        if (bw < 2 || bh < 2) return DoubleArray(planes.size) { 0.0 }
+        val blk = DoubleArray(bw * bh)
+        for (by in 0 until bh) for (bx in 0 until bw) {
+            var sum = 0.0
+            for (y in by * bs until (by + 1) * bs) for (x in bx * bs until (bx + 1) * bs) { var l = 0.0; for (p in planes) l += p[y * w + x]; sum += l }
+            blk[by * bw + bx] = sum
+        }
+        val thr = blk.sorted()[(blk.size * 0.3).toInt().coerceAtMost(blk.size - 1)]
+        return DoubleArray(planes.size) { c ->
+            val vals = ArrayList<Float>()
+            for (by in 0 until bh) for (bx in 0 until bw) if (blk[by * bw + bx] <= thr)
+                for (y in by * bs until (by + 1) * bs) for (x in bx * bs until (bx + 1) * bs) planes[c][y * w + x].takeIf { it.isFinite() }?.let { vals += it }
+            if (vals.isEmpty()) 0.0 else vals.sorted()[vals.size / 2].toDouble()
+        }
+    }
+
+    /** [input] with its sky made grey ([amount] 1 = fully, 0.5 = half way) into [out]; says what it did. */
+    fun apply(input: File, out: File, amount: Double): String {
+        val im = input.inputStream().buffered(1 shl 16).use { Fits.readImage(it) }
+        if (im.planes.size < 3) { input.copyTo(out, overwrite = true); return "not a colour image: left as it is" }
+        val sky = skyLevels(im.planes, im.width, im.height)
+        val top = sky.max()
+        val planes = im.planes.mapIndexed { c, p -> val add = ((top - sky[c]) * amount).toFloat(); FloatArray(p.size) { i -> p[i] + add } }
+        out.outputStream().buffered().use { app.fitsmate.core.stack.FitsWriter.write(it, im.width, im.height, planes, EdgeCrop.cards(im.header)) }
+        return "sky R %.5f G %.5f B %.5f, lifted to %.5f".format(sky[0], sky[1], sky[2], top)
+    }
+}
+
 object EdgeCrop {
+    /** The header cards worth keeping when FitsMate writes a new FITS from [h]. */
+    fun cards(h: app.fitsmate.core.FitsHeader, dx: Int = 0, dy: Int = 0): ArrayList<Pair<String, Any>> {
+        val keep = ArrayList<Pair<String, Any>>()
+        for (k in h.cards.map { it.key }.distinct()) {
+            if (k in setOf("SIMPLE", "BITPIX", "NAXIS", "NAXIS1", "NAXIS2", "NAXIS3", "EXTEND", "BZERO", "BSCALE", "END", "COMMENT", "HISTORY", "")) continue
+            val v = h.string(k) ?: continue
+            val d = v.toDoubleOrNull()
+            keep += k to when {
+                k == "CRPIX1" && d != null -> d - dx
+                k == "CRPIX2" && d != null -> d - dy
+                d != null -> d
+                v == "T" || v == "F" -> v
+                else -> "'" + v.take(60).replace("'", "''") + "'"
+            }
+        }
+        return keep
+    }
+
     class Result(val x: Int, val y: Int, val w: Int, val h: Int, val fullW: Int, val fullH: Int) {
         fun describe() = if (w == fullW && h == fullH) "nothing to trim (${fullW}x${fullH})"
             else "${fullW}x${fullH} → ${w}x${h} (left ${x}, right ${fullW - x - w}, bottom ${y}, top ${fullH - y - h} px)"
@@ -1065,19 +1150,7 @@ object EdgeCrop {
         val w = im.width; val h = im.height
         val r = find(im.planes, w, h, tolerance, extra)
         val planes = im.planes.map { p -> FloatArray(r.w * r.h) { i -> p[(r.y + i / r.w) * w + r.x + i % r.w] } }
-        val keep = ArrayList<Pair<String, Any>>()
-        for (k in im.header.cards.map { it.key }.distinct()) {
-            if (k in setOf("SIMPLE", "BITPIX", "NAXIS", "NAXIS1", "NAXIS2", "NAXIS3", "EXTEND", "BZERO", "BSCALE", "END", "COMMENT", "HISTORY", "")) continue
-            val v = im.header.string(k) ?: continue
-            val d = v.toDoubleOrNull()
-            keep += k to when {
-                k == "CRPIX1" && d != null -> d - r.x
-                k == "CRPIX2" && d != null -> d - r.y
-                d != null -> d
-                v == "T" || v == "F" -> v
-                else -> "'" + v.take(60).replace("'", "''") + "'"
-            }
-        }
+        val keep = cards(im.header, r.x, r.y)
         keep.removeAll { it.first in setOf("FMCROPX", "FMCROPY") }
         keep += "FMCROPX" to r.x; keep += "FMCROPY" to r.y   // where the crop sits in the stack, for its step picture
         out.outputStream().buffered().use { app.fitsmate.core.stack.FitsWriter.write(it, r.w, r.h, planes, keep) }
