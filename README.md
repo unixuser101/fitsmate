@@ -26,6 +26,9 @@ The Star Archive organises your imaging history into a simple hierarchy:
 - Track exposure counts and total integration time.
 - View existing stacks and identify newer data waiting to be processed.
 - Build a clean archive without disturbing your original files.
+- Group objects into sections (Messier, NGC, IC, Caldwell, Sharpless, Comets and your own) and
+  rename them, with a name guessed from the FITS files or from the stars in the picture.
+- Keep finished pictures in each object's Final folder, and use the best one as its picture.
 
 Your astrophotography collection becomes one structured library.
 
@@ -73,11 +76,14 @@ Build deeper images over time, rather than treating every observing night as a s
 FitsMate includes an integrated stacking engine with:
 
 - Star alignment and field rotation handling.
-- Dark subtraction, flat-field correction (flats and bias found beside each night), and full-resolution debayering or Bayer drizzle ×2.
+- Dark subtraction (scaled to the lights), flat-field correction (flats and bias found beside each night), and full-resolution debayering or Bayer drizzle ×2.
+- Hot and dead pixel repair in every sub, and lens distortion correction when aligning.
 - Sigma clipping and outlier rejection.
+- Gradient removal and a neutral sky, and colour calibrated on the real colours of the catalogue stars.
+- Comet stacking (sharp stars and a sharp comet in one picture), and planetary (lucky imaging) stacking of SER and AVI videos.
 - Automatic quality assessment.
 - Multi-night and multi-telescope stacking.
-- Mosaic support and automatic cropping.
+- Mosaic support, with the panels straightened for the lens, and automatic cropping.
 - Plate solving of every stack (offline, with a bundled Gaia and Tycho-2 star catalogue to magnitude 12.5): WCS in the FITS and the objects in the field named.
 - FITS and JPEG output.
 - Fast: subs are checked, calibrated and aligned on every CPU core and kept in memory between steps.
@@ -86,6 +92,30 @@ FitsMate includes an integrated stacking engine with:
 - A performance log of every stack, to see where the time goes.
 
 Windows users can also batch-process multiple targets and combine previously completed stacks.
+
+## Finish in Seti Astro Suite Pro – From stack to finished picture
+
+With [Seti Astro Suite Pro](https://www.setiastro.com) (SASpro) on the PC, one click turns a stack
+into a finished picture. FitsMate runs SASpro and RC Astro's BlurXTerminator, NoiseXTerminator and
+StarXTerminator for you, step by step, and saves the result in the object's Final folder.
+
+- Ready-made workflows, from **Beginner OSC with RC Astro** (about 15 steps: edge crop, gradients,
+  colour, sharpen, denoise, stretch, star removal, contrast, colour, star reduction) to a quick
+  finish that needs no AI or GPU.
+- No double processing: when FitsMate has already removed gradients and calibrated colour, SASpro
+  doesn't do it again.
+- See every step in its own box, with its settings and a picture of the result. Open a step large
+  and flip **Before** to see exactly what it changed.
+- Sliders on every step. Change one and **Re-run from here**: only the steps after it run again.
+- Starting values chosen for the kind of object (galaxy, nebula by filter, reflection nebula, star
+  cluster), which learn from the values you settle on.
+- **Make it pop**, **Make it warmer** and **Make it cooler** looks, each saved as a new picture.
+- A step bar and a clock while it works, on the PC and on the phone.
+- Sign a picture with your own signature and logo, and add an info box with the object, kit,
+  exposures and integration read from the stack.
+
+<p align="center"><img src="docs/images/saspro-looks.jpg" alt="M 1 finished in SASpro, then with Make it pop, Make it warmer and Make it cooler, side by side" width="900"><br>
+<em>M 1 finished with Beginner OSC with RC Astro, then Make it pop, warmer and cooler.</em></p>
 
 ## Android and Windows
 
@@ -100,6 +130,9 @@ FitsMate brings your astrophotography workflow together across mobile and deskto
 - Analyse subs, find poor-quality exposures and leave them out.
 - Stack multiple nights and telescopes on the phone.
 - Send new nights straight into the Star Archive on your PC, and stack there from the phone.
+- Back up a night in the field; it goes to the PC by itself when you are home.
+- Finish in SASpro from the phone, see the steps, move the sliders and re-run.
+- Open, crop, sign, share and delete Final pictures.
 
 ### Windows
 
@@ -110,8 +143,9 @@ FitsMate brings your astrophotography workflow together across mobile and deskto
 - Ingest new telescope sessions.
 - Batch-stack multiple targets.
 - Manage and combine completed stacks, and see the nights each stack came from.
-- Hand finished images to Seti Astro Suite Pro (or AstroWizard), including older stacks whose subs
-  are gone, and run SASpro's canned workflows and plate solver from FitsMate.
+- Plate solve every stack, even with no coordinates in the FITS, and name what is in the field.
+- Hand stacks to Seti Astro Suite Pro (or AstroWizard), including older stacks whose subs are gone,
+  and finish them in SASpro step by step, with sliders, from FitsMate.
 - Serve the Star Archive to your phone or a browser, at home or over Tailscale, and update the PC
   from there.
 - Back up the Star Archive to another drive or Google Drive, with scheduled daily differential
@@ -133,7 +167,7 @@ The [latest release](../../releases/latest) is rebuilt on every change.
 ## More detail
 
 - [Star Archive guide](docs/star-archive.md): the Library, building a clean archive, ingesting new nights, stacking,
-  AstroWizard, the Star Archive server and backups.
+  Finish in SASpro step by step, the Star Archive server and backups.
 - [What's new](docs/whats-new.md): every change, grouped by feature.
 - [Google Drive setup](docs/google-drive-setup.md): optional uploads to Google Drive.
 

@@ -5,6 +5,49 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Watch SASpro work: a step bar and a clock (Windows, phone)
+
+While Finish in SASpro is running, the Library and the Final pictures window on the PC show a
+spinner, a **Step 3 of 15** bar and a running clock. The phone shows the same in the banner at the
+top and over the picture viewer. The bar appears as soon as a run starts, even when every step is
+kept from the last run and nothing needs to run again.
+
+## Open a step large and compare it with the step before (Windows, phone)
+
+**Steps & sliders** now shows the step boxes in place of the picture, in rows that scroll with the
+mouse wheel, so every step, its sliders and **▶ Re-run from here** are within reach on Windows.
+
+Each box has **🔍 Open large and adjust**. The step's picture then fills the window, with its
+sliders and **Light / Standard / Heavy** underneath, and **Previous**, **Next** and **All steps** to
+move around. The card shows the picture after the step; press **Before** to flip to the step before
+and back, to see exactly what the step changed. Every slider says what it does and which way to move
+it. RC Astro's fine-tuning sliders are under **More settings**. After a re-run the card stays on
+the step you were looking at.
+
+On the phone, tap a step box to open it full width with the same Before button, slider help and
+Previous / Next. The steps and the step card now scroll with a finger, and the boxes wrap two to a
+row instead of running off the right edge.
+
+The **Crop edges** box shows the whole stack with the part that was kept outlined in yellow.
+
+## Crop a Final picture on the phone (Android)
+
+Open a Final picture on the phone and press **✂ Crop**. Drag a box (or its edges and corners) over
+the part to keep and press **Save**. The PC saves the cropped copy beside the original in Final, at
+full resolution, and the original stays as it is.
+
+## A signed picture becomes the object's picture (Windows, phone)
+
+When you make a signed or info version of a picture from the phone with **Sign & info**, it becomes
+the object's picture in the Library straight away: it is the finished one.
+
+## One scrolling Library page (Windows)
+
+The Library is now one list that scrolls as a whole, with **Ingest new subs…**, **Stack** and
+**☄ Stack comet** pinned at the top so they are always in reach. The stacking, SASpro and RC Astro settings
+moved to **Settings**, and building a clean archive, checking it and copying old stacks in are in
+**Archive tools**.
+
 ## Edge crop as the first step of Finish in SASpro (Windows, phone)
 
 Every Finish in SASpro workflow now starts with **Crop edges**, done by FitsMate itself. It trims the
@@ -35,7 +78,7 @@ and the filter (the FITS FILTER card or the file name): **Galaxy**, **Nebula (br
 **Nebula (dual-band filter)**, **Reflection nebula**, **Star cluster** or **Other**. Each has its
 own starting values (galaxies protect highlights more; dual-band nebulae get more green removal and
 colour; clusters keep all their stars). The values you re-run with become the defaults for that
-kind of object, or, with **only <object>** ticked, for that object alone. The step boxes say which
+kind of object, or, with **only M 1** (or whichever object) ticked, for that object alone. The step boxes say which
 profile was used and why.
 
 **From the phone.** Each object has **✨ Finish in SASpro…** (it starts from the newest stack, on the
