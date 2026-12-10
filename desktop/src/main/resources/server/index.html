@@ -67,6 +67,7 @@
   .cfields input[type=text] { font-size:13px; padding:4px 6px; }
   .vcard input[type=text], .vcard textarea { width:100%; box-sizing:border-box; background:#0b0e14; color:#e6e8ee; border:1px solid #3a4252; border-radius:6px; padding:6px; font:inherit; }
   .common { font-weight:400; color:var(--dim); font-size:.85em; }
+  .viewer.cropping img { max-width:calc(100% - 56px); }
   .viewer .cap { color:#ccc; font-size:13px; padding:8px; }
 </style>
 <style>
@@ -628,29 +629,46 @@ function imgRect() {
   const k = Math.min(r.width / im.naturalWidth, r.height / im.naturalHeight), w = im.naturalWidth * k, h = im.naturalHeight * k;
   return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
 }
-function cropEnd() { crop = null; ['cropBar', 'cropBox', 'cropPad'].forEach(id => { const e = $(id); if (e) { e.hidden = true; e.style.display = 'none'; } }); }
+function cropEnd() { crop = null; $('viewer').classList.remove('cropping'); ['cropBar', 'cropBox', 'cropPad'].forEach(id => { const e = $(id); if (e) { e.hidden = true; e.style.display = 'none'; } }); }
 function cropDraw() {
   const b = $('cropBox'), r = crop.rect;
   b.style.left = (r.left + crop.l * r.width) + 'px'; b.style.top = (r.top + crop.t * r.height) + 'px';
   b.style.width = ((crop.r - crop.l) * r.width) + 'px'; b.style.height = ((crop.b - crop.t) * r.height) + 'px';
 }
+// The touch area reaches GUT px past the picture on every side, so an edge can be grabbed without touching the
+// phone's own edge-swipe zone, and dragging past the picture just pins the edge to it.
+const GUT = 28;
+function cropPlace() {
+  if (!crop) return; crop.rect = imgRect(); const r = crop.rect, pad = $('cropPad');
+  const L = Math.max(0, r.left - GUT), T = Math.max(0, r.top - GUT);
+  const R = Math.min(innerWidth, r.left + r.width + GUT), B = Math.min(innerHeight, r.top + r.height + GUT);
+  Object.assign(pad.style, { left: L + 'px', top: T + 'px', width: (R - L) + 'px', height: (B - T) + 'px', display: 'block' });
+  cropDraw();
+}
 $('vCrop').onclick = () => {
   if (!$('viewImg').naturalWidth) return;
   $('vSteps').hidden = true; $('vCard').hidden = true;
-  const r = imgRect(); crop = { rect: r, l: 0.05, t: 0.05, r: 0.95, b: 0.95 };
-  const pad = $('cropPad'); Object.assign(pad.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', display: 'block' }); pad.hidden = false;
-  $('cropBox').hidden = false; $('cropBox').style.display = 'block'; $('cropBar').hidden = false; $('cropBar').style.display = 'flex';
+  crop = { rect: null, l: 0.05, t: 0.05, r: 0.95, b: 0.95 };
+  $('viewer').classList.add('cropping');
+  $('cropPad').hidden = false; $('cropBox').hidden = false; $('cropBox').style.display = 'block'; $('cropBar').hidden = false; $('cropBar').style.display = 'flex';
   $('viewCap').textContent = 'Drag a box over the part to keep, or drag a corner or edge to adjust it.';
-  cropDraw();
+  // Measure only after the buttons and caption are on screen, because they move the picture.
+  cropPlace(); requestAnimationFrame(() => { cropPlace(); setTimeout(cropPlace, 250); });
 };
 (() => {
   const pad = $('cropPad'); let mode = null, start = null;
   const at = e => ({ x: Math.min(1, Math.max(0, (e.clientX - crop.rect.left) / crop.rect.width)), y: Math.min(1, Math.max(0, (e.clientY - crop.rect.top) / crop.rect.height)) });
   pad.onpointerdown = e => {
-    if (!crop) return; pad.setPointerCapture(e.pointerId); const p = at(e), near = 0.06;
-    const nl = Math.abs(p.x - crop.l) < near, nr = Math.abs(p.x - crop.r) < near, nt = Math.abs(p.y - crop.t) < near, nb = Math.abs(p.y - crop.b) < near;
-    const inside = p.x > crop.l && p.x < crop.r && p.y > crop.t && p.y < crop.b;
-    mode = (nl || nr || nt || nb) ? { l: nl, r: nr && !nl, t: nt, b: nb && !nt } : inside ? 'move' : 'new';
+    if (!crop) return; cropPlace(); pad.setPointerCapture(e.pointerId); const p = at(e), r = crop.rect;
+    // How close counts as "on the edge" is in screen pixels, so it works the same on a wide or a tall picture.
+    const px = e.clientX, py = e.clientY, near = 26;
+    const xl = r.left + crop.l * r.width, xr = r.left + crop.r * r.width, yt = r.top + crop.t * r.height, yb = r.top + crop.b * r.height;
+    const inY = py > yt - near && py < yb + near, inX = px > xl - near && px < xr + near;
+    let nl = inY && Math.abs(px - xl) < near, nr = inY && Math.abs(px - xr) < near, nt = inX && Math.abs(py - yt) < near, nb = inX && Math.abs(py - yb) < near;
+    if (nl && nr) { nl = Math.abs(px - xl) <= Math.abs(px - xr); nr = !nl; }
+    if (nt && nb) { nt = Math.abs(py - yt) <= Math.abs(py - yb); nb = !nt; }
+    const inside = px > xl && px < xr && py > yt && py < yb;
+    mode = (nl || nr || nt || nb) ? { l: nl, r: nr, t: nt, b: nb } : inside ? 'move' : 'new';
     start = { p, l: crop.l, r: crop.r, t: crop.t, b: crop.b };
   };
   pad.onpointermove = e => {
@@ -673,7 +691,7 @@ $('cropSave').onclick = async () => {
     cropEnd(); loadLibrary(); showPicture(previewUrl(r.path, 2400), r.name, fileUrl(r.path), r.path);
   } catch (e) { $('viewCap').textContent = "Couldn't crop: " + e.message; } finally { $('cropSave').disabled = false; }
 };
-window.addEventListener('resize', () => { if (crop) { crop.rect = imgRect(); const pad = $('cropPad'); Object.assign(pad.style, { left: crop.rect.left + 'px', top: crop.rect.top + 'px', width: crop.rect.width + 'px', height: crop.rect.height + 'px' }); cropDraw(); } });
+window.addEventListener('resize', cropPlace); $('viewer').addEventListener('scroll', cropPlace);
 $('viewer').onclick = e => { if (e.target.id === 'viewer') $('viewClose').onclick(); };
 $('filter').oninput = render;
 $('clear').onclick = () => { selected.clear(); render(); };
