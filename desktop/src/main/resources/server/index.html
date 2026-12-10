@@ -829,7 +829,7 @@ function showProgress(st) {
   if (st.stacking) {
     const total = st.batchTotal || 0, done = st.batchDone || 0, f = st.stackFraction;
     const overall = total > 1 ? ' · object ' + Math.min(done + 1, total) + ' of ' + total : '';
-    stackBar = pbar('Stacking ' + (st.stackObject || '') + overall + ' · ' + (st.stackDoing || 'starting…') + (f != null ? ' · ' + Math.round(f * 100) + '%' : ''), f);
+    stackBar = pbar('Stacking ' + (st.stackObject || '') + overall + ' · ' + (st.stackDoing || 'starting…') + (f != null ? ' · ' + Math.round(f * 100) + '%' : '') + ' · ⏱ ' + clock(st.stackSeconds || 0), f);
   }
   if (st.sasPro) {
     const t = st.sasProTotal || 0, d = Math.min(st.sasProDone || 0, t);

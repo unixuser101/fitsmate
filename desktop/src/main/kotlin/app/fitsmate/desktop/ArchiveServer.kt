@@ -308,6 +308,7 @@ class ArchiveServer(private val app: AppState) {
             put("stackDoing", app.stackDoing ?: JSONObject.NULL)
             put("stackFraction", app.stackFraction?.toDouble() ?: JSONObject.NULL)
             put("batchDone", app.batch.count { it.done }); put("batchTotal", app.batch.size)
+            if (app.batchRunning) put("stackSeconds", (System.currentTimeMillis() - app.batchSince) / 1000)
             put("sasProObject", app.sasProObject ?: JSONObject.NULL)
             // The live view of the stack being made: fetch /api/live.jpg?v=<liveVersion> when it changes.
             val liveNow = app.stack.running && app.liveJpeg != null

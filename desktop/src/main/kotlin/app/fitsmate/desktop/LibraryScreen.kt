@@ -321,6 +321,10 @@ fun StackProgressBar(state: AppState, modifier: Modifier = Modifier) {
     val green = Color(0xFF2E9E4F)
     val total = state.batch.size
     val done = state.batch.count { it.done }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
+    val secs = ((now - state.batchSince) / 1000).coerceAtLeast(0)
+    // The same thick bar as SASpro's: it fills green, with what's running, how far and a clock written on it.
     Box(modifier.fillMaxWidth().height(30.dp).background(Color(0xFF1B2430), RoundedCornerShape(8.dp))
         .border(1.dp, green.copy(alpha = 0.7f), RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp))) {
         if (frac != null) Box(Modifier.fillMaxHeight().fillMaxWidth(fill).background(green))
@@ -329,6 +333,7 @@ fun StackProgressBar(state: AppState, modifier: Modifier = Modifier) {
             Text("Stacking ${state.stackingObject ?: ""}" + (if (total > 1) " · object ${minOf(done + 1, total)} of $total" else "") + " · ${state.stackDoing ?: "starting…"}",
                 color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (frac != null) Text("${(frac * 100).toInt()}%", color = Color.White, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            Text("⏱ %d:%02d".format(secs / 60, secs % 60), color = Color.White, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
             if (state.screen != Screen.Batch) TextButton(onClick = { state.screen = Screen.Batch }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("Watch", color = Color.White, style = MaterialTheme.typography.bodySmall) }
             TextButton(onClick = { state.cancelBatch() }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("Stop", color = Color.White, style = MaterialTheme.typography.bodySmall) }
         }

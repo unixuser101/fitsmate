@@ -993,21 +993,16 @@ fun BatchScreen(state: AppState) {
             val done = items.count { it.done }
             val ok = items.count { it.ok }
             Text(if (state.batchRunning) "Target ${minOf(done + 1, items.size)} of ${items.size}" else "Finished: $ok of ${items.size} target(s) stacked and saved.", style = MaterialTheme.typography.titleMedium)
-            // One bar: StackProgressBar shows the object (x of y) and how far its stage is.
-            StackProgressBar(state)
             if (state.batchRunning) {
-                val a = state.analysing
-                val p = state.stack.progress.takeIf { state.stack.running }
-                Text(when {
-                    a != null -> "Checking subs" + (state.analysingSet?.let { ", set ${it.first} of ${it.second}" } ?: "") + ": ${a.first} of ${a.second}"
-                    p != null -> p.toString()
-                    else -> "Starting…"
-                }, style = MaterialTheme.typography.bodyMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { state.cancelBatch() }) { Text("Cancel batch") }
                     TextButton(onClick = { state.showStackLog = true }) { Text("Show details") }
                 }
-                if (state.stack.running) LiveView(state.stack, Modifier.fillMaxWidth().height(360.dp))
+                // One bar, across the bottom of the live picture as SASpro's is on its picture; on its own while the subs are checked.
+                if (state.stack.running) Box(Modifier.fillMaxWidth().height(360.dp)) {
+                    LiveView(state.stack, Modifier.fillMaxSize())
+                    StackProgressBar(state, Modifier.align(Alignment.BottomCenter).padding(10.dp))
+                } else StackProgressBar(state)
             }
             HorizontalDivider()
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1113,7 +1108,7 @@ fun LiveView(st: StackJob, modifier: Modifier = Modifier) {
         else Text("The live view appears here as the first subs are read.", color = Color.Gray)
         st.liveCaption?.let { c ->
             Text(c, color = Color.White, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xAA000000)).padding(horizontal = 8.dp, vertical = 4.dp))
+                modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color(0xAA000000)).padding(horizontal = 8.dp, vertical = 4.dp))
         }
     }
 }
