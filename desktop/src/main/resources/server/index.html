@@ -528,7 +528,7 @@ $('vAdjust').onchange = async () => {
 $('vDelete').onclick = async () => {
   if (!viewPath) return;
   const name = viewPath.split(/[\\/]/).pop();
-  if (!confirm('Delete ' + name + '?\n\nIt goes to the Recycle Bin on the PC, with the files saved with it (its JPG or FITS twin, log, and starless and stars-only parts). You can restore them from there.')) return;
+  if (!confirm('Delete this one picture?\n\n' + name + '\n\nIts own working files go with it (its full-quality FITS, log, and starless and stars-only parts). Nothing else in Final is touched, and signed or cropped versions stay. It all goes to the Recycle Bin on the PC, so you can restore it.')) return;
   try {
     await api('/api/final/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: viewPath }) });
     $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src');
