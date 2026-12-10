@@ -129,7 +129,7 @@ jobs:
   # Every push to main replaces the "latest" release, so the newest builds are always at
   # https://github.com/<owner>/fitsmate/releases/latest
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: [android, windows, desktop-check]
     runs-on: ubuntu-latest
     steps:
