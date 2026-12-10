@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.png" alt="FitsMate logo: a neon galaxy with stacked layers" width="180"></p>
+
 # FitsMate
 
 **Your data. Your nights. One universe.**
