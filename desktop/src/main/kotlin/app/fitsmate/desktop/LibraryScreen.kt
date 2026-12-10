@@ -983,9 +983,6 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                     StepChip("★ ${t.finals.size} final" + (if (t.finals.size == 1) "" else "s") + (if (t.signed.isNotEmpty()) " · ${t.signed.size} signed" else ""), warn = false, dim = t.finals.isEmpty()) { state.jumpTo(t, "finals") }
                 }
                 if (latest != null) state.staleReason(t)?.let { Text("$it: stack again to include them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                // While this object is being stacked or processed, its own bar on the tile.
-                if (state.stackingObject == t.name) StackProgressBar(state)
-                if (state.sasProObject == t.name) SasProProgress(state)
             }
             Column(horizontalAlignment = Alignment.End) {
                 TextButton(onClick = { state.startRename(t) }, enabled = state.isLocal && !state.batchRunning) {

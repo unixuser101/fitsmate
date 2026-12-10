@@ -993,10 +993,9 @@ fun BatchScreen(state: AppState) {
             val done = items.count { it.done }
             val ok = items.count { it.ok }
             Text(if (state.batchRunning) "Target ${minOf(done + 1, items.size)} of ${items.size}" else "Finished: $ok of ${items.size} target(s) stacked and saved.", style = MaterialTheme.typography.titleMedium)
-            // Objects done, moving on within the current object too, so one object's bar doesn't sit at 0 until it finishes.
-            LinearProgressIndicator(progress = { if (items.isEmpty()) 0f else ((done + (state.stackFraction ?: 0f) * 0.999f) / items.size).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            // One bar: StackProgressBar shows the object (x of y) and how far its stage is.
+            StackProgressBar(state)
             if (state.batchRunning) {
-                StackProgressBar(state)
                 val a = state.analysing
                 val p = state.stack.progress.takeIf { state.stack.running }
                 Text(when {
