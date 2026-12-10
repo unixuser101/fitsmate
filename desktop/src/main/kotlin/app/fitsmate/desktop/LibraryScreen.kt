@@ -666,6 +666,8 @@ fun TrainingWindow(state: AppState) {
     val t = state.training ?: return
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var message by remember(t.round) { mutableStateOf<String?>(null) }
+    var big by remember(t.round) { mutableStateOf<Int?>(null) }
+    fun pick(name: String) = scope.launch { message = runCatching { "Saved ${state.pickTraining(name).name} in Final; its settings are now the starting point." }.getOrElse { it.message ?: it.toString() } }
     androidx.compose.ui.window.Window(onCloseRequest = { state.endTraining() }, title = "Training: ${t.objectName ?: t.stack.name}",
         state = androidx.compose.ui.window.rememberWindowState(size = androidx.compose.ui.unit.DpSize(1300.dp, 900.dp))) {
         MaterialTheme(colorScheme = MaterialTheme.colorScheme) {
@@ -683,7 +685,26 @@ fun TrainingWindow(state: AppState) {
                     if (t.running) SasProProgress(state)
                     t.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     message?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
-                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(2), Modifier.fillMaxSize(),
+                    // One version full size: click a picture in the grid; Previous/Next go through them, and All 4 (or a click on it) goes back.
+                    val bi = big?.takeIf { it in t.versions.indices }
+                    if (bi != null) {
+                        val v = t.versions[bi]
+                        val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, v.jpg.path, v.jpg.lastModified()) { value = state.fileImage(v.jpg, 3000) }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { big = null }) { Text("▦ All ${t.versions.size}") }
+                            Button(onClick = { big = bi - 1 }, enabled = bi > 0) { Text("◀ Previous") }
+                            Column(Modifier.weight(1f)) {
+                                Text("${v.variant.name}: ${v.variant.about}", fontWeight = FontWeight.SemiBold)
+                                v.grade?.let { Text("FitsMate's grade: " + it.summary(), style = MaterialTheme.typography.bodySmall) }
+                            }
+                            if (t.picked == null) Button(enabled = !t.running, onClick = { pick(v.variant.name) }) { Text("Pick this one") }
+                            else if (t.picked == v.variant.name) Text("✓ Your pick", color = Color(0xFF2E9E4F), fontWeight = FontWeight.SemiBold)
+                            Button(onClick = { big = bi + 1 }, enabled = bi < t.versions.size - 1) { Text("Next ▶") }
+                        }
+                        Box(Modifier.fillMaxSize().background(Color.Black).clickable { big = null }, contentAlignment = Alignment.Center) {
+                            img?.let { Image(it, v.variant.about, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } ?: Text("Loading…", color = Color.Gray)
+                        }
+                    } else androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(2), Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(t.versions.size, key = { t.versions[it].jpg.path + t.round }) { i ->
                             val v = t.versions[i]
@@ -691,17 +712,17 @@ fun TrainingWindow(state: AppState) {
                             val picked = t.picked == v.variant.name
                             Column(Modifier.border(if (picked) 3.dp else 1.dp, if (picked) Color(0xFF2E9E4F) else Color.Gray, RoundedCornerShape(8.dp)).padding(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(Modifier.fillMaxWidth().height(330.dp).background(Color.Black), contentAlignment = Alignment.Center) {
+                                Box(Modifier.fillMaxWidth().height(330.dp).background(Color.Black).clickable { big = i }, contentAlignment = Alignment.TopEnd) {
                                     img?.let { Image(it, v.variant.about, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } ?: Text("Loading…", color = Color.Gray)
+                                    Text("🔍 Click to see it full size", color = Color.White, style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(6.dp).background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Column(Modifier.weight(1f)) {
                                         Text("${v.variant.name}: ${v.variant.about}", fontWeight = FontWeight.SemiBold)
                                         v.grade?.let { Text("FitsMate's grade: " + it.summary(), style = MaterialTheme.typography.bodySmall) }
                                     }
-                                    if (t.picked == null) Button(enabled = !t.running, onClick = {
-                                        scope.launch { message = runCatching { "Saved ${state.pickTraining(v.variant.name).name} in Final; its settings are now the starting point." }.getOrElse { it.message ?: it.toString() } }
-                                    }) { Text("Pick this one") }
+                                    if (t.picked == null) Button(enabled = !t.running, onClick = { pick(v.variant.name) }) { Text("Pick this one") }
                                     else if (picked) Text("✓ Your pick", color = Color(0xFF2E9E4F), fontWeight = FontWeight.SemiBold)
                                 }
                             }

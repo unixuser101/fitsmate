@@ -194,6 +194,7 @@
   <div id="vSteps" hidden style="width:92%;display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;margin:6px 0;align-items:flex-start"></div>
   <pre id="vSettingsText" hidden style="width:92%;box-sizing:border-box;max-height:40vh;overflow:auto;white-space:pre-wrap;font-size:12px;background:#1d2330;color:#e6e8ee;border-radius:8px;padding:8px;margin:6px 0"></pre>
   <div class="cap" id="viewCap"></div>
+  <div id="vTrainBar" hidden style="margin:4px 0;display:flex;gap:8px;justify-content:center"><button class="vbtn" id="vTrainPrev">◀</button><button class="vbtn" id="vTrainPick" style="font-weight:600">Pick this one</button><button class="vbtn" id="vTrainNext">▶</button></div>
   <div id="vGrade" hidden style="width:92%;box-sizing:border-box;border:1px solid #555;border-radius:8px;padding:6px 8px;margin:4px 0;font-size:13px;color:#e6e8ee"></div>
   <div id="cropBar" hidden style="display:flex;gap:8px;justify-content:center;margin:6px 0"><button class="vbtn" id="cropSave">✂ Save the crop</button><button class="vbtn" id="cropCancel">Cancel</button></div>
   <div id="cropBox" hidden style="position:fixed;border:2px solid #ffd54f;box-shadow:0 0 0 9999px rgba(0,0,0,.55);pointer-events:none;z-index:11"><i class="ch" style="left:0;top:0"></i><i class="ch" style="left:50%;top:0"></i><i class="ch" style="left:100%;top:0"></i><i class="ch" style="left:100%;top:50%"></i><i class="ch" style="left:100%;top:100%"></i><i class="ch" style="left:50%;top:100%"></i><i class="ch" style="left:0;top:100%"></i><i class="ch" style="left:0;top:50%"></i></div>
@@ -541,6 +542,7 @@ function finalThumbFailed(img) {
 let viewPath = null;
 function showPicture(url, cap, original, path) {
   viewPath = path || null;
+  $('vTrainBar').hidden = true; $('vTrainBar').style.display = 'none';
   $('vTools').style.visibility = viewPath ? 'visible' : 'hidden';
   if (viewPath) { $('vDownload').href = fileUrl(viewPath, 1); $('vShare').hidden = !canShare(); }
   $('vCard').hidden = true; $('vSign').hidden = !viewPath || /\.(fits?|fts)$/i.test(viewPath);
@@ -600,8 +602,9 @@ async function pollTraining() {
   $('trainTitle').textContent = 'Training round ' + t.round + ': ' + t.object + ' (' + t.profile + ')';
   $('trainNote').textContent = t.error ? t.error : t.running ? ('Working on the PC: ' + (t.status || '…') + (t.total ? ' (' + Math.round(100 * t.done / t.total) + '%)' : ''))
     : t.picked ? 'Picked version ' + t.picked + '. It is now the picture in Final, and its settings are the starting point for every ' + t.profile.toLowerCase() + '.'
-    : 'Tap the version you like best.';
+    : 'Tap a picture to see it full size, then pick the version you like best.';
   $('trainAgain').hidden = !(t.picked && !t.running);
+  trainVersions = t;
   const key = JSON.stringify([t.round, t.picked, t.running, t.versions.map(v => v.name + v.stamp)]);
   if (key === trainShown) return; trainShown = key;
   $('trainGrid').innerHTML = t.versions.map(v => '<div style="border:' + (t.picked === v.name ? '3px solid #2e9e4f' : '1px solid #555') + ';border-radius:8px;padding:4px">' +
@@ -615,11 +618,31 @@ async function pollTraining() {
     catch (e) { alert(e.message); }
     trainShown = ''; pollTraining();
   });
-  $('trainGrid').querySelectorAll('[data-tview]').forEach(i => i.onclick = () => showPicture(previewUrl(i.dataset.tview, 2400), i.dataset.tcap, fileUrl(i.dataset.tview), null));
+  $('trainGrid').querySelectorAll('[data-tview]').forEach((i, k) => i.onclick = () => showTrainVersion(k));
 }
+// A version full size in the viewer, with Pick and ◀ ▶ to go through the others.
+let trainVersions = null, trainAt = -1;
+function showTrainVersion(k) {
+  const t = trainVersions; if (!t || !t.versions[k]) return;
+  const v = t.versions[k];
+  showPicture(previewUrl(v.path, 2400) + '&t=' + v.stamp, v.name + ': ' + v.about + (v.grade ? ' · FitsMate: ' + v.grade : ''), fileUrl(v.path), null);
+  trainAt = k;
+  $('vTrainBar').hidden = false; $('vTrainBar').style.display = 'flex';
+  $('vTrainPrev').disabled = k === 0; $('vTrainNext').disabled = k === t.versions.length - 1;
+  $('vTrainPick').hidden = !!t.picked || t.running;
+}
+$('vTrainPrev').onclick = () => showTrainVersion(trainAt - 1);
+$('vTrainNext').onclick = () => showTrainVersion(trainAt + 1);
+$('vTrainPick').onclick = async () => {
+  const v = trainVersions && trainVersions.versions[trainAt]; if (!v) return;
+  $('vTrainPick').disabled = true;
+  try { const r = await api('/api/train/pick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: v.name }) }); if (r.error) alert(r.error); loadLibrary(); }
+  catch (e) { alert(e.message); }
+  $('vTrainPick').disabled = false; $('viewClose').onclick(); trainShown = ''; pollTraining();
+};
 $('trainDone').onclick = async () => { closeTraining(); try { await api('/api/train/end', { method: 'POST' }); } catch (e) {} };
 $('trainAgain').onclick = async () => { try { await api('/api/train/again', { method: 'POST' }); } catch (e) { alert(e.message); } trainShown = ''; pollTraining(); };
-function closeViewer() { cropEnd(); $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); }
+function closeViewer() { trainAt = -1; $('vTrainBar').hidden = true; $('vTrainBar').style.display = 'none'; cropEnd(); $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); }
 $('viewClose').onclick = () => { if (history.state && history.state.view) history.back(); else closeViewer(); };
 // Share: the phone app shares the file itself; a browser that can share files does too.
 // The FitsMate phone app's own helpers (share, open in another app), when this page runs inside it.
