@@ -5,6 +5,28 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## A web gallery of your pictures, and your astronomer profile (Windows)
+
+Two new entries in the left menu:
+
+- **Gallery** (the picture-frame icon) makes a web page of your Final pictures: one per object,
+  the picture you chose for it in the Library. Click a picture to leave it out. **Build the
+  gallery** writes `index.html` and the pictures at web sizes into a Gallery folder in your
+  Library (or a folder you choose) and opens it in your browser. The page has the title, your
+  totals (objects, hours of light, nights, telescopes with their little pictures), filters for
+  galaxies, nebulae, clusters and each telescope, and a large view with the picture's info box,
+  arrows and swipe to the next one. Tick **Sign pictures** to put your signature (and logo) on the
+  gallery's copies of pictures that aren't signed yet; your own pictures stay as they are. The
+  folder needs nothing from the internet: open it from the PC, or copy the whole folder to any
+  web host.
+- **Profile** is about you: your name, photo, a line about you, your story, links (website,
+  AstroBin, Instagram), where you observe from and your kit. Type the place's latitude and
+  longitude, paste a map link, or press **Use the place in my stacks**. The map in the gallery can
+  show the exact spot, or round it to about 1 km or about 10 km. The kit list groups smart
+  telescopes, telescopes, cameras, mounts, filters, guiding, accessories and software, each with
+  its picture; **Add my telescopes from the Library** fills in the ones FitsMate has seen.
+  It saves as you type.
+
 ## Build your own workflows from SASpro, RC Astro, Siril, GraXpert and StarNet (Windows)
 
 A new **Workflows** page in the left menu (the pipe icon) lets you draw a processing workflow
