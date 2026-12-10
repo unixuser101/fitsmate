@@ -207,6 +207,26 @@ class ArchiveServer(private val app: AppState) {
                 app.serverActivity = "Finishing ${f.name} in SASpro (${wf.name})"
                 send(ex, 202, json("ok" to true, "message" to "SASpro is running ${wf.name} on ${f.name} on the PC. It takes a few minutes; the picture appears under Final."))
             }
+            path == "/api/train" && method == "GET" -> send(ex, 200, trainingJson())
+            path == "/api/train" && method == "POST" -> {
+                // Training mode from the phone: 4 versions of a stack on the PC; the person picks the best.
+                val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
+                if (onMain { app.sasPro == null }) return send(ex, 400, json("error" to "SASpro isn't on the PC."))
+                if (onMain { app.sasProWorking != null }) return send(ex, 409, json("error" to "SASpro is busy: ${onMain { app.sasProWorking }}"))
+                val wf = SasProWorkflows.byId(if (onMain { app.rcAstro } != null) "osc_rc" else "quick")!!
+                onMain { app.startTraining(f, wf) }
+                app.serverActivity = "Training on ${f.name}"
+                send(ex, 202, json("ok" to true))
+            }
+            path == "/api/train/pick" && method == "POST" -> {
+                val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
+                runCatching { runBlocking(Dispatchers.Main) { app.pickTraining(b.optString("name")) } }
+                    .onSuccess { jpg -> send(ex, 200, json("path" to jpg.path, "name" to jpg.name)) }
+                    .onFailure { e -> send(ex, 400, json("error" to (e.message ?: e.toString()))) }
+            }
+            path == "/api/train/again" && method == "POST" -> { onMain { app.trainAgain() }; send(ex, 202, json("ok" to true)) }
+            path == "/api/train/end" && method == "POST" -> { onMain { app.endTraining() }; send(ex, 200, json("ok" to true)) }
             path == "/api/final/rerun" && method == "POST" -> {
                 val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
                 val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
@@ -442,6 +462,16 @@ class ArchiveServer(private val app: AppState) {
                 else send(ex, 415, json("error" to "Can't read ${f.name} as a picture"))
         ex.responseHeaders.set("Cache-Control", "private, max-age=86400")
         sendFile(ex, jpg, "image/jpeg", download = false)
+    }
+
+    /** Training mode as it stands, for the phone. */
+    private fun trainingJson(): JSONObject = onMain {
+        val t = app.training ?: return@onMain JSONObject().put("active", false)
+        JSONObject().put("active", true).put("running", t.running).put("round", t.round).put("profile", t.profileLabel).put("object", t.objectName ?: t.stack.name)
+            .put("picked", t.picked ?: JSONObject.NULL).put("error", t.error ?: JSONObject.NULL).put("status", app.sasProWorking ?: JSONObject.NULL)
+            .put("done", app.sasProDone).put("total", app.sasProTotal)
+            .put("versions", JSONArray(t.versions.map { v -> JSONObject().put("name", v.variant.name).put("about", v.variant.about).put("path", v.jpg.path)
+                .put("stamp", v.jpg.lastModified()).put("grade", v.grade?.summary() ?: JSONObject.NULL) }))
     }
 
     /** The object a Final picture belongs to. */

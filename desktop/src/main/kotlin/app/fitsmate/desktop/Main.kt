@@ -232,6 +232,7 @@ fun App(state: AppState) {
     ThumbnailDialog(state)
     StacksDialog(state)
     FinalsWindow(state)
+    TrainingWindow(state)
     ArchiveCheckDialog(state)
     BadSubsDialog(state)
     NewSectionDialog(state)

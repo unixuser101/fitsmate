@@ -660,6 +660,59 @@ private fun GradeRow(state: AppState, f: File) {
     }
 }
 
+/** Training mode: the versions side by side, each with FitsMate's grade; the person picks the best. */
+@Composable
+fun TrainingWindow(state: AppState) {
+    val t = state.training ?: return
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var message by remember(t.round) { mutableStateOf<String?>(null) }
+    androidx.compose.ui.window.Window(onCloseRequest = { state.endTraining() }, title = "Training: ${t.objectName ?: t.stack.name}",
+        state = androidx.compose.ui.window.rememberWindowState(size = androidx.compose.ui.unit.DpSize(1300.dp, 900.dp))) {
+        MaterialTheme(colorScheme = MaterialTheme.colorScheme) {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = { state.endTraining() }) { Text("← Done") }
+                        Column(Modifier.weight(1f)) {
+                            Text("Training round ${t.round}: ${t.objectName ?: t.stack.name} (${t.profileLabel})", fontWeight = FontWeight.SemiBold)
+                            Text(if (t.picked == null) "Pick the version you like best. It becomes the picture in Final, and its settings the starting point for every ${t.profileLabel.lowercase()}."
+                                else "Picked version ${t.picked}. Another round makes 4 new versions closer to it.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (t.picked != null && !t.running) Button(onClick = { state.trainAgain() }) { Text("Another round around my pick") }
+                    }
+                    if (t.running) SasProProgress(state)
+                    t.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    message?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
+                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(2), Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(t.versions.size, key = { t.versions[it].jpg.path + t.round }) { i ->
+                            val v = t.versions[i]
+                            val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, v.jpg.path, v.jpg.lastModified()) { value = state.fileImage(v.jpg, 1400) }
+                            val picked = t.picked == v.variant.name
+                            Column(Modifier.border(if (picked) 3.dp else 1.dp, if (picked) Color(0xFF2E9E4F) else Color.Gray, RoundedCornerShape(8.dp)).padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.fillMaxWidth().height(330.dp).background(Color.Black), contentAlignment = Alignment.Center) {
+                                    img?.let { Image(it, v.variant.about, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } ?: Text("Loading…", color = Color.Gray)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${v.variant.name}: ${v.variant.about}", fontWeight = FontWeight.SemiBold)
+                                        v.grade?.let { Text("FitsMate's grade: " + it.summary(), style = MaterialTheme.typography.bodySmall) }
+                                    }
+                                    if (t.picked == null) Button(enabled = !t.running, onClick = {
+                                        scope.launch { message = runCatching { "Saved ${state.pickTraining(v.variant.name).name} in Final; its settings are now the starting point." }.getOrElse { it.message ?: it.toString() } }
+                                    }) { Text("Pick this one") }
+                                    else if (picked) Text("✓ Your pick", color = Color(0xFF2E9E4F), fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Sign & info on the PC: the same signature, logo and info box as the phone, saved as a new picture beside [f]. */
 @Composable
 private fun SignPanel(state: AppState, f: File, onClose: () -> Unit, onSaved: (File) -> Unit) {
@@ -1264,6 +1317,20 @@ fun SasProMenu(state: AppState, stack: File, label: String = "SASpro workflow") 
                 },
                 onClick = { open = false; state.finishInSasProNow(stack, wf) },
             )
+            if (state.sasPro != null) {
+                androidx.compose.material3.HorizontalDivider()
+                val trainWf = SasProWorkflows.byId(if (state.rcAstro != null) "osc_rc" else "quick")!!
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text("🎓 Training mode: 4 versions, you pick the best", fontWeight = FontWeight.Medium)
+                            Text("${trainWf.name}, made 4 ways (as now, softer, punchier, darker). Your pick becomes the picture and the starting point for this kind of object; " +
+                                "another round then closes in on it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(max = 420.dp))
+                        }
+                    },
+                    onClick = { open = false; state.startTraining(stack, trainWf) }, enabled = state.sasProWorking == null,
+                )
+            }
         }
     }
 }

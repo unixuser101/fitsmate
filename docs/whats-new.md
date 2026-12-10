@@ -5,6 +5,18 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Training mode: 4 versions, you pick the best (PC and phone)
+
+- **Finish in SASpro ▾ → 🎓 Training mode** on the PC, or **✨ Process… → 🎓 Training** on the phone,
+  makes 4 versions of a stack: **A** as now, **B** softer with the core held back, **C** punchier
+  (more contrast and colour), and **D** with a darker sky and fewer stars. The steps up to the stretch
+  run once and are shared, so the 4 versions take about as long as 2 runs. Each version shows FitsMate's grade.
+- **Pick this one** saves that version in Final as the object's picture, keeps your pick (and the
+  versions you passed over) in your grades, and makes its settings the starting point for that
+  kind of object.
+- **Another round around my pick** makes 4 new versions closer together around your pick, so a few
+  rounds home in on the settings you like.
+
 ## Results graded by FitsMate and by you (Finish in SASpro, PC and phone)
 
 - **FitsMate's grade.** After every Finish in SASpro, FitsMate looks at the finished picture and grades

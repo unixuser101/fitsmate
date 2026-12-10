@@ -182,6 +182,12 @@
   </div>
 </footer>
 <div id="sasPill" hidden style="position:fixed;top:8px;left:50%;transform:translateX(-50%);width:min(92vw,480px);box-sizing:border-box;z-index:20;background:#1e3a5f;color:#e6e8ee;border-radius:10px;padding:8px 10px;font-size:14px;box-shadow:0 2px 10px #0008"></div>
+<div id="trainView" hidden style="position:fixed;inset:0;z-index:9;background:#0b0f17;color:#e6e8ee;overflow-y:auto;padding:10px;box-sizing:border-box">
+  <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><button class="vbtn" id="trainDone">← Done</button><b id="trainTitle" style="flex:1"></b></div>
+  <div id="trainNote" class="dim" style="font-size:13px;margin-bottom:6px"></div>
+  <div id="trainGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:8px"></div>
+  <div style="margin:10px 0"><button class="vbtn" id="trainAgain" hidden>Another round around my pick</button></div>
+</div>
 <div class="viewer" id="viewer">
   <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vCrop">✂ Crop</button><button class="vbtn" id="vSettingsBtn">📝 Steps</button><select class="vbtn" id="vAdjust"><option value="">✨ Adjust…</option><option value="pop">Make it pop</option><option value="warmer">Make it warmer</option><option value="cooler">Make it cooler</option></select><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
   <img id="viewImg" alt="">
@@ -343,7 +349,7 @@ function render() {
       if (!from) h += '<div class="dim" style="font-size:13px;margin-bottom:8px">Stack first: processing starts from a stack.</div>';
       else if (!sasWorkflows.length) h += '<div class="dim" style="font-size:13px;margin-bottom:8px">To process here, set the SASpro folder in FitsMate on the PC (Settings).</div>';
       else h += '<div class="acts"><select class="vbtn" data-finish="' + esc(from.path) + '" style="font-weight:600;background:var(--accent);color:#000;border-color:var(--accent)"><option value="">✨ Process…</option>' +
-          sasWorkflows.map(w => '<option value="' + esc(w.id) + '">' + esc(w.name) + '</option>').join('') + '</select>' +
+          sasWorkflows.map(w => '<option value="' + esc(w.id) + '">' + esc(w.name) + '</option>').join('') + '<option value="__train">🎓 Training: 4 versions, pick the best</option></select>' +
           (fromList.length > 1 ? '<label class="dim" style="font-size:12px">from <select class="vbtn" data-finishfrom style="font-size:12px;padding:4px 6px;max-width:210px">' +
             fromList.map(x => '<option value="' + esc(x.path) + '"' + (x === from ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select></label>'
             : '<span class="dim" style="font-size:12px;overflow-wrap:anywhere">from ' + esc(from.name) + '</span>') + '</div>';
@@ -512,6 +518,12 @@ $('moveSheet').addEventListener('click', e => { if (e.target.id === 'moveSheet')
 $('list').addEventListener('change', async e => {
   const t = e.target;
   if (t.dataset.finishfrom !== undefined) { const sel = t.closest('.acts').querySelector('[data-finish]'); if (sel) sel.dataset.finish = t.value; return; }
+  if (t.dataset.finish !== undefined && t.value === '__train') {
+    t.value = '';
+    try { await api('/api/train', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: t.dataset.finish }) }); openTraining(); }
+    catch (err) { alert(err.message); }
+    return;
+  }
   if (t.dataset.finish !== undefined && t.value) {
     const wf = t.value; t.disabled = true;
     try { const r = await api('/api/finish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: t.dataset.finish, workflow: wf }) }); note = ''; alert(r.message || r.error || 'Started on the PC.'); }
@@ -578,6 +590,35 @@ async function showGrade() {
     } catch (e) { $('vGradeMsg').textContent = e.message; }
   };
 }
+// 🎓 Training mode: the PC makes 4 versions of a stack; the person picks the best, which becomes the picture and the starting settings.
+let trainTimer = null, trainShown = '';
+function openTraining() { $('trainView').hidden = false; trainShown = ''; pollTraining(); clearInterval(trainTimer); trainTimer = setInterval(pollTraining, 2500); }
+function closeTraining() { $('trainView').hidden = true; clearInterval(trainTimer); trainTimer = null; }
+async function pollTraining() {
+  let t; try { t = await api('/api/train'); } catch (e) { $('trainNote').textContent = e.message; return; }
+  if (!t.active) { $('trainTitle').textContent = 'Training'; $('trainNote').textContent = 'Not running.'; return; }
+  $('trainTitle').textContent = 'Training round ' + t.round + ': ' + t.object + ' (' + t.profile + ')';
+  $('trainNote').textContent = t.error ? t.error : t.running ? ('Working on the PC: ' + (t.status || '…') + (t.total ? ' (' + Math.round(100 * t.done / t.total) + '%)' : ''))
+    : t.picked ? 'Picked version ' + t.picked + '. It is now the picture in Final, and its settings are the starting point for every ' + t.profile.toLowerCase() + '.'
+    : 'Tap the version you like best.';
+  $('trainAgain').hidden = !(t.picked && !t.running);
+  const key = JSON.stringify([t.round, t.picked, t.running, t.versions.map(v => v.name + v.stamp)]);
+  if (key === trainShown) return; trainShown = key;
+  $('trainGrid').innerHTML = t.versions.map(v => '<div style="border:' + (t.picked === v.name ? '3px solid #2e9e4f' : '1px solid #555') + ';border-radius:8px;padding:4px">' +
+    '<img src="' + previewUrl(v.path, 1000) + '&t=' + v.stamp + '" style="width:100%;border-radius:4px" data-tview="' + esc(v.path) + '" data-tcap="' + esc(v.name + ': ' + v.about) + '">' +
+    '<div style="font-size:13px"><b>' + esc(v.name) + '</b>: ' + esc(v.about) + '</div>' + (v.grade ? '<div class="dim" style="font-size:12px">FitsMate: ' + esc(v.grade) + '</div>' : '') +
+    (!t.picked && !t.running ? '<button class="vbtn" data-tpick="' + esc(v.name) + '" style="margin-top:4px;width:100%">Pick this one</button>' : t.picked === v.name ? '<div style="color:#2e9e4f;font-weight:600">✓ Your pick</div>' : '') +
+    '</div>').join('');
+  $('trainGrid').querySelectorAll('[data-tpick]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api('/api/train/pick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: b.dataset.tpick }) }); if (r.error) alert(r.error); loadLibrary(); }
+    catch (e) { alert(e.message); }
+    trainShown = ''; pollTraining();
+  });
+  $('trainGrid').querySelectorAll('[data-tview]').forEach(i => i.onclick = () => showPicture(previewUrl(i.dataset.tview, 2400), i.dataset.tcap, fileUrl(i.dataset.tview), null));
+}
+$('trainDone').onclick = async () => { closeTraining(); try { await api('/api/train/end', { method: 'POST' }); } catch (e) {} };
+$('trainAgain').onclick = async () => { try { await api('/api/train/again', { method: 'POST' }); } catch (e) { alert(e.message); } trainShown = ''; pollTraining(); };
 function closeViewer() { cropEnd(); $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); }
 $('viewClose').onclick = () => { if (history.state && history.state.view) history.back(); else closeViewer(); };
 // Share: the phone app shares the file itself; a browser that can share files does too.
