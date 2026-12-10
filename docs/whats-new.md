@@ -5,6 +5,17 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Bright nebulae keep their core (Finish in SASpro)
+
+- **Core protection for bright nebulae.** M 42, M 43, M 8, M 16, M 17, M 20, Carina (NGC 3372), the Tarantula
+  (NGC 2070) and a few others now get the **Bright nebula** profile. A new **Core protection (HDR)** step
+  runs SASpro's WaveScale HDR on the starless image, so the core keeps its detail instead of burning
+  out to white. The profile also protects highlights more in the stretch (0.55) and uses gentler
+  contrast (0.3) and colour (1.5). On David's M 42 stack, the area above 92% brightness dropped from
+  0.32% of the picture to 0.02%.
+- For other objects the step is off. Its box still has the slider, so raise **Core protection** to
+  switch it on for any picture.
+
 ## One picture per result, Sign & info and Back on the PC, a green progress bar (Windows, phone)
 
 - **One picture per result.** A Finish in SASpro result now shows once in Final (its JPG), not twice

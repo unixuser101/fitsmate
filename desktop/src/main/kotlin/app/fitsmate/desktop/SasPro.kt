@@ -368,6 +368,13 @@ object SasProWorkflows {
     private val green = Step.Tool("Remove Green (SCNR)", "remove_green", mapOf("amount" to 0.6), colourOnly = true,
         knobs = listOf(Knob("amount", "Green removed", 0.0, 1.0, 0.6)))
     private val cropEdges = Step.Crop("Crop edges")
+    // Core protection for bright nebulae (M 42, M 8, M 17...): SASpro's WaveScale HDR squeezes the
+    // bright large-scale structure so the core keeps its detail instead of going white. Off (0) for
+    // other objects; the bright-nebula profile turns it on. Tried on David's M 42 stack: the area
+    // above 92% brightness went from 0.32% of the picture to 0.02%.
+    const val HDR_STEP = "Core protection (HDR)"
+    private val coreHdr = Step.Tool(HDR_STEP, "wavescale_hdr", mapOf("n_scales" to 6, "compression_factor" to 2.0, "mask_gamma" to 3.0, "amount" to 0.0),
+        knobs = listOf(Knob("amount", "Core protection (0 = off)", 0.0, 1.0, 0.0), Knob("compression_factor", "How hard the core is squeezed", 0.5, 4.0, 2.0)))
     private val curves = Step.Tool("Curves", "curves", mapOf("shape" to "s_mild", "amount" to 0.4), knobs = listOf(Knob("amount", "Contrast", 0.0, 1.0, 0.4)))
     private val saturation = Step.Tool("Saturation", "satchroma", mapOf("strength" to 1.8), colourOnly = true, knobs = listOf(Knob("strength", "Colour", 0.5, 3.0, 1.8)))
     // Star reduction on the stars-only image before they go back: halos trimmed, then the faint
@@ -385,19 +392,19 @@ object SasProWorkflows {
             "The whole canned workflow: gradient, background, colour, BlurXTerminator and NoiseXTerminator while linear, then the stretch. " +
                 "StarXTerminator then takes the stars off so contrast and colour go on the nebula or galaxy alone, and the stars are reduced and put back.",
             listOf(cropEdges, gradient, neutral, balance, blurX, noiseX, stretch, green),
-            starless = listOf(curves, saturation), stars = listOf(halos, shrink)),
+            starless = listOf(coreHdr, curves, saturation), stars = listOf(halos, shrink)),
         Workflow("rc", "RC Astro Cleanup", "Cosmic Clarity Cleanup, with RC Astro",
             "Gradient removal, BlurXTerminator and NoiseXTerminator, stretch, contrast and colour. Stars stay in.",
-            listOf(cropEdges, gradient, blurX, noiseX, stretch, green, curves, saturation)),
+            listOf(cropEdges, gradient, blurX, noiseX, stretch, green, coreHdr, curves, saturation)),
         Workflow("osc", "Beginner OSC (Cosmic Clarity)", "Beginner OSC Workflow",
             "Gradient removal, neutral background, colour balance, Cosmic Clarity sharpen and denoise while linear, stretch, contrast and colour. Stars stay in.",
-            listOf(cropEdges, gradient, neutral, balance, sharpen, denoise, stretch, green, curves, saturation)),
+            listOf(cropEdges, gradient, neutral, balance, sharpen, denoise, stretch, green, coreHdr, curves, saturation)),
         Workflow("cc", "Cosmic Clarity Cleanup", "Cosmic Clarity Cleanup",
             "Gradient removal, Cosmic Clarity sharpen and denoise, stretch, contrast and colour.",
-            listOf(cropEdges, gradient, sharpen, denoise, stretch, green, curves, saturation)),
+            listOf(cropEdges, gradient, sharpen, denoise, stretch, green, coreHdr, curves, saturation)),
         Workflow("quick", "Quick finish (no AI)", "Beginner OSC Workflow, without the AI steps",
             "Gradient, background, colour, stretch, contrast and colour. Quickest; needs no GPU or RC Astro.",
-            listOf(cropEdges, gradient, neutral, balance, stretch, green, curves, saturation)),
+            listOf(cropEdges, gradient, neutral, balance, stretch, green, coreHdr, curves, saturation)),
     )
 
     /** Folder in Final that holds a workflow's starless and stars-only images; the Library leaves it out of the versions. */
@@ -420,6 +427,10 @@ object SasProWorkflows {
         // Bright cores: protect highlights more, a little less colour push.
         "galaxy" to mapOf("Statistical Stretch" to mapOf("hdr_amount" to 0.5, "target_median" to 0.10), "Saturation" to mapOf("strength" to 1.5)),
         "nebula" to emptyMap(),
+        // Bright-cored nebulae (M 42, M 8, M 17, M 20...): core protection on, highlights eased in the
+        // stretch, and gentler contrast and colour, which otherwise push the core to white.
+        "nebula-bright" to mapOf(HDR_STEP to mapOf("amount" to 1.0), "Statistical Stretch" to mapOf("hdr_amount" to 0.55), "Remove Green (SCNR)" to mapOf("amount" to 0.8),
+            "Curves" to mapOf("amount" to 0.3), "Saturation" to mapOf("strength" to 1.5)),
         // Dual-band (Ha + OIII): strong colour, more green to take out.
         "nebula-dualband" to mapOf("Remove Green (SCNR)" to mapOf("amount" to 0.8), "Saturation" to mapOf("strength" to 2.0)),
         "reflection" to mapOf("Saturation" to mapOf("strength" to 1.8), "Statistical Stretch" to mapOf("target_median" to 0.12)),
@@ -428,8 +439,18 @@ object SasProWorkflows {
             "Saturation" to mapOf("strength" to 1.5)),
         "other" to emptyMap(),
     )
-    val profileLabels = mapOf("galaxy" to "Galaxy", "nebula" to "Nebula (broadband)", "nebula-dualband" to "Nebula (dual-band filter)",
+    val profileLabels = mapOf("galaxy" to "Galaxy", "nebula" to "Nebula (broadband)", "nebula-dualband" to "Nebula (dual-band filter)", "nebula-bright" to "Bright nebula (core protected)",
         "reflection" to "Reflection nebula", "cluster" to "Star cluster", "other" to "Other")
+
+    /**
+     * Nebulae whose core is far brighter than the rest, which a normal stretch burns to white: the
+     * Orion Nebula and its neighbour, the Lagoon, Omega, Trifid, Eagle, Carina, Tarantula and the
+     * Running Man. Matched on the catalogue entry's names, so "M 42" and "NGC 1976" both count.
+     */
+    private val brightNebulae = setOf("M42", "M43", "M8", "M17", "M20", "M16", "NGC1976", "NGC1982", "NGC6523", "NGC6618", "NGC6514", "NGC6611",
+        "NGC3372", "NGC2070", "NGC1977", "NGC6357", "NGC6334", "NGC2024")
+    fun isBrightNebula(o: app.fitsmate.core.sky.DeepSky.Obj): Boolean =
+        (listOfNotNull(o.id, o.messier?.let { "M$it" })).any { it.replace(" ", "").uppercase() in brightNebulae }
 
     /** The profile for [objectName] (from the catalogue's type) shot through [filter] (the FITS FILTER card, or the file name). */
     fun profileFor(objectName: String?, filter: String?): Profile {
@@ -439,11 +460,15 @@ object SasProWorkflows {
             "G", "GPair", "GTrpl", "GGroup" -> "galaxy" to "a galaxy"
             "RfN" -> "reflection" to "a reflection nebula"
             "OCl", "GCl", "*Ass" -> "cluster" to "a star cluster"
-            "Neb", "HII", "EmN", "SNR", "PN", "Cl+N", "DrkN" -> (if (dual) "nebula-dualband" else "nebula") to "a nebula"
+            "Neb", "HII", "EmN", "SNR", "PN", "Cl+N", "DrkN" -> when {
+                isBrightNebula(o) -> "nebula-bright" to "a bright-cored nebula"
+                dual -> "nebula-dualband" to "a nebula"
+                else -> "nebula" to "a nebula"
+            }
             else -> "other" to null
         }
         val why = if (o == null) "${objectName ?: "This object"} isn't in FitsMate's catalogue" else "${o.describe()} is $what" +
-            (if (key.startsWith("nebula")) (if (dual) ", through a dual-band filter ($filter)" else ", broadband") else "")
+            (if (key == "nebula-bright") ", so its core is protected from burning out" else if (key.startsWith("nebula")) (if (dual) ", through a dual-band filter ($filter)" else ", broadband") else "")
         return Profile(key, profileLabels[key] ?: key, why)
     }
 
@@ -538,9 +563,14 @@ object SasProWorkflows {
                 val why = when {
                     s is Step.Tool && s.colourOnly && !colour -> "mono image"
                     s is Step.Tool && s.skipWhen != null && header.string(s.skipWhen)?.trim()?.uppercase() == "T" -> "FitsMate's stacker already did it (${s.skipWhen}=T in the stack)"
+                    s is Step.Tool && s.tool == "wavescale_hdr" && s.knobs.any { it.key == "amount" && s.value(it) <= 0.0 } -> "off for this object; raise Core protection to use it"
                     else -> null
                 }
-                if (why != null) { skipped += "${s.label}$lane ($why)"; shot(s.label + lane, describe(s), "skipped", null, why); continue }
+                if (why != null) {
+                    skipped += "${s.label}$lane ($why)"
+                    // A step that is only switched off keeps its sliders, so it can be switched on from its box.
+                    shot(s.label + lane, describe(s), "skipped", null, why, if (s is Step.Tool && s.tool == "wavescale_hdr") s else null); continue
+                }
                 when (s) {
                     // One SASpro run per tool, so each step gets its own picture.
                     is Step.Tool -> {
@@ -745,6 +775,8 @@ object SasProWorkflows {
     fun sliderHelp(step: String, key: String): String? {
         val s = step.lowercase()
         return when {
+            s.startsWith("core protection") && key == "amount" -> "Keeps a bright core (M 42, M 8) from burning out to white by squeezing its brightest large shapes, so the detail inside shows. 0 switches it off; 1 is full strength. On by itself for bright nebulae."
+            key == "compression_factor" -> "How hard the bright core is squeezed. Higher shows more inside the core but can look flat or grey; lower keeps more punch."
             key == "tolerance" -> "How much noisier than the middle an edge may be before it is cut off. Lower trims more of the ragged stacking edges; higher keeps more of the picture."
             key == "extra" -> "A little more cut off every side after the automatic trim, in percent of the picture."
             key == "target_median" -> "How bright the sky background ends up. Higher shows more faint nebula but also more noise; lower keeps the sky dark."
