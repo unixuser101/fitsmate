@@ -5,6 +5,38 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Build your own workflows from SASpro, RC Astro, Siril, GraXpert and StarNet (Windows)
+
+A new **Workflows** page in the left menu (the pipe icon) lets you draw a processing workflow
+instead of picking a ready-made one. Drag tools from the list on the left onto the page, then drag
+from a box's right-hand dot to the next box's left-hand dot to join them with a pipe. Click a box
+for its settings on the right: sliders and choices, with what each one does, and **More settings**
+for the fine ones. A box can be switched **OFF**, and the image then passes straight through.
+
+The tools come from:
+
+- **SASpro**: every tool FitsMate's SASpro workflows use (background, colour, stretch, curves,
+  saturation, star reduction, clarity, Cosmic Clarity), with the same sliders.
+- **RC Astro**: BlurXTerminator and NoiseXTerminator with RC Astro's own settings, and
+  StarXTerminator with two outputs, the starless image and the stars.
+- **Siril** (siril-cli): background extraction, auto and arcsinh stretch, remove green,
+  saturation, denoise and deconvolution.
+- **GraXpert**: AI background extraction, AI denoise, and AI sharpening of detail or of stars.
+- **StarNet2** (starnet2.exe): star removal, with the starless image and the stars as two outputs.
+- **FitsMate**: crop edges, **Put stars back** (joins a starless and a stars image) and
+  **Blend two** (mixes two versions of an image).
+
+Each program is found by itself in the usual places (for example `D:\Astronomy\siril`,
+`D:\Astronomy\Graxpert`, `D:\Astronomy\StarNetv2CLI_Win`); **Locate…** beside it points to
+another one. A box whose program isn't found is skipped and the image goes on through.
+
+**New ▾** starts a blank workflow or one of FitsMate's SASpro workflows laid out as boxes, to
+change. Once saved, your workflows are in the **SASpro workflow ▾** and **Finish in SASpro ▾**
+menus under **My workflows**, in the list of what to run after each new stack, and on the phone.
+**▶ Run on a stack…** runs it from the page. The result goes to the object's Final folder with a
+picture of every step, and its sliders: change one and **▶ Re-run from here** saves the new value in
+the workflow and runs only from that box on.
+
 ## Download stacked FITS to the phone for other processing apps (phone)
 
 A stack made on the phone now has **Save to Downloads**, which puts the 32-bit FITS and the JPG in

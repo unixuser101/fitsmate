@@ -730,8 +730,9 @@ object SasProWorkflows {
         /** The sliders as (key, label, min, max, value, whole). */
         val sliders: List<Slider> get() = (0 until (knobs?.length() ?: 0)).map { knobs!!.getJSONObject(it) }.map {
             val k = it.optString("key")
+            // A workflow you built carries each slider's help with it; FitsMate's own look it up by step.
             Slider(k, it.optString("label"), it.optDouble("min"), it.optDouble("max"), it.optDouble("value"), it.optBoolean("whole"), it.optDouble("default", it.optDouble("value")),
-                sliderHelp(step ?: label, k), sliderAdvanced(step ?: label, k))
+                it.optString("help").takeIf { h -> h.isNotEmpty() } ?: sliderHelp(step ?: label, k), if (it.has("advanced")) it.optBoolean("advanced") else sliderAdvanced(step ?: label, k))
         }
     }
     class Slider(val key: String, val label: String, val min: Double, val max: Double, val value: Double, val whole: Boolean, val default: Double,
@@ -862,7 +863,7 @@ object SasProWorkflows {
     }
 
     /** Writes [op] of two same-size images, pixel by pixel, keeping [header]'s description cards. */
-    private fun combine(a: File, b: File, out: File, header: app.fitsmate.core.FitsHeader, op: (Float, Float) -> Float) {
+    internal fun combine(a: File, b: File, out: File, header: app.fitsmate.core.FitsHeader, op: (Float, Float) -> Float) {
         val ia = a.inputStream().buffered(1 shl 16).use { Fits.readImage(it) }
         val ib = b.inputStream().buffered(1 shl 16).use { Fits.readImage(it) }
         if (ia.width != ib.width || ia.height != ib.height) throw IOException("The starless and star images aren't the same size.")

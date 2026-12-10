@@ -117,3 +117,10 @@ tasks.register<JavaExec>("sasProCheck") {
     mainClass.set("app.fitsmate.desktop.SasProCheckKt")
     args(project.findProperty("sasPro")?.toString() ?: "", layout.buildDirectory.dir("saspro-check").get().asFile.path, project.findProperty("rcAstro")?.toString() ?: "")
 }
+
+// The workflow builder: a workflow of Siril, GraXpert and StarNet boxes runs, re-runs from a change, and its page.
+tasks.register<JavaExec>("demoWorkflows") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("app.fitsmate.desktop.DemoWorkflowsKt")
+    args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path)
+}
