@@ -104,12 +104,30 @@ fun ServerScreen(state: UiState, vm: ScopeViewModel) {
     }
 }
 
-/** `FitsMate.share(url, name)` for the Star Archive page: only files from the PC's own address. */
+/**
+ * `FitsMate.share(url, name)` and `FitsMate.open(url, name)` for the Star Archive page: the PC's
+ * file is fetched (with the pass code) and handed to Android's share sheet, or to "Open with" so a
+ * FITS stack opens in another processing app. Only files from the PC's own address.
+ */
 private class PictureSharer(private val ctx: Context, private val base: String, private val key: String) {
     @android.webkit.JavascriptInterface
-    fun share(url: String, name: String) {
+    fun share(url: String, name: String) = fetch(url, name) { out ->
+        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "app.fitsmate.files", out)
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = app.fitsmate.data.PhoneDownloads.shareType(out.name)
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(android.content.Intent.createChooser(send, "Share ${out.name}").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    @android.webkit.JavascriptInterface
+    fun open(url: String, name: String) = fetch(url, name) { out -> app.fitsmate.data.PhoneDownloads.openWith(ctx, out) }
+
+    private fun fetch(url: String, name: String, then: (java.io.File) -> Unit) {
         if (!url.startsWith("$base/")) return
         val main = android.os.Handler(android.os.Looper.getMainLooper())
+        main.post { Toast.makeText(ctx, "Fetching $name from the PC…", Toast.LENGTH_SHORT).show() }
         Thread {
             runCatching {
                 val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
@@ -120,17 +138,10 @@ private class PictureSharer(private val ctx: Context, private val base: String, 
                 conn.connectTimeout = 10_000; conn.readTimeout = 60_000
                 try {
                     if (conn.responseCode != 200) throw java.io.IOException("the PC answered ${conn.responseCode}")
-                    conn.inputStream.use { i -> out.outputStream().use { o -> i.copyTo(o) } }
+                    conn.inputStream.use { i -> out.outputStream().use { o -> i.copyTo(o, 1 shl 18) } }
                 } finally { conn.disconnect() }
-                val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "app.fitsmate.files", out)
-                val type = if (safe.endsWith(".png", true)) "image/png" else if (safe.endsWith(".tif", true) || safe.endsWith(".tiff", true)) "image/tiff" else "image/jpeg"
-                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    this.type = type
-                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                main.post { ctx.startActivity(android.content.Intent.createChooser(send, "Share $safe").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            }.onFailure { e -> main.post { Toast.makeText(ctx, "Could not share: ${e.message}", Toast.LENGTH_LONG).show() } }
+                main.post { runCatching { then(out) }.onFailure { e -> Toast.makeText(ctx, "Could not open: ${e.message}", Toast.LENGTH_LONG).show() } }
+            }.onFailure { e -> main.post { Toast.makeText(ctx, "Could not fetch $name: ${e.message}", Toast.LENGTH_LONG).show() } }
         }.start()
     }
 }
