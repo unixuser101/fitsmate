@@ -110,6 +110,9 @@ StarXTerminator for you, step by step, and saves the result in the object's Fina
 - Starting values chosen for the kind of object (galaxy, nebula by filter, reflection nebula, star
   cluster), which learn from the values you settle on.
 - **Make it pop**, **Make it warmer** and **Make it cooler** looks, each saved as a new picture.
+- **Build your own workflows** on the Workflows page: drag tools from SASpro, RC Astro, Siril,
+  GraXpert, StarNet2 and FitsMate onto a page and join them with pipes, Visio style. Saved
+  workflows join the processing menus beside the ready-made ones.
 - A step bar and a clock while it works, on the PC and on the phone.
 - Sign a picture with your own signature and logo, and add an info box with the object, kit,
   exposures and integration read from the stack.

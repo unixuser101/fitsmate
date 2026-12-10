@@ -895,6 +895,8 @@ fun OutputFolders(state: AppState) {
                 FilterChip(selected = state.sasProAutoWorkflow.isBlank(), onClick = { state.chooseSasProAutoWorkflow("") }, label = { Text("Nothing", style = MaterialTheme.typography.bodySmall) })
                 for (wf in SasProWorkflows.all) FilterChip(selected = state.sasProAutoWorkflow == wf.id, onClick = { state.chooseSasProAutoWorkflow(wf.id) },
                     label = { Text(wf.name, style = MaterialTheme.typography.bodySmall) })
+                for (p in state.pipes) FilterChip(selected = state.sasProAutoWorkflow == p.id, onClick = { state.chooseSasProAutoWorkflow(p.id) },
+                    label = { Text(p.name + " (mine)", style = MaterialTheme.typography.bodySmall) })
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val rc = state.rcAstro
@@ -1020,12 +1022,31 @@ fun ArchiveDialog(state: AppState) {
  */
 @Composable
 fun SasProMenu(state: AppState, stack: File, label: String = "SASpro workflow") {
-    if (state.sasPro == null) return
+    if (state.sasPro == null && state.pipes.isEmpty()) return
     var open by remember { mutableStateOf(false) }
     Box {
         TextButton(onClick = { open = true }, enabled = state.sasProWorking == null) { Text(if (state.sasProWorking != null) "SASpro busy…" else "$label ▾") }
         DropdownMenu(open, onDismissRequest = { open = false }) {
-            for (wf in SasProWorkflows.all) DropdownMenuItem(
+            // Your own workflows (Workflows page) first: they are the ones you made for this.
+            if (state.pipes.isNotEmpty()) {
+                Text("My workflows", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                for (p in state.pipes) DropdownMenuItem(
+                    text = {
+                        Column {
+                            val problems = p.problems()
+                            Text(p.name, fontWeight = FontWeight.Medium)
+                            Text(problems.firstOrNull() ?: p.description.ifBlank { pipeSummary(p) }, style = MaterialTheme.typography.bodySmall,
+                                color = if (problems.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error, modifier = Modifier.widthIn(max = 420.dp))
+                        }
+                    },
+                    onClick = { open = false; state.runPipeNow(stack, p) }, enabled = p.problems().isEmpty(),
+                )
+                if (state.sasPro != null) {
+                    androidx.compose.material3.HorizontalDivider()
+                    Text("FitsMate's SASpro workflows", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                }
+            }
+            if (state.sasPro != null) for (wf in SasProWorkflows.all) DropdownMenuItem(
                 text = {
                     Column {
                         Text(wf.name + (if (wf.needsRcAstro && state.rcAstro == null) " (RC Astro not found: its steps are skipped)" else ""), fontWeight = FontWeight.Medium)
@@ -1053,7 +1074,10 @@ fun StepsStrip(state: AppState, f: File, steps: List<SasProWorkflows.Shot>, onSa
     if (meta?.profile != null) Text("Settings for: ${SasProWorkflows.profileLabels[meta.profile] ?: meta.profile}" + (meta.profileWhy?.let { " ($it)" } ?: "") +
         ". Slider changes become the defaults for every ${(SasProWorkflows.profileLabels[meta.profile] ?: meta.profile).lowercase()} picture, unless you tick \"only ${meta.objectName ?: "this object"}\".",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (meta == null || steps.none { it.sliders.isNotEmpty() })
+    if (meta != null && meta.workflowId.startsWith("pipe-"))
+        Text("Made by your workflow ${meta.workflowName}. A slider changed here is saved in the workflow too (see the Workflows page).",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    else if (meta == null || steps.none { it.sliders.isNotEmpty() })
         Text("This picture was made before FitsMate had sliders (Build 219), so it has none. Run Finish in SASpro on the object again: the new picture's steps get sliders and ▶ Re-run from here.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
@@ -1091,9 +1115,17 @@ fun StepsStrip(state: AppState, f: File, steps: List<SasProWorkflows.Shot>, onSa
 
 private fun stepColour(kind: String) = when (kind) {
     "rc" -> Color(0xFF3B2A5C); "ai" -> Color(0xFF1F4A3A); "sas" -> Color(0xFF1E3A5F); "split" -> Color(0xFF5A4A1E)
+    "siril" -> Color(0xFF1E4A33); "graxpert" -> Color(0xFF5A3420); "starnet" -> Color(0xFF574614)
     "skipped" -> Color(0xFF5C2626); else -> Color(0xFF333A44)
 }
-private fun stepWho(kind: String) = when (kind) { "rc" -> "RC Astro"; "ai" -> "Cosmic Clarity"; "sas" -> "SASpro"; "split" -> "FitsMate"; "skipped" -> "Skipped"; else -> "Start" }
+private fun stepWho(kind: String) = when (kind) {
+    "rc" -> "RC Astro"; "ai" -> "Cosmic Clarity"; "sas" -> "SASpro"; "split" -> "FitsMate"; "siril" -> "Siril"; "graxpert" -> "GraXpert"; "starnet" -> "StarNet"
+    "skipped" -> "Skipped"; else -> "Start"
+}
+
+/** A workflow you built, in a few words: its boxes in order. */
+fun pipeSummary(p: Pipe): String = (Pipes.order(p) ?: p.nodes).filter { it.tool != Pipes.STACK && it.tool != Pipes.FINAL }
+    .joinToString(" → ") { Pipes.tool(it.tool)?.label ?: it.tool }.ifEmpty { "No boxes yet" }
 private fun fmtSlider(sl: SasProWorkflows.Slider, v: Double) = if (sl.whole) Math.round(v).toString() else "%.3f".format(v).trimEnd('0').trimEnd('.')
 
 /**

@@ -177,6 +177,13 @@ class ArchiveServer(private val app: AppState) {
                 // Finish in SASpro, started from the phone: it runs on the PC; the picture appears in the object's Final.
                 val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
                 val f = servable(b.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
+                // A workflow built on the PC's Workflows page runs the same way.
+                onMain { app.pipeById(b.optString("workflow")) }?.let { pipe ->
+                    if (onMain { app.sasProWorking != null }) return send(ex, 409, json("error" to "The PC is busy: ${onMain { app.sasProWorking }}"))
+                    onMain { app.runPipeNow(f, pipe) }
+                    app.serverActivity = "Running ${pipe.name} on ${f.name}"
+                    return send(ex, 202, json("ok" to true, "message" to "The PC is running ${pipe.name} on ${f.name}. It takes a few minutes; the picture appears under Final."))
+                }
                 val wf = SasProWorkflows.byId(b.optString("workflow")) ?: return send(ex, 400, json("error" to "No such workflow."))
                 if (onMain { app.sasPro == null }) return send(ex, 400, json("error" to "SASpro isn't on the PC."))
                 if (onMain { app.sasProWorking != null }) return send(ex, 409, json("error" to "SASpro is busy: ${onMain { app.sasProWorking }}"))
@@ -326,8 +333,8 @@ class ArchiveServer(private val app: AppState) {
                 put("stacking", app.batchRunning)
                 put("objects", JSONArray(app.libraryTree.map { t -> target(t) }))
                 // Finish in SASpro from the phone: the workflows the PC can run.
-                put("sasWorkflows", JSONArray(if (app.sasPro == null) emptyList() else SasProWorkflows.all.filter { !it.needsRcAstro || app.rcAstro != null }
-                    .map { JSONObject().put("id", it.id).put("name", it.name) }))
+                put("sasWorkflows", JSONArray((if (app.sasPro == null) emptyList() else SasProWorkflows.all.filter { !it.needsRcAstro || app.rcAstro != null }
+                    .map { JSONObject().put("id", it.id).put("name", it.name) }) + app.pipes.map { JSONObject().put("id", it.id).put("name", it.name + " (mine)") }))
                 val secs = app.librarySections
                 put("sections", JSONArray(secs.order(app.libraryTree.map { it.name })))
                 put("ownSections", JSONArray(secs.sections))

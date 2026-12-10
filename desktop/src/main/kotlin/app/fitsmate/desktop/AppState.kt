@@ -50,7 +50,7 @@ import java.net.URI
 import java.security.MessageDigest
 
 /** The left menu's sections. */
-enum class Section(val label: String) { LIBRARY("Library"), TELESCOPE("Telescope"), STACKING("Stacking"), PICTURES("Pictures"), ARCHIVE("Archive tools"), SETTINGS("Settings") }
+enum class Section(val label: String) { LIBRARY("Library"), TELESCOPE("Telescope"), STACKING("Stacking"), PICTURES("Pictures"), WORKFLOWS("Workflows"), ARCHIVE("Archive tools"), SETTINGS("Settings") }
 
 sealed interface Screen {
     data object Connect : Screen
@@ -70,6 +70,8 @@ sealed interface Screen {
     data object Telescope : Screen
     data object Stacking : Screen
     data object Pictures : Screen
+    /** The workflow builder: boxes for tools from SASpro, RC Astro, Siril, GraXpert and StarNet, joined by pipes. */
+    data object Workflows : Screen
     data object ArchiveTools : Screen
     data object Settings : Screen
     /** FITS files opened one by one (Open FITS files…, or "Open with" from Explorer). */
@@ -165,6 +167,7 @@ class AppState {
         Screen.Telescope -> Section.TELESCOPE
         Screen.Stacking, Screen.Batch, is Screen.Combine, is Screen.Files -> Section.STACKING
         Screen.Pictures -> Section.PICTURES
+        Screen.Workflows -> Section.WORKFLOWS
         Screen.ArchiveTools -> Section.ARCHIVE
         Screen.Settings -> Section.SETTINGS
         Screen.Sessions, is Screen.Detail, is Screen.Review, is Screen.Stack, is Screen.Planetary -> if (isLocal) Section.STACKING else Section.TELESCOPE
@@ -172,7 +175,7 @@ class AppState {
 
     /** The last work screen of each section (a telescope's nights, a running stack), to come back to from the menu. */
     private val sectionWork = mutableMapOf<Section, Screen>()
-    private fun isSectionPage(s: Screen) = s == Screen.Connect || s == Screen.Telescope || s == Screen.Stacking || s == Screen.Pictures || s == Screen.ArchiveTools || s == Screen.Settings
+    private fun isSectionPage(s: Screen) = s == Screen.Connect || s == Screen.Telescope || s == Screen.Stacking || s == Screen.Pictures || s == Screen.Workflows || s == Screen.ArchiveTools || s == Screen.Settings
 
     /** A click on the left menu: the section's work in progress if there is one, else its page. A second click shows the page. */
     fun goTo(sec: Section) {
@@ -188,6 +191,7 @@ class AppState {
             Section.TELESCOPE -> Screen.Telescope
             Section.STACKING -> Screen.Stacking
             Section.PICTURES -> Screen.Pictures
+            Section.WORKFLOWS -> Screen.Workflows
             Section.ARCHIVE -> Screen.ArchiveTools
             Section.SETTINGS -> Screen.Settings
         }
@@ -1508,6 +1512,14 @@ class AppState {
                         // Then SASpro's workflow, when one is chosen to run on each new stack.
                         var finished: String? = null
                         val auto = SasProWorkflows.byId(sasProAutoWorkflow)
+                        val autoPipe = pipeById(sasProAutoWorkflow)
+                        if (fits != null && autoPipe != null) {
+                            update { it.copy(status = "Running your workflow: ${autoPipe.name}") }
+                            finished = try {
+                                val r = runPipe(fits, autoPipe) { s -> update { it.copy(status = "${autoPipe.name}: $s") } }
+                                "finished with ${autoPipe.name}" + (if (r.skipped.isNotEmpty()) ", skipped ${r.skipped.size} step(s)" else "")
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { "${autoPipe.name} failed: ${e.message ?: e}" }
+                        }
                         if (fits != null && auto != null && sasPro != null) {
                             update { it.copy(status = "Finishing in SASpro: ${auto.name}") }
                             finished = try {
@@ -1561,7 +1573,7 @@ class AppState {
             is Screen.Planetary -> if (planetary.running) s else Screen.Detail(s.session)
             is Screen.Detail -> Screen.Sessions
             Screen.Sessions -> { val home = if (isLocal) Screen.Stacking else Screen.Telescope; disconnect(); home }
-            Screen.Connect, Screen.Telescope, Screen.Stacking, Screen.Pictures, Screen.ArchiveTools, Screen.Settings -> s
+            Screen.Connect, Screen.Telescope, Screen.Stacking, Screen.Pictures, Screen.Workflows, Screen.ArchiveTools, Screen.Settings -> s
             Screen.Batch -> if (batchRunning) s else if (libraryTree.isNotEmpty() && client != null) { libraryOutputs = findOutputs(libraryTree); Screen.Library } else Screen.Sessions
             Screen.Library -> Screen.Sessions
             is Screen.Combine -> if (stack.running) s else { stack = StackJob(); Screen.Stacking }
@@ -2507,6 +2519,60 @@ class AppState {
         rcAstro = RcAstro.find(rcAstroPath)
     }
 
+    // ---- Workflows you build (the Workflows page): tools from several programs joined by pipes ----
+
+    private val pipesDir = File(home, "workflows")
+    /** Your saved workflows, by name. They appear in the processing dropdowns beside SASpro's. */
+    var pipes by mutableStateOf(Pipes.load(pipesDir))
+        private set
+    /** The workflow open on the Workflows page, with its unsaved changes; kept while you visit other pages. */
+    var pipeDraft by mutableStateOf<Pipe?>(null)
+    /** The box chosen on the Workflows page (its settings show on the right). */
+    var pipeSelected by mutableStateOf<String?>(null)
+    /** True when [pipeDraft] differs from what is saved. */
+    val pipeDirty: Boolean get() = pipeDraft?.let { d -> pipes.firstOrNull { it.id == d.id } != d } ?: false
+
+    fun savePipe(p: Pipe) {
+        try { Pipes.save(pipesDir, p); pipes = Pipes.load(pipesDir); pipeDraft = p; notice = "Saved ${p.name}. It is in the SASpro workflow ▾ and Finish in SASpro ▾ menus, under My workflows." }
+        catch (e: Exception) { error = "Could not save ${p.name}: ${e.message}" }
+    }
+    fun deletePipe(id: String) {
+        Pipes.delete(pipesDir, id); pipes = Pipes.load(pipesDir)
+        if (pipeDraft?.id == id) pipeDraft = pipes.firstOrNull()
+        if (sasProAutoWorkflow == id) chooseSasProAutoWorkflow("")
+    }
+    fun pipeById(id: String): Pipe? = pipes.firstOrNull { it.id == id }
+
+    /** Where Siril (siril-cli), GraXpert and StarNet2 are: a program or its folder, or blank to find it. */
+    var sirilPath by mutableStateOf(prefs.getProperty("sirilPath", "")); private set
+    var graxpertPath by mutableStateOf(prefs.getProperty("graxpertPath", "")); private set
+    var starnetPath by mutableStateOf(prefs.getProperty("starnetPath", "")); private set
+    var siril by mutableStateOf(Pipes.findSiril(sirilPath)); private set
+    var graxpert by mutableStateOf(Pipes.findGraXpert(graxpertPath)); private set
+    var starnet by mutableStateOf(Pipes.findStarNet(starnetPath)); private set
+    fun chooseProgramPath(p: PipeProgram, path: String) {
+        val v = path.trim()
+        when (p) {
+            PipeProgram.SASPRO -> chooseSasProPath(v)
+            PipeProgram.RCASTRO -> chooseRcAstroPath(v)
+            PipeProgram.SIRIL -> { sirilPath = v; prefs.setProperty("sirilPath", v); siril = Pipes.findSiril(v) }
+            PipeProgram.GRAXPERT -> { graxpertPath = v; prefs.setProperty("graxpertPath", v); graxpert = Pipes.findGraXpert(v) }
+            PipeProgram.STARNET -> { starnetPath = v; prefs.setProperty("starnetPath", v); starnet = Pipes.findStarNet(v) }
+            PipeProgram.FITSMATE -> {}
+        }
+        savePrefs()
+    }
+    fun programPath(p: PipeProgram): String = when (p) {
+        PipeProgram.SASPRO -> sasProPath; PipeProgram.RCASTRO -> rcAstroPath; PipeProgram.SIRIL -> sirilPath
+        PipeProgram.GRAXPERT -> graxpertPath; PipeProgram.STARNET -> starnetPath; PipeProgram.FITSMATE -> ""
+    }
+    /** Where [p] was found on this PC, or null. */
+    fun programFound(p: PipeProgram): File? = when (p) {
+        PipeProgram.SASPRO -> sasPro?.home; PipeProgram.RCASTRO -> rcAstro?.exe; PipeProgram.SIRIL -> siril
+        PipeProgram.GRAXPERT -> graxpert; PipeProgram.STARNET -> starnet; PipeProgram.FITSMATE -> null
+    }
+    val pipePrograms: PipePrograms get() = PipePrograms(sasPro, rcAstro, siril, graxpert, starnet)
+
     /** The program finished stacks open in: SASpro when it's on this PC, else AstroWizard. */
     val editorName: String get() = if (sasPro != null) "SASpro" else "AstroWizard"
 
@@ -2650,9 +2716,10 @@ class AppState {
      * the first change reuse their kept output, so only the rest runs.
      */
     suspend fun rerunFinal(f: File, step: String, values: Map<String, Double>, onlyThisObject: Boolean = false): File {
-        val sas = sasPro ?: throw IOException("SASpro isn't on this PC.")
         val out = finalFits(f) ?: throw IOException("${f.name} has no FITS beside it.")
         val meta = SasProWorkflows.readMeta(out) ?: throw IOException("${f.name} was made before FitsMate kept its steps: run Finish in SASpro again first.")
+        if (meta.workflowId.startsWith("pipe-")) return rerunPipe(out, meta, step, values)
+        val sas = sasPro ?: throw IOException("SASpro isn't on this PC.")
         val base = SasProWorkflows.anyWorkflow(meta.workflowId) ?: throw IOException("Unknown workflow ${meta.workflowId}.")
         if (!meta.input.isFile) throw IOException("The file it started from is gone: ${meta.input.path}")
         val profile = meta.profile ?: "other"
@@ -2735,6 +2802,72 @@ class AppState {
         notice = "SASpro finished ${wf.name}. Your picture: ${r.output.path} (and .jpg)" +
             (if (r.extra.isNotEmpty()) "\nStarless and stars-only images, for your own editing: ${r.extra.first().parentFile.path}" else "") +
             (if (r.skipped.isNotEmpty()) "\nSkipped: " + r.skipped.joinToString("; ") else "")
+    }
+
+    // ---- Running a workflow you built ----
+
+    /**
+     * Runs your workflow [pipe] on [stack] and saves the result in the object's Final folder as
+     * `<stack>_<workflow>.fits` and `.jpg`, with a log and each step's picture, as SASpro's workflows do.
+     */
+    suspend fun runPipe(stack: File, pipe: Pipe, status: (String) -> Unit = {}): SasProWorkflows.Report = sasProLock.withLock {
+        val dir = finalFolderFor(stack)
+        val base = stack.name.substringBeforeLast('.') + "_" + pipe.name.replace(Regex("[^A-Za-z0-9]+"), "")
+        val out = File(dir, freeName(dir, "$base.fits"))
+        pipeRun(pipe, stack, out, "Workflow: ${pipe.name} (built on FitsMate's Workflows page)\nStack: ${stack.path}", status)
+    }
+
+    private suspend fun pipeRun(pipe: Pipe, input: File, out: File, head: String, status: (String) -> Unit = {}): SasProWorkflows.Report {
+        try {
+            val progs = pipePrograms
+            val settings = (Pipes.order(pipe) ?: emptyList()).mapNotNull { n -> Pipes.tool(n.tool)?.takeIf { n.tool != Pipes.STACK && n.tool != Pipes.FINAL }?.let { t ->
+                val ps = Pipes.params(t, progs.rc)
+                "  " + Pipes.describe(t, ps.associate { it.key to (n.values[it.key] ?: it.default) }, ps) + (if (!n.enabled) " (turned off)" else "")
+            } }.joinToString("\n")
+            val log = StringBuilder("$head\nFitsMate build ${BuildInfo.BUILD}\n\nSettings\n$settings\n\nRun\n")
+            sasProWorking = "${pipe.name}: starting (${input.name})"
+            val report = io {
+                Pipes.run(pipe, progs, input, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
+                    progress = { step -> sasProWorking = "${pipe.name}: $step (${input.name})"; status(step) },
+                    stepsDir = SasProWorkflows.stepsFolder(out), cacheDir = stepCache(out), count = sasProCount)
+            }
+            io {
+                SasProWorkflows.writeJpg(out, File(out.absoluteFile.parentFile, out.name.substringBeforeLast('.') + ".jpg"))
+                log.append("\nDone: ${report.done.joinToString(", ")}\n")
+                if (report.skipped.isNotEmpty()) log.append("Skipped: ${report.skipped.joinToString("; ")}\n")
+                runCatching { File(out.absoluteFile.parentFile, out.name.substringBeforeLast('.') + "_log.txt").writeText(log.toString()) }
+            }
+            thumbnails.clear()
+            refreshFinals(always = true)
+            return report
+        } finally { sasProWorking = null }
+    }
+
+    /** A slider moved on a step of a picture your workflow made: the box's setting is saved in the workflow, and it runs again from that box. */
+    private suspend fun rerunPipe(out: File, meta: SasProWorkflows.StepsMeta, step: String, values: Map<String, Double>): File {
+        val pipe = pipeById(meta.workflowId) ?: throw IOException("The workflow ${meta.workflowName} is no longer saved, so it can't run again.")
+        val node = pipe.node(step) ?: throw IOException("That box is no longer in ${pipe.name}.")
+        if (!meta.input.isFile) throw IOException("The file it started from is gone: ${meta.input.path}")
+        val changed = pipe.copy(nodes = pipe.nodes.map { if (it.id == node.id) it.copy(values = it.values + values) else it })
+        Pipes.save(pipesDir, changed); pipes = Pipes.load(pipesDir)
+        if (pipeDraft?.id == changed.id) pipeDraft = changed
+        val label = Pipes.tool(node.tool)?.label ?: step
+        sasProLock.withLock { pipeRun(changed, meta.input, out, "Workflow: ${changed.name} (built on FitsMate's Workflows page)\nFrom: ${meta.input.path}\nRe-run after changing $label") }
+        return File(out.absoluteFile.parentFile, out.name.substringBeforeLast('.') + ".jpg")
+    }
+
+    /** [runPipe] from a button: the result is reported in a notice. */
+    fun runPipeNow(stack: File, pipe: Pipe) = task {
+        notice = "Running your workflow ${pipe.name} on ${stack.name}. Each box starts its program afresh, so allow a few minutes."
+        val r = runPipe(stack, pipe)
+        notice = "Finished ${pipe.name}. Your picture: ${r.output.path} (and .jpg)" + (if (r.skipped.isNotEmpty()) "\nSkipped: " + r.skipped.joinToString("; ") else "")
+    }
+
+    /** Runs workflow [id] (SASpro's or yours) on [stack] from a button. False when there is no such workflow. */
+    fun finishWithNow(stack: File, id: String): Boolean {
+        SasProWorkflows.byId(id)?.let { finishInSasProNow(stack, it); return true }
+        pipeById(id)?.let { runPipeNow(stack, it); return true }
+        return false
     }
 
     /**
