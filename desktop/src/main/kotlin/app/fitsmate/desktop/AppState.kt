@@ -1416,6 +1416,9 @@ class AppState {
         libraryJump = step + "|" + t.name
     }
 
+    /** When the running stack began, for the clock on its progress bar. */
+    var batchSince by mutableStateOf(0L)
+
     /** The object being stacked now, for its progress bar in the Library (on the PC and the phone). */
     val stackingObject: String? get() = if (batchRunning) batch.firstOrNull { !it.done }?.target else null
 
@@ -1511,6 +1514,7 @@ class AppState {
         @Suppress("NAME_SHADOWING") val stacks = if (comet) emptyMap() else stacks
         batch = targets.map { BatchItem(it.first, it.second, stacks[it.first].orEmpty()) }
         batchRunning = true
+        batchSince = System.currentTimeMillis()
         cancelFlag = false
         if (showBatch) screen = Screen.Batch
         batchJob = scope.launch {
