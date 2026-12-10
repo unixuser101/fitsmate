@@ -57,6 +57,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -402,6 +404,28 @@ fun StacksDialog(state: AppState) {
 }
 
 /** A window with all of an object's Final pictures: click one to see it large, zoom, and crop it into a new Final picture. */
+/**
+ * What Delete removes, in plain words: one picture, and the files that belong to it alone (its
+ * full-quality FITS, its log, its starless and stars-only parts). Other pictures are not touched.
+ */
+internal fun deleteText(f: File, family: List<File>): String {
+    val others = family.filter { it.absolutePath != f.absolutePath }
+    fun kind(x: File): String {
+        val n = x.name.lowercase()
+        return when {
+            x.parentFile?.name.equals(SasProWorkflows.PARTS_FOLDER, true) && n.contains("_starless.") -> "its starless part"
+            x.parentFile?.name.equals(SasProWorkflows.PARTS_FOLDER, true) && n.contains("_stars.") -> "its stars-only part"
+            x.extension.lowercase() in setOf("fit", "fits", "fts") -> "its full-quality FITS"
+            x.extension.lowercase() in setOf("tif", "tiff") -> "its TIFF"
+            x.extension.lowercase() == "txt" -> "its processing log"
+            else -> "its " + x.extension.uppercase()
+        }
+    }
+    return "Delete this one picture (${f.name})?" +
+        (if (others.isEmpty()) "" else " Its own working files go with it: " + others.map(::kind).distinct().joinToString(", ") + ".") +
+        " Nothing else in Final is touched, and signed or cropped versions stay. Everything goes to the Recycle Bin, so you can restore it."
+}
+
 @Composable
 fun FinalsWindow(state: AppState) {
     val shown = state.showingFinals ?: return
@@ -409,9 +433,16 @@ fun FinalsWindow(state: AppState) {
     val t = state.libraryTree.firstOrNull { it.name == shown.name } ?: shown
     var big by remember(shown.name, state.showingFinal) { mutableStateOf(state.showingFinal?.let { w -> t.finals.firstOrNull { it.path == w.path } } ?: t.finals.firstOrNull()) }
     androidx.compose.ui.window.Window(onCloseRequest = { state.showingFinals = null; state.showingFinal = null }, title = "Final pictures: ${t.name}",
+        onKeyEvent = { e -> if (e.key == androidx.compose.ui.input.key.Key.Escape && e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) { state.showingFinals = null; state.showingFinal = null; true } else false },
         state = androidx.compose.ui.window.rememberWindowState(size = androidx.compose.ui.unit.DpSize(1280.dp, 860.dp))) {
         MaterialTheme(colorScheme = MaterialTheme.colorScheme) {
             androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+              Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { state.showingFinals = null; state.showingFinal = null }) { Text("← Back to the Library") }
+                    Text("Final pictures: ${t.name}", fontWeight = FontWeight.SemiBold)
+                    Text("(Esc also goes back)", style = MaterialTheme.typography.bodySmall)
+                }
                 Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Adaptive(150.dp), Modifier.width(340.dp).fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -433,8 +464,53 @@ fun FinalsWindow(state: AppState) {
                         else FinalViewer(state, t, f) { saved -> big = saved }
                     }
                 }
+              }
             }
         }
+    }
+}
+
+/** Sign & info on the PC: the same signature, logo and info box as the phone, saved as a new picture beside [f]. */
+@Composable
+private fun SignPanel(state: AppState, f: File, onClose: () -> Unit, onSaved: (File) -> Unit) {
+    val start by produceState<AppState.CardStart?>(null, f.path) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { state.cardStart(f) }.getOrNull() } }
+    val s0 = start
+    var signed by remember(s0) { mutableStateOf(s0?.signed ?: true) }
+    var sigText by remember(s0) { mutableStateOf(state.signature) }
+    var sigImage by remember(s0) { mutableStateOf(s0?.sigImage ?: false) }
+    var logo by remember(s0) { mutableStateOf(s0?.logo ?: false) }
+    var info by remember(s0) { mutableStateOf(s0?.info ?: true) }
+    var lines by remember(s0) { mutableStateOf(s0?.lines?.joinToString("\n").orEmpty()) }
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember(f.path) { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small).padding(10.dp)
+        .verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("✍ Sign & info: makes a new picture beside this one; this one stays as it is.", fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.Checkbox(signed, { signed = it }); Text("Signature")
+            if (state.signatureImageFile.isFile) { Spacer(Modifier.width(12.dp)); androidx.compose.material3.Checkbox(sigImage, { sigImage = it }, enabled = signed); Text("use my signature picture") }
+            if (state.logoImageFile.isFile) { Spacer(Modifier.width(12.dp)); androidx.compose.material3.Checkbox(logo, { logo = it }); Text("Logo") }
+            Spacer(Modifier.width(12.dp)); androidx.compose.material3.Checkbox(info, { info = it }); Text("Info box")
+        }
+        if (signed && !sigImage) OutlinedTextField(sigText, { sigText = it }, label = { Text("Signature text") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (info) OutlinedTextField(lines, { lines = it }, label = { Text("Info box (one line each, up to 8)" + (s0?.stack?.let { " · details from $it" } ?: "")) },
+            minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !busy && s0 != null, onClick = {
+                busy = true; problem = null
+                if (signed && !sigImage && sigText.isNotBlank()) state.signature = sigText.trim()
+                scope.launch {
+                    val r = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        state.makeSignedVersion(f, signed, sigText, sigImage, logo, info, lines.split('\n')) } }
+                    busy = false
+                    r.onSuccess { out -> state.useSignedVersion(out); onSaved(out) }.onFailure { problem = it.message ?: it.toString() }
+                }
+            }) { Text(if (busy) "Making it…" else "Make signed version") }
+            TextButton(onClick = onClose) { Text("Cancel") }
+            TextButton(onClick = { state.openPictureSettings() }) { Text("Signature picture & logo settings…") }
+        }
+        problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -453,6 +529,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
     var saving by remember { mutableStateOf(false) }
     var message by remember(f.path) { mutableStateOf<String?>(null) }
     var confirmDelete by remember(f.path) { mutableStateOf(false) }
+    var signing by remember(f.path) { mutableStateOf(false) }
     val settings by produceState<String?>(null, f.path, f.lastModified()) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { state.finalSettings(f) } }
     val steps by produceState<List<SasProWorkflows.Shot>>(emptyList(), f.path, f.lastModified()) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { SasProWorkflows.readSteps(f) } }
     var showSettings by remember { mutableStateOf(false) }
@@ -492,6 +569,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (!cropping) OutlinedButton(onClick = { cropping = true; dragFrom = null; dragTo = null; message = null }) { Text("Crop…") }
         else TextButton(onClick = { cropping = false; dragFrom = null; dragTo = null }) { Text("Cancel crop") }
+        if (f.extension.lowercase() !in setOf("fit", "fits", "fts")) OutlinedButton(onClick = { signing = !signing; message = null }) { Text(if (signing) "Close Sign & info" else "✍ Sign & info…") }
         TextButton(onClick = { state.chooseThumbnail(t, f) }) { Text("Use as picture") }
         TextButton(onClick = { state.openFolder(f.parentFile) }) { Text("Folder") }
         if (state.sasPro != null && state.finalFits(f) != null) {
@@ -515,6 +593,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
         if (!confirmDelete) TextButton(onClick = { confirmDelete = true }) { Text("🗑 Delete…", color = MaterialTheme.colorScheme.error) }
     }
     SasProProgress(state)
+    if (signing) SignPanel(state, f, onClose = { signing = false }) { out -> message = "Saved ${out.name}. It's now the object's picture."; signing = false; onSaved(out) }
     if (showSettings && steps.isNotEmpty()) StepsStrip(state, f, steps, onSaved)
     else settings?.takeIf { showSettings }?.let { text ->
         Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small).padding(8.dp)) {
@@ -527,8 +606,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
     if (confirmDelete) {
         val family = remember(f.path) { state.finalFamily(f) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Move " + (if (family.size == 1) "this picture" else "these ${family.size} files") + " to the Recycle Bin? You can restore them from there.\n" +
-                family.joinToString(", ") { if (it.parentFile?.name.equals(SasProWorkflows.PARTS_FOLDER, true)) "Parts\\${it.name}" else it.name },
+            Text(deleteText(f, family),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
             Button(onClick = { confirmDelete = false; scope.launch { state.notice = state.deleteFinal(f) } },
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") }

@@ -466,25 +466,13 @@ class ArchiveServer(private val app: AppState) {
     private fun makeCard(ex: HttpExchange) {
         val body = JSONObject(ex.requestBody.readNBytes(1 shl 20).toString(Charsets.UTF_8).ifBlank { "{}" })
         val f = servable(body.optString("path")) ?: return send(ex, 404, json("error" to "Not found"))
-        if (f.extension.lowercase() in setOf("fit", "fits", "fts")) return send(ex, 415, json("error" to "Sign a JPG, PNG or TIFF of the picture, not the FITS file."))
-        val useImage = body.optBoolean("signed", false) && body.optBoolean("signatureImage", false)
-        val sigImage = if (useImage) runCatching { javax.imageio.ImageIO.read(app.signatureImageFile) }.getOrNull()
-            ?: return send(ex, 400, json("error" to "Upload your signature picture first.")) else null
-        val logo = if (body.optBoolean("logo", false)) runCatching { javax.imageio.ImageIO.read(app.logoImageFile) }.getOrNull()
-            ?: return send(ex, 400, json("error" to "Upload your logo first.")) else null
-        val sig = body.optString("signature").trim().takeIf { !useImage && body.optBoolean("signed", false) && it.isNotEmpty() }
-        val lines = body.optJSONArray("lines")?.let { a -> (0 until a.length()).map { a.optString(it) } }?.takeIf { body.optBoolean("info", false) }.orEmpty()
-            .map { it.trim() }.filter { it.isNotEmpty() }.take(8)
-        if (sig == null && sigImage == null && logo == null && lines.isEmpty()) return send(ex, 400, json("error" to "Tick the signature, the logo or the info box."))
-        // Defaults live in Picture settings; what is changed for one picture stays with that picture.
-        val img = runCatching { javax.imageio.ImageIO.read(f) }.getOrNull() ?: return send(ex, 415, json("error" to "Can't read ${f.name} as a picture"))
-        val out = FinalCard.target(f, sig != null || sigImage != null || logo != null, lines.isNotEmpty())
-        try { FinalCard.writeJpeg(FinalCard.render(img, lines, sig, sigImage, logo), out) } catch (e: Exception) { return send(ex, 500, json("error" to (e.message ?: e.toString()))) }
-        runBlocking(Dispatchers.Main) {
-            app.refreshFinals(always = true)
-            // The signed (or info) version is the finished one: it becomes the object's picture.
-            app.libraryTree.firstOrNull { t -> t.finals.any { it.absolutePath == out.absolutePath } }?.let { t -> app.chooseThumbnail(t, t.finals.first { it.absolutePath == out.absolutePath }) }
-        }
+        val lines = body.optJSONArray("lines")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+        val out = try {
+            app.makeSignedVersion(f, body.optBoolean("signed", false), body.optString("signature"), body.optBoolean("signatureImage", false),
+                body.optBoolean("logo", false), body.optBoolean("info", false), lines)
+        } catch (e: IOException) { return send(ex, 400, json("error" to (e.message ?: e.toString()))) }
+          catch (e: Exception) { return send(ex, 500, json("error" to (e.message ?: e.toString()))) }
+        runBlocking(Dispatchers.Main) { app.useSignedVersion(out) }
         app.serverActivity = "Made ${out.name}"
         send(ex, 200, json("path" to out.path, "name" to out.name))
     }

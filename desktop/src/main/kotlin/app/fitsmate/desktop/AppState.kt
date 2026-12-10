@@ -1667,7 +1667,21 @@ class AppState {
             obj.name to obj.listFiles().orEmpty().filter { it.isDirectory && it.name.trim().lowercase() in app.fitsmate.core.FINAL_FOLDER_NAMES }
                 .flatMap { d -> d.walkTopDown().maxDepth(3).onEnter { it == d || !it.name.equals(SasProWorkflows.PARTS_FOLDER, true) }
                     .filter { it.isFile && it.extension.lowercase() in FINAL_TYPES && !it.name.startsWith(".") }.toList() }
+                .let(::onePerPicture)
         }.filterValues { it.isNotEmpty() }
+    }
+
+    /**
+     * One entry per picture: a FITS or TIFF with a JPG or PNG of the same name beside it (SASpro's
+     * result and the JPG FitsMate made of it) shows as the JPG only. The FITS stays on disk for
+     * re-runs and adjustments, which find it from the JPG; shown on its own it was stretched a
+     * second time and always looked wrong.
+     */
+    internal fun onePerPicture(files: List<File>): List<File> {
+        val shown = files.filter { it.extension.lowercase() in setOf("jpg", "jpeg", "png") }
+            .map { File(it.absoluteFile.parentFile, it.nameWithoutExtension).path.lowercase() }.toSet()
+        return files.filter { f -> f.extension.lowercase() in setOf("jpg", "jpeg", "png") ||
+            File(f.absoluteFile.parentFile, f.nameWithoutExtension).path.lowercase() !in shown }
     }
 
     /** Is [root] a clean archive FitsMate built (it has the archive plan beside the object folders)? */
@@ -1933,7 +1947,8 @@ class AppState {
         val (bin, folder, problem) = io { trash(files) }
         thumbnails.clear()
         refreshFinals(always = true)
-        return trashedText(bin, folder, if (files.size == 1) "file (${f.name})" else "files of ${f.name}") + (problem?.let { " Not moved: $it" } ?: "")
+        return "Deleted ${f.name}" + (if (files.size > 1) " and its ${files.size - 1} working file(s)" else "") + ". " +
+            trashedText(bin, folder, if (files.size == 1) "file" else "files") + (problem?.let { " Not moved: $it" } ?: "")
     }
 
     data class BadSubsJob(
@@ -2790,6 +2805,45 @@ class AppState {
         serverOn = on; serverPort = port; serverBind = bind.trim()
         prefs.setProperty("server.on", on.toString()); prefs.setProperty("server.port", port.toString()); prefs.setProperty("server.bind", serverBind); savePrefs()
         restartServer()
+    }
+
+    /** What Sign & info starts with for Final picture [f]: the info box lines from the object's newest stack, and which parts are ticked. */
+    class CardStart(val lines: List<String>, val signed: Boolean, val sigImage: Boolean, val logo: Boolean, val info: Boolean, val stack: String?)
+
+    fun cardStart(f: File): CardStart {
+        val t = libraryTree.firstOrNull { t -> t.finals.any { it.absolutePath == f.absolutePath } }
+            ?: app.fitsmate.core.LibraryTree.Target(f.absoluteFile.parentFile?.parentFile?.name ?: f.nameWithoutExtension, emptyList())
+        val stackFile = libraryOutputs[t.name]?.firstOrNull()?.file ?: t.stacks.firstOrNull()?.file
+        val header = stackFile?.takeIf { it.isFile }?.let { s -> runCatching { s.inputStream().buffered().use { app.fitsmate.core.Fits.readHeader(it) } }.getOrNull() }
+        val fields = app.fitsmate.core.PictureInfo.fields(t, header, cardLocation, cardFields)
+        return CardStart(app.fitsmate.core.PictureInfo.compose(fields), cardFlag("signed", true), cardFlag("sigImage", false) && signatureImageFile.isFile,
+            cardFlag("logo", false) && logoImageFile.isFile, cardFlag("info", true), stackFile?.name)
+    }
+
+    /**
+     * Makes the signed and/or info version of Final picture [f] (a new file beside it; the picture
+     * itself is untouched) and makes it the object's picture. Runs off the main thread.
+     */
+    fun makeSignedVersion(f: File, signed: Boolean, signatureText: String, useSignatureImage: Boolean, logo: Boolean, info: Boolean, lines: List<String>): File {
+        if (f.extension.lowercase() in setOf("fit", "fits", "fts")) throw IOException("Sign a JPG, PNG or TIFF of the picture, not the FITS file.")
+        val useImage = signed && useSignatureImage
+        val sigImage = if (useImage) runCatching { javax.imageio.ImageIO.read(signatureImageFile) }.getOrNull()
+            ?: throw IOException("Upload your signature picture first.") else null
+        val logoImg = if (logo) runCatching { javax.imageio.ImageIO.read(logoImageFile) }.getOrNull()
+            ?: throw IOException("Upload your logo first.") else null
+        val sig = signatureText.trim().takeIf { !useImage && signed && it.isNotEmpty() }
+        val infoLines = if (info) lines.map { it.trim() }.filter { it.isNotEmpty() }.take(8) else emptyList()
+        if (sig == null && sigImage == null && logoImg == null && infoLines.isEmpty()) throw IOException("Tick the signature, the logo or the info box.")
+        val img = runCatching { javax.imageio.ImageIO.read(f) }.getOrNull() ?: throw IOException("Can't read ${f.name} as a picture")
+        val out = FinalCard.target(f, sig != null || sigImage != null || logoImg != null, infoLines.isNotEmpty())
+        FinalCard.writeJpeg(FinalCard.render(img, infoLines, sig, sigImage, logoImg), out)
+        return out
+    }
+
+    /** After a signed version is saved: list it, and make it the object's picture (the signed one is the finished one). */
+    suspend fun useSignedVersion(out: File) {
+        refreshFinals(always = true)
+        libraryTree.firstOrNull { t -> t.finals.any { it.absolutePath == out.absolutePath } }?.let { t -> chooseThumbnail(t, t.finals.first { it.absolutePath == out.absolutePath }) }
     }
 
     /**
