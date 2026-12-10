@@ -21,7 +21,7 @@
   .banner.busy { border-color:var(--accent); }
   .banner .row { display:flex; justify-content:space-between; gap:8px; padding:3px 0; }
   .ok { color:var(--ok); } .err { color:var(--err); } .dim { color:var(--dim); } .warn { color:var(--warn); }
-  .obj { background:var(--card); border:1px solid var(--line); border-radius:12px; margin:10px 0; overflow:hidden; }
+  .obj { background:var(--card); border:1px solid var(--line); border-radius:12px; margin:10px 0; overflow:clip; }
   .obj .head { display:flex; gap:12px; align-items:center; padding:10px; cursor:pointer; }
   .obj img.thumb { width:72px; height:72px; object-fit:cover; border-radius:8px; background:#000; flex:none; }
   .obj .name { font-weight:600; font-size:17px; }
@@ -71,7 +71,12 @@
   #jobBars { overflow:hidden; }
   #jobBars .pbar { margin:0 0 6px; }
   /* A tile's links scroll to a step: leave room for the header pinned at the top. */
-  .step, .obj { scroll-margin-top:150px; }
+  .obj { scroll-margin-top:var(--hdr,150px); }
+  .step { scroll-margin-top:calc(var(--hdr,150px) + 56px); }
+  /* Pinned under the page header while a card is open: back to the Library list. */
+  .backbar { position:sticky; top:var(--hdr,0px); z-index:4; display:flex; align-items:center; gap:10px; background:var(--card); margin:0 -10px 4px; padding:8px 10px; border-bottom:1px solid var(--line); }
+  .backbar button { font-size:14px; padding:6px 12px; color:var(--accent); }
+  .backbar span { font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .output a { color:var(--accent); }
   footer.bar { position:fixed; left:0; right:0; bottom:0; background:var(--card); border-top:1px solid var(--line); padding:12px 14px calc(12px + env(safe-area-inset-bottom)); display:flex; gap:10px; align-items:center; z-index:6; }
   footer.bar .sel { flex:1; font-size:14px; color:var(--dim); }
@@ -231,6 +236,9 @@
 </div>
 <script>
 const $ = id => document.getElementById(id);
+// The header's height, so the card's ← Library bar pins just under it.
+const setHdr = () => document.documentElement.style.setProperty('--hdr', document.querySelector('header').offsetHeight + 'px');
+window.addEventListener('resize', setHdr); setTimeout(setHdr, 0);
 let objects = [], selected = new Set(), open = new Set(), stacking = false, lastStatus = null;
 // Library sections (catalogues and your own); closed until tapped, remembered on this device.
 let sasWorkflows = [], wasSas = false;
@@ -285,7 +293,7 @@ function render() {
       (o.stale ? '<div class="meta warn">' + esc(o.stale) + '</div>' : '') +
       '</div><span class="dim">' + (isOpen ? '▲' : '▼') + '</span></div>';
     if (isOpen) {
-      h += '<div class="body">';
+      h += '<div class="body"><div class="backbar"><button data-close="' + esc(o.name) + '">← Library</button><span>' + esc(o.name) + (o.common ? ' · ' + esc(o.common) : '') + '</span></div>';
       // Step 1: the subs, night by night; nights not in any stack yet are marked New.
       h += '<div class="step" id="step-subs-' + k + '"><h3><span class="n">1</span>Subs by night</h3>';
       if (!nights.length) h += '<div class="dim" style="font-size:13px">No subs in the archive for this object.</div>';
@@ -402,6 +410,8 @@ function updateBar() {
 }
 
 $('list').addEventListener('click', e => {
+  const cl = e.target.closest('[data-close]');
+  if (cl) { closeCard(cl.dataset.close, true); return; }
   const j = e.target.closest('[data-jump]');
   if (j) { e.preventDefault(); e.stopPropagation(); jumpTo(j.dataset.jump, j.dataset.to); return; }
   const so = e.target.closest('[data-stackobj]');
@@ -416,11 +426,27 @@ $('list').addEventListener('click', e => {
   if (sh) { const n = sh.dataset.sec; openSecs.has(n) ? openSecs.delete(n) : openSecs.add(n); localStorage.setItem('openSecs', JSON.stringify([...openSecs])); render(); return; }
   if (Date.now() - longPressAt < 600) return;
   const head = e.target.closest('[data-open]');
-  if (head) { const n = head.dataset.open; open.has(n) ? open.delete(n) : open.add(n); render(); }
+  if (head) { const n = head.dataset.open; if (open.has(n)) closeCard(n); else openCard(n); }
+});
+// Back to the Library: an open card is a step in the page's history, so the phone's Back button
+// (and the ← Library bar pinned at the top of the card) closes it instead of leaving the page.
+function openCard(name) {
+  if (!open.has(name)) { open.add(name); if (!(history.state && history.state.card)) history.pushState({ card: 1 }, ''); }
+  render();
+}
+function closeCard(name, scroll) {
+  open.delete(name); render();
+  if (!open.size && history.state && history.state.card) history.back();
+  if (scroll) { const el = document.getElementById('obj-' + enc(name)); if (el) el.scrollIntoView({ block: 'start' }); }
+}
+window.addEventListener('popstate', e => {
+  // Back closes the picture first, then the open cards.
+  if ($('viewer').style.display === 'grid') { closeViewer(); return; }
+  if (open.size && !(e.state && e.state.card)) { const last = [...open].pop(); open.clear(); render(); const el = document.getElementById('obj-' + enc(last)); if (el) el.scrollIntoView({ block: 'start' }); }
 });
 // A tile's Nights, Stacks or Finals link: open its card and scroll to that step.
 function jumpTo(name, to) {
-  open.add(name); render();
+  openCard(name);
   const el = document.getElementById('step-' + to + '-' + enc(name));
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -517,9 +543,11 @@ function showPicture(url, cap, original, path) {
     $('viewCap').textContent = "Couldn't show this picture. Use Download instead.";
   };
   $('viewImg').src = url;
+  if ($('viewer').style.display !== 'grid' && !(history.state && history.state.view)) history.pushState({ view: 1, card: open.size ? 1 : 0 }, '');
   $('viewer').style.display = 'grid';
 }
-$('viewClose').onclick = () => { cropEnd(); $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); };
+function closeViewer() { cropEnd(); $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); }
+$('viewClose').onclick = () => { if (history.state && history.state.view) history.back(); else closeViewer(); };
 // Share: the phone app shares the file itself; a browser that can share files does too.
 // The FitsMate phone app's own helpers (share, open in another app), when this page runs inside it.
 function inApp(fn) { return !!(window.FitsMate && FitsMate[fn]); }
@@ -637,7 +665,7 @@ $('vDelete').onclick = async () => {
   if (!confirm('Delete this one picture?\n\n' + name + '\n\nIts own working files go with it (its full-quality FITS, log, and starless and stars-only parts). Nothing else in Final is touched, and signed or cropped versions stay. It all goes to the Recycle Bin on the PC, so you can restore it.')) return;
   try {
     await api('/api/final/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: viewPath }) });
-    $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src');
+    $('viewClose').onclick();
     await loadLibrary();
   } catch (e) { $('viewCap').textContent = 'Could not delete: ' + e.message; }
 };
