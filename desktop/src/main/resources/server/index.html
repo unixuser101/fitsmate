@@ -113,6 +113,7 @@
 #vSteps .sPics figcaption,#vSteps .sBefore,#vSteps .sHelp,#vSteps .sNav,#vSteps .sAdv{display:none}
 #vSteps{flex-wrap:wrap !important;overflow-x:visible !important}
 #vSteps[hidden]{display:none !important}
+#trainView [hidden],#vTrainBar [hidden]{display:none !important}
 #vSteps>div[data-i]{flex:1 1 150px !important;min-width:0}
 #vSteps.sOpenView>div[data-i]:not(.sBig){display:none}
 #vSteps .sBig{flex:0 0 100% !important;font-size:13px !important}
@@ -186,7 +187,7 @@
   <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><button class="vbtn" id="trainDone">← Done</button><b id="trainTitle" style="flex:1"></b></div>
   <div id="trainNote" class="dim" style="font-size:13px;margin-bottom:6px"></div>
   <div id="trainGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:8px"></div>
-  <div style="margin:10px 0"><button class="vbtn" id="trainAgain" hidden>Another round around my pick</button></div>
+  <div style="margin:10px 0"><button class="vbtn" id="trainAgain" hidden>Another round around my pick</button> <button class="vbtn" id="trainAllBad" hidden>✗ All bad</button> <button class="vbtn" id="trainWider" hidden>Try bolder versions</button></div>
 </div>
 <div class="viewer" id="viewer">
   <div class="vtools" id="vTools"><a class="vbtn" id="vDownload" href="#">⬇ Download</a><button class="vbtn" id="vShare">⇪ Share</button><button class="vbtn" id="vSign">✍ Sign &amp; info</button><button class="vbtn" id="vCrop">✂ Crop</button><button class="vbtn" id="vSettingsBtn">📝 Steps</button><select class="vbtn" id="vAdjust"><option value="">✨ Adjust…</option><option value="pop">Make it pop</option><option value="warmer">Make it warmer</option><option value="cooler">Make it cooler</option></select><button class="vbtn" id="vDelete" style="color:#ff8a80">🗑 Delete</button></div>
@@ -601,16 +602,19 @@ async function pollTraining() {
   if (!t.active) { $('trainTitle').textContent = 'Training'; $('trainNote').textContent = 'Not running.'; return; }
   $('trainTitle').textContent = 'Training round ' + t.round + ': ' + t.object + ' (' + t.profile + ')';
   $('trainNote').textContent = t.error ? t.error : t.running ? ('Working on the PC: ' + (t.status || '…') + (t.total ? ' (' + Math.round(100 * t.done / t.total) + '%)' : ''))
+    : t.allBad ? 'You marked all ' + t.versions.length + ' as bad. ' + t.allBad
     : t.picked ? 'Picked version ' + t.picked + '. It is now the picture in Final, and its settings are the starting point for every ' + t.profile.toLowerCase() + '.'
-    : 'Tap a picture to see it full size, then pick the version you like best.';
+    : (t.wider ? 'Bolder versions, twice as far apart. ' : '') + 'Tap a picture to see it full size, then pick the version you like best, or ✗ All bad if none is.';
   $('trainAgain').hidden = !(t.picked && !t.running);
+  $('trainAllBad').hidden = !(!t.picked && !t.allBad && !t.running && t.versions.length);
+  $('trainWider').hidden = !(t.allBad && !t.running);
   trainVersions = t;
-  const key = JSON.stringify([t.round, t.picked, t.running, t.versions.map(v => v.name + v.stamp)]);
+  const key = JSON.stringify([t.round, t.picked, t.allBad, t.running, t.versions.map(v => v.name + v.stamp)]);
   if (key === trainShown) return; trainShown = key;
   $('trainGrid').innerHTML = t.versions.map(v => '<div style="border:' + (t.picked === v.name ? '3px solid #2e9e4f' : '1px solid #555') + ';border-radius:8px;padding:4px">' +
     '<img src="' + previewUrl(v.path, 1000) + '&t=' + v.stamp + '" style="width:100%;border-radius:4px" data-tview="' + esc(v.path) + '" data-tcap="' + esc(v.name + ': ' + v.about) + '">' +
     '<div style="font-size:13px"><b>' + esc(v.name) + '</b>: ' + esc(v.about) + '</div>' + (v.grade ? '<div class="dim" style="font-size:12px">FitsMate: ' + esc(v.grade) + '</div>' : '') +
-    (!t.picked && !t.running ? '<button class="vbtn" data-tpick="' + esc(v.name) + '" style="margin-top:4px;width:100%">Pick this one</button>' : t.picked === v.name ? '<div style="color:#2e9e4f;font-weight:600">✓ Your pick</div>' : '') +
+    (!t.picked && !t.allBad && !t.running ? '<button class="vbtn" data-tpick="' + esc(v.name) + '" style="margin-top:4px;width:100%">Pick this one</button>' : t.picked === v.name ? '<div style="color:#2e9e4f;font-weight:600">✓ Your pick</div>' : '') +
     '</div>').join('');
   $('trainGrid').querySelectorAll('[data-tpick]').forEach(b => b.onclick = async () => {
     b.disabled = true;
@@ -629,7 +633,7 @@ function showTrainVersion(k) {
   trainAt = k;
   $('vTrainBar').hidden = false; $('vTrainBar').style.display = 'flex';
   $('vTrainPrev').disabled = k === 0; $('vTrainNext').disabled = k === t.versions.length - 1;
-  $('vTrainPick').hidden = !!t.picked || t.running;
+  $('vTrainPick').hidden = !!t.picked || !!t.allBad || t.running;
 }
 $('vTrainPrev').onclick = () => showTrainVersion(trainAt - 1);
 $('vTrainNext').onclick = () => showTrainVersion(trainAt + 1);
@@ -641,6 +645,8 @@ $('vTrainPick').onclick = async () => {
   $('vTrainPick').disabled = false; $('viewClose').onclick(); trainShown = ''; pollTraining();
 };
 $('trainDone').onclick = async () => { closeTraining(); try { await api('/api/train/end', { method: 'POST' }); } catch (e) {} };
+$('trainAllBad').onclick = async () => { try { await api('/api/train/allbad', { method: 'POST' }); } catch (e) { alert(e.message); } trainShown = ''; pollTraining(); };
+$('trainWider').onclick = async () => { try { await api('/api/train/wider', { method: 'POST' }); } catch (e) { alert(e.message); } trainShown = ''; pollTraining(); };
 $('trainAgain').onclick = async () => { try { await api('/api/train/again', { method: 'POST' }); } catch (e) { alert(e.message); } trainShown = ''; pollTraining(); };
 function closeViewer() { trainAt = -1; $('vTrainBar').hidden = true; $('vTrainBar').style.display = 'none'; cropEnd(); $('viewer').style.display = 'none'; $('viewImg').removeAttribute('src'); }
 $('viewClose').onclick = () => { if (history.state && history.state.view) history.back(); else closeViewer(); };

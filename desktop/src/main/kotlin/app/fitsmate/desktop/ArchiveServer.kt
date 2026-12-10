@@ -226,6 +226,8 @@ class ArchiveServer(private val app: AppState) {
                     .onFailure { e -> send(ex, 400, json("error" to (e.message ?: e.toString()))) }
             }
             path == "/api/train/again" && method == "POST" -> { onMain { app.trainAgain() }; send(ex, 202, json("ok" to true)) }
+            path == "/api/train/allbad" && method == "POST" -> send(ex, 200, json("note" to onMain { app.trainingAllBad() }))
+            path == "/api/train/wider" && method == "POST" -> { onMain { app.trainWider() }; send(ex, 202, json("ok" to true)) }
             path == "/api/train/end" && method == "POST" -> { onMain { app.endTraining() }; send(ex, 200, json("ok" to true)) }
             path == "/api/final/rerun" && method == "POST" -> {
                 val b = JSONObject(ex.requestBody.readNBytes(1 shl 16).toString(Charsets.UTF_8).ifBlank { "{}" })
@@ -468,7 +470,7 @@ class ArchiveServer(private val app: AppState) {
     private fun trainingJson(): JSONObject = onMain {
         val t = app.training ?: return@onMain JSONObject().put("active", false)
         JSONObject().put("active", true).put("running", t.running).put("round", t.round).put("profile", t.profileLabel).put("object", t.objectName ?: t.stack.name)
-            .put("picked", t.picked ?: JSONObject.NULL).put("error", t.error ?: JSONObject.NULL).put("status", app.sasProWorking ?: JSONObject.NULL)
+            .put("picked", t.picked ?: JSONObject.NULL).put("allBad", t.allBad ?: JSONObject.NULL).put("wider", t.spread > 1.5).put("error", t.error ?: JSONObject.NULL).put("status", app.sasProWorking ?: JSONObject.NULL)
             .put("done", app.sasProDone).put("total", app.sasProTotal)
             .put("versions", JSONArray(t.versions.map { v -> JSONObject().put("name", v.variant.name).put("about", v.variant.about).put("path", v.jpg.path)
                 .put("stamp", v.jpg.lastModified()).put("grade", v.grade?.summary() ?: JSONObject.NULL) }))
