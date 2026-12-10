@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- FitsMate: a Pleiades-like star cluster being saved (arrow into a tray). -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M44,26.5 Q44,33 50.5,33 Q44,33 44,39.5 Q44,33 37.5,33 Q44,33 44,26.5 Z M58,24.8 Q58,29 62.2,29 Q58,29 58,33.2 Q58,29 53.8,29 Q58,29 58,24.8 Z M66,32.8 Q66,38 71.2,38 Q66,38 66,43.2 Q66,38 60.8,38 Q66,38 66,32.8 Z M52,38.6 Q52,42 55.4,42 Q52,42 52,45.4 Q52,42 48.6,42 Q52,42 52,38.6 Z M38,42.0 Q38,45 41.0,45 Q38,45 38,48.0 Q38,45 35.0,45 Q38,45 38,42.0 Z M71,24.4 Q71,27 73.6,27 Q71,27 71,29.6 Q71,27 68.4,27 Q71,27 71,24.4 Z M60,45.6 Q60,48 62.4,48 Q60,48 60,50.4 Q60,48 57.6,48 Q60,48 60,45.6 Z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M51.5,53 L56.5,53 L56.5,66 L62,66 L54,75 L46,66 L51.5,66 Z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M36,70 L40,70 L40,79 L68,79 L68,70 L72,70 L72,80 Q72,83 69,83 L39,83 Q36,83 36,80 Z" />
-</vector>
