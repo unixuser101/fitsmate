@@ -1667,7 +1667,21 @@ class AppState {
             obj.name to obj.listFiles().orEmpty().filter { it.isDirectory && it.name.trim().lowercase() in app.fitsmate.core.FINAL_FOLDER_NAMES }
                 .flatMap { d -> d.walkTopDown().maxDepth(3).onEnter { it == d || !it.name.equals(SasProWorkflows.PARTS_FOLDER, true) }
                     .filter { it.isFile && it.extension.lowercase() in FINAL_TYPES && !it.name.startsWith(".") }.toList() }
+                .let(::onePerPicture)
         }.filterValues { it.isNotEmpty() }
+    }
+
+    /**
+     * One entry per picture: a FITS or TIFF with a JPG or PNG of the same name beside it (SASpro's
+     * result and the JPG FitsMate made of it) shows as the JPG only. The FITS stays on disk for
+     * re-runs and adjustments, which find it from the JPG; shown on its own it was stretched a
+     * second time and always looked wrong.
+     */
+    internal fun onePerPicture(files: List<File>): List<File> {
+        val shown = files.filter { it.extension.lowercase() in setOf("jpg", "jpeg", "png") }
+            .map { File(it.absoluteFile.parentFile, it.nameWithoutExtension).path.lowercase() }.toSet()
+        return files.filter { f -> f.extension.lowercase() in setOf("jpg", "jpeg", "png") ||
+            File(f.absoluteFile.parentFile, f.nameWithoutExtension).path.lowercase() !in shown }
     }
 
     /** Is [root] a clean archive FitsMate built (it has the archive plan beside the object folders)? */
