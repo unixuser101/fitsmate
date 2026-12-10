@@ -84,6 +84,10 @@ object StackSources {
             }
         }
 
+    /** The file names (lower case) of every sub that went into a stack, to tell which nights are stacked already. */
+    fun usedSubNames(sources: List<Source>, nested: (String) -> List<Source>? = { null }): Set<String> =
+        subsOf(sources, nested).map { it.name.lowercase() }.toSet()
+
     /** Subs (by name and size) that two or more of [stacks] each used: combining those counts them twice. */
     fun shared(stacks: List<List<Source>>): Set<String> {
         val seen = HashMap<String, Int>()

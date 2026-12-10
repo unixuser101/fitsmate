@@ -40,9 +40,38 @@
   .nrow { padding-left:26px; }
   .nrow .d { min-width:96px; }
   h3 { font-size:14px; margin:14px 0 4px; color:var(--dim); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
-  .outputs { display:flex; gap:10px; flex-wrap:wrap; }
-  .output { width:150px; font-size:12px; color:var(--dim); }
-  .output img { width:150px; height:110px; object-fit:cover; border-radius:6px; background:#000; display:block; }
+  /* A grid, so each caption stays under its own picture: long file names wrap instead of running into the next one. */
+  .outputs { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:12px 10px; }
+  .output { min-width:0; font-size:12px; color:var(--dim); overflow-wrap:anywhere; word-break:break-word; line-height:1.35; }
+  .output img { width:100%; height:110px; object-fit:cover; border-radius:6px; background:#000; display:block; margin-bottom:4px; }
+  .output .nm { color:var(--text); }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .chip { font-size:13px; padding:4px 9px; border-radius:14px; border:1px solid var(--line); background:var(--bg); color:var(--accent); text-decoration:none; white-space:nowrap; }
+  .chip.none { color:var(--dim); }
+  .chip.todo { border-color:var(--warn); color:var(--warn); }
+  .step { margin-top:14px; padding-top:4px; }
+  .step + .step { border-top:1px dashed var(--line); padding-top:10px; }
+  .step h3 { margin:6px 0 6px; display:flex; align-items:center; gap:8px; }
+  .step h3 .n { display:inline-flex; width:22px; height:22px; border-radius:11px; background:var(--accent); color:#000; align-items:center; justify-content:center; font-size:12px; letter-spacing:0; }
+  .step .acts { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:4px 0 10px; }
+  .tag { font-size:11px; padding:1px 7px; border-radius:9px; margin-left:auto; white-space:nowrap; }
+  .tag.new { color:#000; background:var(--warn); }
+  .tag.done { color:var(--ok); border:1px solid var(--ok); }
+  /* Progress bars: on the object's tile, in its section and pinned to the bottom of the screen. */
+  .pbar { position:relative; height:26px; border-radius:7px; background:#1b2430; border:1px solid #2e9e4f; overflow:hidden; margin:6px 0 2px; }
+  .pbar .fill { position:absolute; left:0; top:0; bottom:0; background:#2e9e4f; transition:width .6s; }
+  .pbar.sas { border-color:#ffb300; } .pbar.sas .fill { background:#b37d00; }
+  .pbar.indet .fill { width:35% !important; animation:slide 1.4s linear infinite; opacity:.7; }
+  @keyframes slide { from { left:-35%; } to { left:100%; } }
+  .pbar span { position:relative; display:block; padding:0 8px; line-height:26px; font-size:12px; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  footer.bar { flex-direction:column; align-items:stretch; gap:6px; }
+  footer.bar .row { display:flex; gap:10px; align-items:center; }
+  footer.bar[hidden] { display:none; }
+  footer.bar > * { min-width:0; width:100%; }
+  #jobBars { overflow:hidden; }
+  #jobBars .pbar { margin:0 0 6px; }
+  /* A tile's links scroll to a step: leave room for the header pinned at the top. */
+  .step, .obj { scroll-margin-top:150px; }
   .output a { color:var(--accent); }
   footer.bar { position:fixed; left:0; right:0; bottom:0; background:var(--card); border-top:1px solid var(--line); padding:12px 14px calc(12px + env(safe-area-inset-bottom)); display:flex; gap:10px; align-items:center; z-index:6; }
   footer.bar .sel { flex:1; font-size:14px; color:var(--dim); }
@@ -135,11 +164,15 @@
     <button id="moveCancel" style="margin-top:10px;width:100%">Cancel</button>
   </div></div>
 </main>
-<footer class="bar">
-  <span class="sel" id="sel">Tick nights to stack.</span>
-  <button id="clear">Clear</button>
-  <button id="stackComet" disabled title="Finds the comet, stacks on the stars and on the comet, and puts the sharp comet on the sharp stars">☄ Stack comet</button>
-  <button class="primary" id="stack" disabled>Stack</button>
+<!-- Pinned to the bottom: what the PC is doing now (stacking, SASpro), and Stack when nights of more than one object are ticked. -->
+<footer class="bar" id="footBar" hidden>
+  <div id="jobBars"></div>
+  <div class="row" id="multiRow">
+    <span class="sel" id="sel">Tick nights to stack.</span>
+    <button id="clear">Clear</button>
+    <button id="stackComet" disabled title="Finds the comet, stacks on the stars and on the comet, and puts the sharp comet on the sharp stars">☄ Comet</button>
+    <button class="primary" id="stack" disabled>Stack</button>
+  </div>
 </footer>
 <div id="sasPill" hidden style="position:fixed;top:8px;left:50%;transform:translateX(-50%);width:min(92vw,480px);box-sizing:border-box;z-index:20;background:#1e3a5f;color:#e6e8ee;border-radius:10px;padding:8px 10px;font-size:14px;box-shadow:0 2px 10px #0008"></div>
 <div class="viewer" id="viewer">
@@ -196,7 +229,7 @@
 </div>
 <script>
 const $ = id => document.getElementById(id);
-let objects = [], selected = new Set(), open = new Set(), stacking = false;
+let objects = [], selected = new Set(), open = new Set(), stacking = false, lastStatus = null;
 // Library sections (catalogues and your own); closed until tapped, remembered on this device.
 let sasWorkflows = [], wasSas = false;
 let sections = [], ownSections = [], catalogues = [], openSecs = new Set(JSON.parse(localStorage.getItem('openSecs') || '[]'));
@@ -234,16 +267,28 @@ function render() {
   const shown = objects.filter(o => !q || (o.name + (o.common || '')).toUpperCase().replace(/[^A-Z0-9]/g, '').includes(q));
   if (!objects.length) { $('list').innerHTML = '<p class="dim">No objects in the archive yet.</p>'; updateBar(); return; }
   const objHtml = o => {
-    const isOpen = open.has(o.name);
-    let h = '<div class="obj"><div class="head" data-open="' + esc(o.name) + '">' +
-      '<img class="thumb" loading="lazy" src="/api/thumb?object=' + enc(o.name) + '" onerror="this.style.visibility=\'hidden\'" alt="">' +
+    const isOpen = open.has(o.name), k = enc(o.name);
+    const nights = o.scopes.flatMap(s => s.nights), fresh = nights.filter(n => !n.stacked);
+    const nStacks = o.stacksCount ?? (o.outputs.length + o.earlierStacks.length), nFinals = o.finalsCount ?? o.finals.length;
+    // The tile: its picture, its name, and the three steps as links (nights, stacks, finals) that open the card at that step.
+    let h = '<div class="obj" id="obj-' + k + '"><div class="head" data-open="' + esc(o.name) + '">' +
+      '<img class="thumb" loading="lazy" src="/api/thumb?object=' + k + '" onerror="this.style.visibility=\'hidden\'" alt="">' +
       '<div style="flex:1;min-width:0"><div class="name">' + esc(o.name) + (o.common ? ' <span class="common">' + esc(o.common) + '</span>' : '') + '</div>' +
-      '<div class="meta">' + o.scopes.map(s => esc(s.name)).join(' · ') + '</div>' +
-      '<div class="meta">' + o.nights + ' night(s) · ' + o.subs + ' subs · ' + esc(o.time) + '</div>' +
+      '<div class="meta">' + o.scopes.map(s => esc(s.name)).join(' · ') + (o.time ? ' · ' + esc(o.time) : '') + '</div>' +
+      '<div class="chips">' +
+        '<a href="#" class="chip' + (fresh.length ? ' todo' : '') + '" data-jump="' + esc(o.name) + '" data-to="subs">🌙 ' + o.nights + ' night' + (o.nights === 1 ? '' : 's') + (fresh.length ? ' · ' + fresh.length + ' new' : '') + '</a>' +
+        '<a href="#" class="chip' + (nStacks ? '' : ' none') + '" data-jump="' + esc(o.name) + '" data-to="stacks">▦ ' + nStacks + ' stack' + (nStacks === 1 ? '' : 's') + '</a>' +
+        '<a href="#" class="chip' + (nFinals ? '' : ' none') + '" data-jump="' + esc(o.name) + '" data-to="finals">★ ' + nFinals + ' final' + (nFinals === 1 ? '' : 's') + '</a>' +
+      '</div>' +
       (o.stale ? '<div class="meta warn">' + esc(o.stale) + '</div>' : '') +
+      '<div data-prog="' + esc(o.name) + '"></div>' +
       '</div><span class="dim">' + (isOpen ? '▲' : '▼') + '</span></div>';
     if (isOpen) {
       h += '<div class="body">';
+      // Step 1: the subs, night by night; nights not in any stack yet are marked New.
+      h += '<div class="step" id="step-subs-' + k + '"><h3><span class="n">1</span>Subs by night</h3>';
+      if (!nights.length) h += '<div class="dim" style="font-size:13px">No subs in the archive for this object.</div>';
+      else h += '<div class="dim" style="font-size:12px">' + (fresh.length ? fresh.length + ' night(s) not in a stack yet. ' : 'Every night is in a stack. ') + 'Tick nights to choose what the next stack uses.</div>';
       for (const s of o.scopes) {
         const sIds = s.nights.map(n => n.id);
         const all = sIds.length && sIds.every(i => selected.has(i));
@@ -251,30 +296,56 @@ function render() {
           esc(s.name) + ' <span class="dim">· ' + s.nights.length + ' night(s) · ' + s.subs + ' subs · ' + esc(s.time) + '</span></label>';
         for (const n of s.nights) {
           h += '<label class="line nrow"><input type="checkbox" data-id="' + esc(n.id) + '"' + (selected.has(n.id) ? ' checked' : '') + '>' +
-            '<span class="d">' + esc(n.night) + '</span><span class="dim">' + esc(n.describe) + '</span></label>';
+            '<span class="d">' + esc(n.night) + '</span><span class="dim" style="min-width:0">' + esc(n.describe) + '</span>' +
+            (n.stacked ? '<span class="tag done">stacked</span>' : '<span class="tag new">new</span>') + '</label>';
         }
         h += '</div>';
       }
-      if (o.earlierStacks.length) {
-        h += '<h3>Earlier stacks to combine in</h3>';
-        for (const st of o.earlierStacks) h += '<label class="line"><input type="checkbox" data-id="' + esc(st.id) + '"' + (selected.has(st.id) ? ' checked' : '') + '>' + esc(st.name) + '</label>';
-      }
+      h += '</div>';
+      // Step 2: stack them. The Stack button lives here, with the stacks made so far.
+      const plan = stackPlan(o);
+      h += '<div class="step" id="step-stacks-' + k + '"><h3><span class="n">2</span>Stacks</h3>' +
+        '<div class="acts"><button class="primary" data-stackobj="' + esc(o.name) + '"' + (plan.ok && !stacking ? '' : ' disabled') + '>' + esc(plan.label) + '</button>' +
+        '<button data-stackobj="' + esc(o.name) + '" data-comet="1"' + (plan.subs >= 3 && !stacking ? '' : ' disabled') + ' title="Finds the comet, stacks on the stars and on the comet, and puts the sharp comet on the sharp stars">☄ Comet</button></div>' +
+        '<div data-prog-stack="' + esc(o.name) + '"></div>';
       if (o.outputs.length) {
-        h += '<h3>Stacks</h3><div class="outputs">' + o.outputs.map(out =>
+        h += '<div class="outputs">' + o.outputs.map(out =>
           '<div class="output">' + (out.jpg ? '<img loading="lazy" src="' + fileUrl(out.jpg) + '" data-view="' + esc(out.jpg) + '" data-cap="' + esc(out.name) + '" alt="">' : '') +
-          esc(out.saved) + (out.subs ? ' · ' + out.subs + ' subs' : '') + '<br><a href="' + fileUrl(out.path, 1) + '">Download FITS</a>' +
+          '<div class="nm">' + esc(out.saved) + (out.subs ? ' · ' + out.subs + ' subs' : '') + '</div>' +
+          ((out.nights || []).length ? '<div>From ' + out.nights.map(esc).join(', ') + '</div>' : '') +
+          '<a href="' + fileUrl(out.path, 1) + '">Download FITS</a>' +
           (inApp('open') ? ' · <a href="#" data-openfits="' + esc(out.path) + '">Open in…</a>' : '') + '</div>').join('') + '</div>';
-        if (inApp('open')) h += '<div class="dim" style="font-size:12px;margin:2px 0 6px">Download FITS saves it to the phone\'s Downloads/FitsMate folder. Open in… hands it straight to another app on the phone.</div>';
+        if (inApp('open')) h += '<div class="dim" style="font-size:12px;margin:6px 0">Download FITS saves it to the phone\'s Downloads/FitsMate folder. Open in… hands it straight to another app on the phone.</div>';
       }
+      if (o.earlierStacks.length) {
+        h += '<div class="dim" style="font-size:12px;margin-top:10px">Earlier stacks: tick to combine them into the next stack.</div>';
+        for (const st of o.earlierStacks) h += '<label class="line"><input type="checkbox" data-id="' + esc(st.id) + '"' + (selected.has(st.id) ? ' checked' : '') + '>' +
+          '<span style="min-width:0;overflow-wrap:anywhere">' + esc(st.name) + ((st.nights || []).length ? ' <span class="dim">· ' + st.nights.map(esc).join(', ') + '</span>' : '') + '</span></label>';
+      }
+      if (!o.outputs.length && !o.earlierStacks.length) h += '<div class="dim" style="font-size:13px">No stacks yet.</div>';
+      h += '</div>';
+      // Step 3: process a stack into a Final picture. The Process button lives here, with the Finals.
+      const fromList = [...o.outputs.map(x => ({ path: x.path, name: x.name })), ...o.earlierStacks.map(x => ({ path: x.path, name: x.name }))]
+        .filter((x, i, a) => x.path && a.findIndex(y => y.path === x.path) === i);
+      if (o.finishFrom && !fromList.some(x => x.path === o.finishFrom)) fromList.unshift({ path: o.finishFrom, name: o.finishFrom.split(/[\\/]/).pop() });
+      const from = fromList.find(x => x.path === o.finishFrom) || fromList[0];
+      h += '<div class="step" id="step-finals-' + k + '"><h3><span class="n">3</span>Final pictures <a href="#" class="psLink" style="margin-left:auto;font-size:12px;text-transform:none;letter-spacing:0;color:var(--accent)">⚙ Picture settings</a></h3>';
+      if (!from) h += '<div class="dim" style="font-size:13px;margin-bottom:8px">Stack first: processing starts from a stack.</div>';
+      else if (!sasWorkflows.length) h += '<div class="dim" style="font-size:13px;margin-bottom:8px">To process here, set the SASpro folder in FitsMate on the PC (Settings).</div>';
+      else h += '<div class="acts"><select class="vbtn" data-finish="' + esc(from.path) + '" style="font-weight:600;background:var(--accent);color:#000;border-color:var(--accent)"><option value="">✨ Process…</option>' +
+          sasWorkflows.map(w => '<option value="' + esc(w.id) + '">' + esc(w.name) + '</option>').join('') + '</select>' +
+          (fromList.length > 1 ? '<label class="dim" style="font-size:12px">from <select class="vbtn" data-finishfrom style="font-size:12px;padding:4px 6px;max-width:210px">' +
+            fromList.map(x => '<option value="' + esc(x.path) + '"' + (x === from ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select></label>'
+            : '<span class="dim" style="font-size:12px;overflow-wrap:anywhere">from ' + esc(from.name) + '</span>') + '</div>';
+      h += '<div data-prog-fin="' + esc(o.name) + '"></div>';
       if (o.finals.length) {
         // Every Final shows as a JPG made on the PC, so TIFF and FITS edits open on a phone too.
-        h += '<h3>Final <a href="#" class="psLink" style="float:right;font-size:12px;text-transform:none;letter-spacing:0;color:var(--accent)">⚙ Picture settings</a></h3><div class="outputs">' + o.finals.map(f =>
+        h += '<div class="outputs">' + o.finals.map(f =>
           '<div class="output"><img loading="lazy" src="' + previewUrl(f.path, 480) + '" data-src="' + esc(previewUrl(f.path, 2400)) + '" data-view="' + esc(f.path) +
           '" data-cap="' + esc(f.name) + '" data-orig="' + esc(fileUrl(f.path)) + '" alt="' + esc(f.name) + '" onerror="finalThumbFailed(this)">' +
-          esc(f.name) + '<br><a href="' + fileUrl(f.path, 1) + '">Download</a></div>').join('') + '</div>';
-      }
-      if (o.finishFrom && sasWorkflows.length) h += '<div style="margin:6px 0"><select class="vbtn" data-finish="' + esc(o.finishFrom) + '"><option value="">✨ Finish in SASpro…</option>' +
-        sasWorkflows.map(w => '<option value="' + esc(w.id) + '">' + esc(w.name) + '</option>').join('') + '</select> <span class="dim" style="font-size:12px">from ' + esc(o.finishFrom.split(/[\\/]/).pop()) + '</span></div>';
+          '<div class="nm">' + esc(f.name) + '</div><a href="' + fileUrl(f.path, 1) + '">Download</a></div>').join('') + '</div>';
+      } else h += '<div class="dim" style="font-size:13px">No final pictures yet.</div>';
+      h += '</div>';
       h += '<button class="movebtn" data-move="' + esc(o.name) + '">Move to another section…</button>';
       h += '</div>';
     }
@@ -293,6 +364,24 @@ function render() {
   }
   $('list').innerHTML = html || '<p class="dim">No object matches.</p>';
   updateBar();
+  if (lastStatus) showProgress(lastStatus);
+}
+
+// What this object's Stack button stacks: the ticked nights and stacks; else the new nights; else every night again.
+function stackPlan(o) {
+  const nights = o.scopes.flatMap(s => s.nights);
+  const tickedN = nights.filter(n => selected.has(n.id)), tickedS = o.earlierStacks.filter(s => selected.has(s.id));
+  const subsOf = l => l.reduce((a, n) => a + (n.subs || 0), 0);
+  let ids, label, subs, nStacks = 0;
+  if (tickedN.length || tickedS.length) {
+    ids = [...tickedN, ...tickedS].map(x => x.id); subs = subsOf(tickedN); nStacks = tickedS.length;
+    label = 'Stack ticked: ' + [tickedN.length ? tickedN.length + ' night(s), ' + subs + ' subs' : '', nStacks ? nStacks + ' stack(s)' : ''].filter(Boolean).join(' + ');
+  } else {
+    const fresh = nights.filter(n => !n.stacked), use = fresh.length ? fresh : nights;
+    ids = use.map(n => n.id); subs = subsOf(use);
+    label = !nights.length ? 'Nothing to stack' : fresh.length ? 'Stack ' + (fresh.length === nights.length ? 'all ' : 'the new ') + fresh.length + ' night(s) · ' + subs + ' subs' : 'Stack all ' + nights.length + ' night(s) again · ' + subs + ' subs';
+  }
+  return { ids, label, subs, ok: subs >= 2 || nStacks >= 2 };
 }
 
 function updateBar() {
@@ -304,9 +393,19 @@ function updateBar() {
     : 'Tick nights to stack.';
   $('stack').disabled = stacking || (subs < 2 && stacks < 2);
   $('stackComet').disabled = stacking || subs < 3;
+  // The footer's Stack is for ticks across several objects; one object stacks from its own Stacks step.
+  const objs = objects.filter(o => ids(o).some(i => selected.has(i))).length;
+  $('multiRow').hidden = objs < 2 || stacking;
+  if (objs >= 2) $('sel').textContent += ' in ' + objs + ' objects';
+  $('multiRow').style.display = $('multiRow').hidden ? 'none' : '';
+  $('footBar').hidden = $('multiRow').hidden && !$('jobBars').innerHTML;
 }
 
 $('list').addEventListener('click', e => {
+  const j = e.target.closest('[data-jump]');
+  if (j) { e.preventDefault(); e.stopPropagation(); jumpTo(j.dataset.jump, j.dataset.to); return; }
+  const so = e.target.closest('[data-stackobj]');
+  if (so) { const o = objects.find(x => x.name === so.dataset.stackobj); if (o) startStack(!!so.dataset.comet, stackPlan(o).ids); return; }
   const of = e.target.closest('[data-openfits]');
   if (of) { e.preventDefault(); FitsMate.open(location.origin + fileUrl(of.dataset.openfits), of.dataset.openfits.split(/[\\/]/).pop()); return; }
   const v = e.target.closest('[data-view]');
@@ -319,6 +418,12 @@ $('list').addEventListener('click', e => {
   const head = e.target.closest('[data-open]');
   if (head) { const n = head.dataset.open; open.has(n) ? open.delete(n) : open.add(n); render(); }
 });
+// A tile's Nights, Stacks or Finals link: open its card and scroll to that step.
+function jumpTo(name, to) {
+  open.add(name); render();
+  const el = document.getElementById('step-' + to + '-' + enc(name));
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 // Right-click (PC) or press and hold (phone) on an object: move it to another section.
 let longPressAt = 0, pressTimer = null;
 $('list').addEventListener('contextmenu', e => {
@@ -379,6 +484,7 @@ $('moveCancel').addEventListener('click', () => { $('moveSheet').style.display =
 $('moveSheet').addEventListener('click', e => { if (e.target.id === 'moveSheet') $('moveSheet').style.display = 'none'; });
 $('list').addEventListener('change', async e => {
   const t = e.target;
+  if (t.dataset.finishfrom !== undefined) { const sel = t.closest('.acts').querySelector('[data-finish]'); if (sel) sel.dataset.finish = t.value; return; }
   if (t.dataset.finish !== undefined && t.value) {
     const wf = t.value; t.disabled = true;
     try { const r = await api('/api/finish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: t.dataset.finish, workflow: wf }) }); note = ''; alert(r.message || r.error || 'Started on the PC.'); }
@@ -699,11 +805,11 @@ $('refresh').onclick = async () => { $('list').innerHTML = '<p class="dim">Readi
 $('nightBtn').onclick = () => { document.body.classList.toggle('night'); localStorage.night = document.body.classList.contains('night') ? '1' : ''; };
 if (localStorage.night) document.body.classList.add('night');
 
-async function startStack(comet) {
+async function startStack(comet, only) {
   try {
-    const r = await api('/api/stack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [...selected], comet }) });
+    const r = await api('/api/stack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: only || [...selected], comet }) });
     if (r._status === 409) alertBanner(r.error || 'A stack is already running.');
-    else { selected.clear(); stacking = true; render(); pollStatus(); }
+    else { if (only) only.forEach(i => selected.delete(i)); else selected.clear(); stacking = true; render(); pollStatus(); }
   } catch (e) { alertBanner(e.message); }
 }
 $('stack').onclick = () => startStack(false);
@@ -713,6 +819,30 @@ let note = '';
 function alertBanner(msg) { note = msg; pollStatus(); }
 
 let wasBusy = false, timer = null;
+// A progress bar: [frac] 0..1 fills it, null slides (busy, no count yet).
+function pbar(label, frac, kind) {
+  const ind = frac == null;
+  return '<div class="pbar' + (kind ? ' ' + kind : '') + (ind ? ' indet' : '') + '"><div class="fill" style="width:' + (ind ? 35 : Math.round(100 * Math.max(0, Math.min(1, frac)))) + '%"></div><span>' + esc(label) + '</span></div>';
+}
+// Stacking and SASpro progress: pinned to the bottom of the screen, and on the object's tile and step while it works on that object.
+function showProgress(st) {
+  const clock = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  let stackBar = '', sasBar2 = '';
+  if (st.stacking) {
+    const total = st.batchTotal || 0, done = st.batchDone || 0, f = st.stackFraction;
+    const overall = total > 1 ? ' · object ' + Math.min(done + 1, total) + ' of ' + total : '';
+    stackBar = pbar('Stacking ' + (st.stackObject || '') + overall + ' · ' + (st.stackDoing || 'starting…') + (f != null ? ' · ' + Math.round(f * 100) + '%' : ''), f);
+  }
+  if (st.sasPro) {
+    const t = st.sasProTotal || 0, d = Math.min(st.sasProDone || 0, t);
+    sasBar2 = pbar('SASpro' + (t ? ' · step ' + Math.min(d + 1, t) + ' of ' + t : '') + ' · ⏱ ' + clock(st.sasProSeconds || 0) + ' · ' + st.sasPro, t ? d / t : null, 'sas');
+  }
+  $('jobBars').innerHTML = stackBar + sasBar2;
+  document.querySelectorAll('[data-prog]').forEach(e => { const n = e.dataset.prog; e.innerHTML = (n === st.stackObject ? stackBar : '') + (n === st.sasProObject ? sasBar2 : ''); });
+  document.querySelectorAll('[data-prog-stack]').forEach(e => { e.innerHTML = e.dataset.progStack === st.stackObject ? stackBar : ''; });
+  document.querySelectorAll('[data-prog-fin]').forEach(e => { e.innerHTML = e.dataset.progFin === st.sasProObject ? sasBar2 : ''; });
+  $('footBar').hidden = !$('jobBars').innerHTML && $('multiRow').hidden;
+}
 const liveImg = document.createElement('img');
 liveImg.alt = 'Live stack';
 liveImg.style.cssText = 'max-width:100%;border-radius:8px;margin:6px 0;background:#000;display:block';
@@ -739,7 +869,8 @@ async function pollStatus() {
   clearTimeout(timer);
   let st;
   try { st = await api('/api/status'); } catch (e) { timer = setTimeout(pollStatus, 5000); return; }
-  stacking = st.stacking;
+  if (stacking !== !!st.stacking) { stacking = !!st.stacking; lastStatus = st; render(); }
+  lastStatus = st;
   const busy = st.stacking || st.filing || st.pulling || st.sasPro;
   let h = '';
   if (note) h += '<div class="banner err">' + esc(note) + '</div>';
@@ -763,6 +894,7 @@ async function pollStatus() {
       (st.stacking ? '<button id="cancelStack" style="margin-top:6px">Stop stacking</button>' : '') + '</div>';
   }
   $('status').innerHTML = h; sasShow();
+  showProgress(st);
   // The live view keeps one image element, so it doesn't flicker as the status redraws.
   const slot = $('liveSlot');
   if (slot) {

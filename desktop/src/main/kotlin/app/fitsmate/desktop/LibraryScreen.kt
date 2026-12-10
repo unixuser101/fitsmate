@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.lazy.LazyColumn
@@ -91,8 +92,19 @@ fun LibraryScreen(state: AppState) {
         TextButton(onClick = { state.openLibrary() }) { Text("Refresh") }
     }) { mod ->
         Column(mod.fillMaxSize().padding(horizontal = 16.dp)) {
-            // One scrolling list: the summary scrolls away, the Stack buttons stay at the top.
-            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // One scrolling list: the summary scrolls away, the Stack buttons and what the PC is doing stay at the top.
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            // A tile's Nights, Stacks or Finals link opens the card and scrolls to that step.
+            androidx.compose.runtime.LaunchedEffect(state.libraryJump) {
+                val key = state.libraryJump ?: return@LaunchedEffect
+                kotlinx.coroutines.delay(50)
+                val idx = libraryKeys.indexOf(key)
+                if (idx >= 0) listState.animateScrollToItem(idx, -60)
+                state.libraryJump = null
+            }
+            LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                libraryKeys.clear()
+                libraryKeys += "summary"
                 item(key = "summary") {
                     Column(Modifier.padding(top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Reading: ${state.archiveSource?.path ?: state.sourceName}", fontWeight = FontWeight.SemiBold)
@@ -103,8 +115,10 @@ fun LibraryScreen(state: AppState) {
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                libraryKeys += "actions"
                 stickyHeader(key = "actions") {
                     androidx.compose.material3.Surface(Modifier.fillMaxWidth()) {
+                      Column(Modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(onClick = { state.startIngest() }, enabled = !state.batchRunning) { Text("Ingest new subs…") }
                             Button(onClick = { state.stackLibrarySelection() }, enabled = picked.isNotEmpty() && !state.batchRunning) {
@@ -120,6 +134,10 @@ fun LibraryScreen(state: AppState) {
                             OutlinedButton(onClick = { state.stackLibrarySelection(comet = true) }, enabled = picked.any { (_, sets) -> sets.sumOf { it.lightFrames.size } >= 3 } && !state.batchRunning) { Text("☄ Stack comet") }
                             if (state.librarySelected.isNotEmpty()) TextButton(onClick = { state.librarySelected = emptySet() }) { Text("Clear") }
                         }
+                        // Stacking and SASpro progress, always in view while the Library scrolls.
+                        StackProgressBar(state)
+                        SasProProgress(state)
+                      }
                     }
                 }
                 val secs = state.librarySections
@@ -127,15 +145,28 @@ fun LibraryScreen(state: AppState) {
                 for (sec in secs.order(tree.map { it.name }) + secs.sections.filter { it !in bySection }) {
                   val members = bySection[sec].orEmpty()
                   val secOpen = sec in state.librarySectionsOpen
+                  libraryKeys += "sec|$sec"
                   item(key = "sec|$sec") { SectionHeader(state, sec, members, secOpen) }
                   if (secOpen) for (t in members) {
                     val ids = state.libraryIds(t)
                     val open = t.name in state.libraryOpen
+                    libraryKeys += "t|" + t.name
                     item(key = "t|" + t.name) {
                         ObjectRow(state, t, ids, open)
                     }
-                    if (open) for (s in t.scopes) {
+                    if (!open) continue
+                    // Step 1: the subs, night by night; nights not in any stack yet are marked New.
+                    libraryKeys += "subs|" + t.name
+                    item(key = "subs|" + t.name) { StepHeader(1, "Subs by night") {
+                        val used = remember(t, state.libraryOutputs[t.name]) { state.stackedSubNames(t) }
+                        val fresh = t.scopes.sumOf { s -> s.nights.count { !state.nightStacked(it, used) } }
+                        Text(if (t.subs == 0) "No subs in the archive for this object." else (if (fresh > 0) "$fresh night(s) not in a stack yet. " else "Every night is in a stack. ") + "Tick nights to choose what the next stack uses.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { state.checkBadSubs(t) }, enabled = t.subs > 0 && state.isLocal && state.badSubs == null && !state.batchRunning) { Text("Bad subs…") }
+                    } }
+                    for (s in t.scopes) {
                         val sIds = s.nights.map { state.libraryId(t, s, it) }
+                        libraryKeys += "s|${t.name}|${s.name}"
                         item(key = "s|${t.name}|${s.name}") {
                             Row(Modifier.padding(start = 32.dp), verticalAlignment = Alignment.CenterVertically) {
                                 TriStateCheckbox(tri(sIds, state.librarySelected), onClick = {
@@ -148,7 +179,9 @@ fun LibraryScreen(state: AppState) {
                         }
                         for (n in s.nights) {
                             val id = state.libraryId(t, s, n)
+                            libraryKeys += "n|$id"
                             item(key = "n|$id") {
+                                val used = remember(t, state.libraryOutputs[t.name]) { state.stackedSubNames(t) }
                                 Row(Modifier.padding(start = 64.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(id in state.librarySelected, onCheckedChange = { on ->
                                         state.librarySelected = if (on) state.librarySelected + id else state.librarySelected - id
@@ -156,42 +189,148 @@ fun LibraryScreen(state: AppState) {
                                     Text(n.night?.toString() ?: "No date", Modifier.width(110.dp))
                                     Text(n.describe, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                                     if (n.filters.size > 1 || n.exposures.size > 1) Text("mixed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                    NightTag(state.nightStacked(n, used))
                                 }
                             }
                         }
                     }
-                    if (open && t.stacks.isNotEmpty()) {
-                        val stIds = t.stacks.filter { !state.isOwnStack(it) }.map { state.libraryStackId(t, it) }.ifEmpty { t.stacks.map { state.libraryStackId(t, it) } }
-                        item(key = "st|${t.name}") {
+                    // Step 2: stack them. The Stack button lives here, with the stacks made so far.
+                    libraryKeys += "stacks|" + t.name
+                    item(key = "stacks|" + t.name) { StepHeader(2, "Stacks") {
+                        val plan = stackPlan(state, t)
+                        Button(onClick = { state.stackObject(plan.ids, false) }, enabled = plan.ok && !state.batchRunning) { Text(plan.label) }
+                        OutlinedButton(onClick = { state.stackObject(plan.ids, true) }, enabled = plan.subs >= 3 && !state.batchRunning) { Text("☄ Comet") }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { state.showingStacks = t }) { Text("All stacks, combine, delete…") }
+                    } }
+                    val allStacks = state.stacksOf(t)
+                    if (allStacks.isEmpty()) libraryKeys += "nostack|" + t.name
+                    if (allStacks.isEmpty()) item(key = "nostack|" + t.name) { Text("No stacks yet.", Modifier.padding(start = 40.dp, bottom = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    for (f in allStacks) {
+                        val old = t.stacks.firstOrNull { it.file.path == f.path }
+                        val id = old?.let { state.libraryStackId(t, it) }
+                        libraryKeys += "stf|${t.name}|${f.path}"
+                        item(key = "stf|${t.name}|${f.path}") {
                             Row(Modifier.padding(start = 32.dp), verticalAlignment = Alignment.CenterVertically) {
-                                TriStateCheckbox(tri(stIds, state.librarySelected), onClick = {
-                                    state.librarySelected = if (stIds.all { it in state.librarySelected }) state.librarySelected - stIds.toSet() else state.librarySelected + stIds
-                                })
-                                Text("Earlier stacks", fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                                Text("${t.stacks.size} in ${t.stacks.first().file.parentFile?.path ?: ""}", style = MaterialTheme.typography.bodySmall)
+                                // Earlier stacks can be ticked to combine into the next stack.
+                                if (id != null) Checkbox(id in state.librarySelected, onCheckedChange = { on ->
+                                    state.librarySelected = if (on) state.librarySelected + id else state.librarySelected - id
+                                }) else Spacer(Modifier.width(48.dp))
+                                val stNights = remember(f.path, f.lastModified()) { state.stackNights(f) }
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Text(listOfNotNull(
+                                        java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(),
+                                        "%.0f MB".format(f.length() / 1e6),
+                                        stNights?.takeIf { it.isNotEmpty() }?.let { n -> "from " + n.joinToString(", ") { "${it.label} (${it.subs})" } },
+                                    ).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(onClick = { state.sendToEditor(f) }) { Text("Open in ${state.editorName}") }
+                                SasProMenu(state, f, "✨ Process")
                             }
                         }
-                        for (st in t.stacks) {
-                            val id = state.libraryStackId(t, st)
-                            item(key = "stf|$id") {
-                                Row(Modifier.padding(start = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(id in state.librarySelected, onCheckedChange = { on ->
-                                        state.librarySelected = if (on) state.librarySelected + id else state.librarySelected - id
-                                    })
-                                    val stNights = remember(st.file.path, st.file.lastModified()) { state.stackNights(st.file) }
-                                    Text(st.file.name + (stNights?.takeIf { it.isNotEmpty() }?.let { n -> "  · " + n.joinToString(", ") { "${it.label} (${it.subs})" } } ?: "") + if (state.isOwnStack(st)) "  (made by FitsMate: tick only if its subs aren't ticked too)" else "", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                                    Text("%.0f MB · %s".format(st.file.length() / 1e6,
-                                        java.time.Instant.ofEpochMilli(st.file.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()),
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    TextButton(onClick = { state.sendToEditor(st.file) }) { Text(state.editorName) }
-                                    SasProMenu(state, st.file)
+                    }
+                    // Step 3: process a stack into a Final picture. The Process button lives here, with the Finals.
+                    libraryKeys += "finals|" + t.name
+                    item(key = "finals|" + t.name) { StepHeader(3, "Final pictures") {
+                        val from = allStacks.firstOrNull()
+                        if (from != null && (state.sasPro != null || state.pipes.isNotEmpty())) {
+                            SasProMenu(state, from, "✨ Process the newest stack")
+                            Text("from ${from.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        } else Text(if (from == null) "Stack first: processing starts from a stack." else "Set the SASpro folder in Settings to process here.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { state.showingFinals = t }, enabled = t.finals.isNotEmpty()) { Text("Open Finals (${t.finals.size})") }
+                    } }
+                    libraryKeys += "fin|" + t.name
+                    item(key = "fin|" + t.name) {
+                        if (t.finals.isEmpty()) Text("No final pictures yet.", Modifier.padding(start = 40.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else Row(Modifier.padding(start = 40.dp, bottom = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (f in t.finals.take(12)) Column(Modifier.width(140.dp).clickable { state.showingFinal = f; state.showingFinals = t }) {
+                                val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, f.path, f.lastModified()) { value = state.fileThumbnail(f) }
+                                Box(Modifier.fillMaxWidth().height(96.dp).background(Color(0xFF0B1020), MaterialTheme.shapes.small).clip(MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
+                                    img?.let { Image(it, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                                 }
+                                // Two lines at most, cut with … so a long name never runs under the next picture.
+                                Text(f.name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
                 }
             }
+        }
+    }
+}
+
+/** The Library's item keys in order, so a tile's links can scroll to a step of its card. */
+private val libraryKeys = ArrayList<String>()
+
+/** The heading of a step in an object's card (1 Subs, 2 Stacks, 3 Final pictures), with that step's buttons beside it. */
+@Composable
+private fun StepHeader(n: Int, title: String, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 24.dp, top = 10.dp, bottom = 2.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Text("$n", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        }
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        actions()
+    }
+}
+
+/** "new" for a night that no stack has used yet, "stacked" for one that is in a stack. */
+@Composable
+private fun NightTag(stacked: Boolean) {
+    val c = if (stacked) Color(0xFF81C995) else Color(0xFFFDD663)
+    Box(Modifier.padding(start = 6.dp, end = 8.dp).then(if (stacked) Modifier.border(1.dp, c, RoundedCornerShape(9.dp)) else Modifier.background(c, RoundedCornerShape(9.dp))).padding(horizontal = 7.dp, vertical = 1.dp)) {
+        Text(if (stacked) "stacked" else "new", style = MaterialTheme.typography.labelSmall, color = if (stacked) c else Color.Black)
+    }
+}
+
+/** What an object's Stack button stacks: the ticked nights and stacks; else its new nights; else every night again. */
+internal class StackPlan(val ids: Set<String>, val label: String, val subs: Int, val ok: Boolean)
+internal fun stackPlan(state: AppState, t: LibraryTree.Target): StackPlan {
+    val nights = t.scopes.flatMap { s -> s.nights.map { n -> Triple(s, n, state.libraryId(t, s, n)) } }
+    val tickedN = nights.filter { it.third in state.librarySelected }
+    val tickedS = t.stacks.map { state.libraryStackId(t, it) }.filter { it in state.librarySelected }
+    if (tickedN.isNotEmpty() || tickedS.isNotEmpty()) {
+        val subs = tickedN.sumOf { it.second.subs }
+        return StackPlan((tickedN.map { it.third } + tickedS).toSet(),
+            "Stack ticked: " + listOfNotNull("${tickedN.size} night(s), $subs subs".takeIf { tickedN.isNotEmpty() }, "${tickedS.size} stack(s)".takeIf { tickedS.isNotEmpty() }).joinToString(" + "),
+            subs, subs >= 2 || tickedS.size >= 2)
+    }
+    val used = state.stackedSubNames(t)
+    val fresh = nights.filter { !state.nightStacked(it.second, used) }
+    val use = fresh.ifEmpty { nights }
+    val subs = use.sumOf { it.second.subs }
+    val label = when {
+        nights.isEmpty() -> "Nothing to stack"
+        fresh.isEmpty() -> "Stack all ${nights.size} night(s) again · $subs subs"
+        fresh.size == nights.size -> "Stack all ${fresh.size} night(s) · $subs subs"
+        else -> "Stack the new ${fresh.size} night(s) · $subs subs"
+    }
+    return StackPlan(use.map { it.third }.toSet(), label, subs, subs >= 2)
+}
+
+/** While a stack runs: a green bar for the stage it is on (checking subs, aligning, stacking…), with the object and how far. Nothing when idle. */
+@Composable
+fun StackProgressBar(state: AppState, modifier: Modifier = Modifier) {
+    if (!state.batchRunning) return
+    val frac = state.stackFraction
+    val fill by androidx.compose.animation.core.animateFloatAsState(frac ?: 0f, androidx.compose.animation.core.tween(500), label = "stackFill")
+    val green = Color(0xFF2E9E4F)
+    val total = state.batch.size
+    val done = state.batch.count { it.done }
+    Box(modifier.fillMaxWidth().height(30.dp).background(Color(0xFF1B2430), RoundedCornerShape(8.dp))
+        .border(1.dp, green.copy(alpha = 0.7f), RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp))) {
+        if (frac != null) Box(Modifier.fillMaxHeight().fillMaxWidth(fill).background(green))
+        else LinearProgressIndicator(Modifier.fillMaxSize(), color = green.copy(alpha = 0.55f), trackColor = Color.Transparent)
+        Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Stacking ${state.stackingObject ?: ""}" + (if (total > 1) " · object ${minOf(done + 1, total)} of $total" else "") + " · ${state.stackDoing ?: "starting…"}",
+                color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (frac != null) Text("${(frac * 100).toInt()}%", color = Color.White, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            if (state.screen != Screen.Batch) TextButton(onClick = { state.screen = Screen.Batch }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("Watch", color = Color.White, style = MaterialTheme.typography.bodySmall) }
+            TextButton(onClick = { state.cancelBatch() }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) { Text("Stop", color = Color.White, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
@@ -833,39 +972,38 @@ fun ObjectRow(state: AppState, t: LibraryTree.Target, ids: List<String>, open: B
                     Spacer(Modifier.width(8.dp))
                     for (s in t.scopes.distinctBy { it.kind }) ScopeIcon(s.kind, 20.dp, Modifier.padding(end = 4.dp))
                 }
-                Text(listOfNotNull(
-                    if (t.scopes.isEmpty()) "No subs" else "${t.scopes.joinToString(" + ") { it.name }} · ${t.nights} night(s) · ${t.subs} subs · ${LibraryTree.minutes(t.seconds)}",
-                    "${t.stacks.size} earlier stack(s)".takeIf { t.stacks.isNotEmpty() },
-                ).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                if (t.finals.isNotEmpty()) Text("Final: ${t.finals.size} version(s)" + (if (t.signed.isNotEmpty()) ", ${t.signed.size} signed" else "") +
-                    " · newest ${t.finals.first().name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                if (latest == null && t.stacks.isNotEmpty()) Text("Newest earlier stack: ${t.stacks.maxBy { it.file.lastModified() }.file.name}", style = MaterialTheme.typography.bodySmall)
-                else if (latest == null) Text("No stack yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else {
-                    Text("Stack: ${latest.file.name} · ${latest.savedAt.toLocalDate()}" + (if (outputs.size > 1) " (+${outputs.size - 1} older)" else ""),
-                        style = MaterialTheme.typography.bodySmall)
-                    state.staleReason(t)?.let { Text("$it: stack again to include them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                Text(if (t.scopes.isEmpty()) "No subs" else "${t.scopes.joinToString(" + ") { it.name }} · ${t.subs} subs · ${LibraryTree.minutes(t.seconds)}", style = MaterialTheme.typography.bodySmall)
+                // The three steps as links: nights, stacks, finals. Each opens the card at that step.
+                val used = remember(t, state.libraryOutputs[t.name]) { state.stackedSubNames(t) }
+                val fresh = t.scopes.sumOf { s -> s.nights.count { !state.nightStacked(it, used) } }
+                val nStacks = remember(t, state.libraryOutputs[t.name]) { state.stacksOf(t).size }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StepChip("🌙 ${t.nights} night" + (if (t.nights == 1) "" else "s") + (if (fresh > 0) " · $fresh new" else ""), warn = fresh > 0, dim = false) { state.jumpTo(t, "subs") }
+                    StepChip("▦ $nStacks stack" + (if (nStacks == 1) "" else "s"), warn = false, dim = nStacks == 0) { state.jumpTo(t, "stacks") }
+                    StepChip("★ ${t.finals.size} final" + (if (t.finals.size == 1) "" else "s") + (if (t.signed.isNotEmpty()) " · ${t.signed.size} signed" else ""), warn = false, dim = t.finals.isEmpty()) { state.jumpTo(t, "finals") }
                 }
+                if (latest != null) state.staleReason(t)?.let { Text("$it: stack again to include them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                // While this object is being stacked or processed, its own bar on the tile.
+                if (state.stackingObject == t.name) StackProgressBar(state)
+                if (state.sasProObject == t.name) SasProProgress(state)
             }
             Column(horizontalAlignment = Alignment.End) {
-                // Objects with no FitsMate stack (e.g. subs lost, only old stacks kept) open their newest earlier stack.
-                val toOpen = latest?.file ?: remember(t, t.stacks) { state.stacksOf(t).firstOrNull() }
-                if (toOpen != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    SasProMenu(state, toOpen, "Finish in SASpro")
-                    Button(onClick = { state.sendToEditor(toOpen) }) { Text("Open in ${state.editorName}") }
-                }
-                Row {
-                    val nStacks = remember(t, state.libraryOutputs[t.name]) { state.stacksOf(t).size }
-                    TextButton(onClick = { state.showingStacks = t }) { Text("Stacked ($nStacks)") }
-                    TextButton(onClick = { state.showingFinals = t }, enabled = t.finals.isNotEmpty()) { Text("Final (${t.finals.size})") }
-                    TextButton(onClick = { state.checkBadSubs(t) }, enabled = t.subs > 0 && state.isLocal && state.badSubs == null && !state.batchRunning) { Text("Bad subs…") }
-                    TextButton(onClick = { state.startRename(t) }, enabled = state.isLocal && !state.batchRunning) {
-                        Text(if (looksUnnamed(t.name)) "What is this? Guess from FITS…" else "Rename…")
-                    }
+                TextButton(onClick = { state.startRename(t) }, enabled = state.isLocal && !state.batchRunning) {
+                    Text(if (looksUnnamed(t.name)) "What is this? Guess from FITS…" else "Rename…")
                 }
             }
         }
     }
+    }
+}
+
+/** A link on a Library tile to one step of the object's card. */
+@Composable
+private fun StepChip(text: String, warn: Boolean, dim: Boolean, onClick: () -> Unit) {
+    val c = when { warn -> Color(0xFFFDD663); dim -> MaterialTheme.colorScheme.onSurfaceVariant; else -> MaterialTheme.colorScheme.primary }
+    Box(Modifier.clip(RoundedCornerShape(14.dp)).border(1.dp, if (warn) c else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+        .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 4.dp)) {
+        Text(text, style = MaterialTheme.typography.bodySmall, color = c)
     }
 }
 
