@@ -18,8 +18,9 @@ different one. With a folder already open, **Library** is also at the top right 
 
 The menu on the left goes to each part of FitsMate: **Library**, **Telescope** (connect a telescope),
 **Stacking** (open a folder or FITS files, combine stacks), **Pictures** (all Final pictures),
-**Archive tools** (clean archive, check, old stacks, backups) and **Settings** (the **Star Archive
-server**, stacking options and updates).
+**Gallery** (a web page of your pictures), **Workflows** (build your own processing workflows),
+**Archive tools** (clean archive, check, old stacks, backups), **Profile** (about you, for the gallery) and
+**Settings** (the **Star Archive server**, stacking options and updates).
 
 ## 2. Find your way around
 
@@ -260,10 +261,15 @@ Automatic). **Final (n)** on the row opens a window with all the Final pictures;
 large, or **Use as picture**. Zoom with the mouse wheel or **− Fit +**, and drag to move around.
 **Crop…** lets you drag a box over the part to keep; **Save crop** saves it as a new picture in Final
 (`name_crop.jpg`, `name_crop2.jpg`, …) at full resolution, and the original stays as it is. JPG,
-PNG, TIFF and FITS work; a FITS crop stays FITS.
+PNG, TIFF and FITS work; a FITS crop stays FITS. **← Back to the Library** (or Esc) closes the window.
 
-**🗑 Delete…** in the same window moves the picture to the Recycle Bin after you confirm. The files
-saved with it go too: its FITS or JPG of the same name, its SASpro log, and its starless and
+A Finish in SASpro result shows once, as its JPG; its full-quality FITS is kept beside it.
+**✍ Sign & info…** adds your signature, logo and an info box (object, kit, exposures, integration,
+read from the stack) as a new picture beside the original, and that becomes the object's picture.
+Your signature picture, logo and info box choices are in **⚙ Picture settings**.
+
+**🗑 Delete…** in the same window moves that one picture to the Recycle Bin after you confirm. Its
+own working files go too: its FITS or JPG of the same name, its SASpro log, and its starless and
 stars-only images in **Final\Parts**. Signed and cropped versions have their own names, so they stay.
 On the phone, open a Final picture and press **🗑 Delete**; it goes to the PC's Recycle Bin the same way.
 
@@ -317,8 +323,8 @@ the noisy edges, remove gradients, calibrate colour, sharpen and denoise with Bl
 NoiseXTerminator, stretch, remove green, take the stars off with StarXTerminator, add contrast and
 colour to the object, shrink the stars and put them back.
 
-1. **Watch it work.** A **Step n of N** bar and a running clock show while SASpro works, in the
-   Library, in the Final pictures window and on the phone.
+1. **Watch it work.** A thick bar on the picture fills green step by step, with **Step n of N** and a
+   running clock, in the Library, in the Final pictures window and on the phone.
 2. **See every step.** Open the picture from **Final (n)** and press **Steps & sliders**. One coloured
    box per step shows who did it (FitsMate, SASpro, RC Astro, Cosmic Clarity, or Skipped and why),
    its exact settings and a small picture of the image after it. So if a result looks wrong, you can
@@ -341,7 +347,45 @@ colour to the object, shrink the stars and put them back.
 The other workflows are **RC Astro Cleanup**, **Beginner OSC (Cosmic Clarity)**, **Cosmic Clarity
 Cleanup** and **Quick finish (no AI)**, for a PC without RC Astro or a GPU.
 
+### Build your own workflows
+
+<p align="center"><img src="images/workflows.png" alt="The Workflows page: tools by program on the left, boxes joined by pipes in the middle, the selected box's settings on the right" width="900"></p>
+
+**Workflows** in the left menu (the pipe icon) is a page where you draw your own workflow.
+
+1. **New ▾** starts a blank workflow, or one of the ready-made ones laid out as boxes to change.
+2. Drag a tool from the list on the left onto the page (or click it to drop it in the middle). The
+   tools are grouped by program: FitsMate, SASpro, RC Astro, Siril, GraXpert and StarNet2. A program
+   that isn't found says **not found**; **Locate…** points to it.
+3. Drag from a box's right-hand dot to the next box's left-hand dot to join them with a pipe. Star
+   removal has two outputs, the starless image and the stars, so they can be processed apart and
+   joined again with **Put stars back**.
+4. Click a box to set it on the right. Each setting says what it does. A box can be switched off,
+   and the image then passes straight through.
+5. **Save**. The workflow is now under **My workflows** in **Finish in SASpro ▾**, **SASpro workflow ▾**,
+   the after-each-stack setting and on the phone. **▶ Run on a stack…** runs it from the page.
+
+The result goes in Final with its step boxes and sliders, like any other finish.
+
+## 7. Gallery and Profile
+
+<p align="center"><img src="images/gallery-screen.png" alt="The Gallery page: title, options, the profile card and the pictures to include" width="440"> <img src="images/gallery-web.jpg" alt="The finished web gallery" width="440"></p>
+
+**Gallery** (the picture-frame icon) makes a web page of your work, one picture per object: the
+picture chosen for it in the Library. Click a picture to leave it out, give the page a title, choose
+what it shows (info boxes, telescopes, About me and kit, map), and press **Build the gallery**. It is
+saved as a folder (in the Library's **Gallery** folder unless you pick another) that opens in any
+browser and needs nothing from the internet, so you can copy it to any web host. Tick **Sign
+pictures that aren't signed yet** to sign the gallery's copies; your own pictures stay as they are.
+
+**Profile** is the About part of the gallery: your name, photo, a line about you, your story, links
+(website, AstroBin, Instagram), where you observe from and your kit. **Use the place in my stacks**
+fills in your site, and the map can show the exact spot or round it to about 1 or 10 km. **Add my
+telescopes from the Library** starts your kit list. It saves as you type.
+
 ## Use the archive from your phone (Star Archive server)
+
+<img src="images/phone-steps.jpg" alt="The phone's step boxes with their pictures and sliders" width="270" align="right">
 
 FitsMate on the PC can act as a server, so the phone app can send subs into the archive and stack
 there, at home or away over Tailscale.

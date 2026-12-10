@@ -110,18 +110,41 @@ StarXTerminator for you, step by step, and saves the result in the object's Fina
 - Starting values chosen for the kind of object (galaxy, nebula by filter, reflection nebula, star
   cluster), which learn from the values you settle on.
 - **Make it pop**, **Make it warmer** and **Make it cooler** looks, each saved as a new picture.
-- **Web gallery and profile**: the Gallery page makes a polished web page of your Final pictures
-  with their info boxes, telescope pictures, signature and your profile (photo, story, map and kit
-  list), ready to open in a browser or put on any web host.
-- **Build your own workflows** on the Workflows page: drag tools from SASpro, RC Astro, Siril,
-  GraXpert, StarNet2 and FitsMate onto a page and join them with pipes, Visio style. Saved
-  workflows join the processing menus beside the ready-made ones.
-- A step bar and a clock while it works, on the PC and on the phone.
+- A thick bar on the picture that fills green step by step, with a clock, on the PC and the phone.
 - Sign a picture with your own signature and logo, and add an info box with the object, kit,
   exposures and integration read from the stack.
 
 <p align="center"><img src="docs/images/saspro-looks.jpg" alt="M 1 finished in SASpro, then with Make it pop, Make it warmer and Make it cooler, side by side" width="900"><br>
 <em>M 1 finished with Beginner OSC with RC Astro, then Make it pop, warmer and cooler.</em></p>
+
+<p align="center"><img src="docs/images/phone-steps.jpg" alt="The phone's Steps view: one coloured box per step with its picture, Open large and adjust, Light, Standard and Heavy, and sliders" width="300"> <img src="docs/images/phone-crop.jpg" alt="Cropping a Final picture on the phone by dragging a yellow box" width="300"><br>
+<em>On the phone: every step with its sliders, and cropping a Final picture by dragging a box.</em></p>
+
+## Build your own workflows – Boxes and pipes
+
+Prefer your own recipe? The **Workflows** page lets you draw one. Drag tools onto the page and join
+them with pipes, then click a box to set its sliders.
+
+- Tools from **SASpro**, **RC Astro** (BlurXTerminator, NoiseXTerminator, StarXTerminator),
+  **Siril**, **GraXpert**, **StarNet2** and FitsMate itself (crop edges, put stars back, blend two).
+- Split the stars off, process the starless image and the stars on their own, then join them again.
+- Start from a blank page or from one of the ready-made workflows laid out as boxes.
+- Saved workflows appear under **My workflows** in every Finish in SASpro menu and on the phone,
+  with the same step boxes, sliders and **Re-run from here**.
+
+<p align="center"><img src="docs/images/workflows.png" alt="The Workflows page: tools by program on the left, boxes joined by pipes in the middle, and the selected StarNet box's settings on the right" width="900"><br>
+<em>A workflow that mixes FitsMate, GraXpert, Siril, SASpro and StarNet boxes.</em></p>
+
+## Gallery and Profile – Show your work
+
+**Gallery** turns your Final pictures into a web page: one picture per object, your totals, filters
+by kind of object and telescope, and a large view with the info box and your signature. It is a
+plain folder that opens in any browser and can be copied to any web host. **Profile** adds you: your
+name, photo, story, links, a map of where you observe from (rounded to 1 or 10 km if you like) and
+your kit.
+
+<p align="center"><img src="docs/images/gallery-web.jpg" alt="The web gallery: title, totals of objects, hours, nights and telescopes, filter buttons and the first pictures" width="440"> <img src="docs/images/gallery-large.jpg" alt="The gallery's large view of M 1 with its info box: nights, telescope, filter, integration and processing" width="440"><br>
+<em>The gallery FitsMate builds, and its large view with the info box.</em></p>
 
 ## Android and Windows
 
@@ -139,6 +162,7 @@ FitsMate brings your astrophotography workflow together across mobile and deskto
 - Back up a night in the field; it goes to the PC by itself when you are home.
 - Finish in SASpro from the phone, see the steps, move the sliders and re-run.
 - Open, crop, sign, share and delete Final pictures.
+- Save stacked FITS to Downloads, or open them in another processing app.
 
 ### Windows
 
@@ -154,6 +178,7 @@ FitsMate brings your astrophotography workflow together across mobile and deskto
   and finish them in SASpro step by step, with sliders, from FitsMate.
 - Serve the Star Archive to your phone or a browser, at home or over Tailscale, and update the PC
   from there.
+- Build your own processing workflows, and a web gallery of your pictures with your profile.
 - Back up the Star Archive to another drive or Google Drive, with scheduled daily differential
   backups and restore.
 
@@ -173,7 +198,7 @@ The [latest release](../../releases/latest) is rebuilt on every change.
 ## More detail
 
 - [Star Archive guide](docs/star-archive.md): the Library, building a clean archive, ingesting new nights, stacking,
-  Finish in SASpro step by step, the Star Archive server and backups.
+  Finish in SASpro step by step, your own workflows, the gallery and profile, the Star Archive server and backups.
 - [What's new](docs/whats-new.md): every change, grouped by feature.
 - [Google Drive setup](docs/google-drive-setup.md): optional uploads to Google Drive.
 
