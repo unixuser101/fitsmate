@@ -14,6 +14,9 @@ This page groups the changes by feature, newest first, up to the latest build.
 - **Pick this one** saves that version in Final as the object's picture, keeps your pick (and the
   versions you passed over) in your grades, and makes its settings the starting point for that
   kind of object.
+- **✗ All bad** when none of the 4 is any good: they're kept in your grades as bad and no settings are
+  saved. If FitsMate graded all 4 Poor too, it says so: the stack itself (often a mosaic) is the likely
+  problem, and a single stack is worth trying. **Try bolder versions** makes 4 that are twice as far apart.
 - **Click or tap a version to see it full size.** On the PC, ◀ Previous and Next ▶ step through
   the versions and Pick works from the big view; on the phone the viewer has ◀ Pick this one ▶.
 - **Another round around my pick** makes 4 new versions closer together around your pick, so a few

@@ -677,10 +677,14 @@ fun TrainingWindow(state: AppState) {
                         OutlinedButton(onClick = { state.endTraining() }) { Text("← Done") }
                         Column(Modifier.weight(1f)) {
                             Text("Training round ${t.round}: ${t.objectName ?: t.stack.name} (${t.profileLabel})", fontWeight = FontWeight.SemiBold)
-                            Text(if (t.picked == null) "Pick the version you like best. It becomes the picture in Final, and its settings the starting point for every ${t.profileLabel.lowercase()}."
+                            Text(if (t.allBad != null) "You marked all ${t.versions.size} as bad. " + t.allBad
+                                else if (t.picked == null) (if (t.spread > 1.5) "Bolder versions, twice as far apart. " else "") + "Pick the version you like best. It becomes the picture in Final, and its settings the starting point for every ${t.profileLabel.lowercase()}."
                                 else "Picked version ${t.picked}. Another round makes 4 new versions closer to it.", style = MaterialTheme.typography.bodySmall)
                         }
                         if (t.picked != null && !t.running) Button(onClick = { state.trainAgain() }) { Text("Another round around my pick") }
+                        if (t.picked == null && t.allBad == null && !t.running && t.versions.isNotEmpty())
+                            OutlinedButton(onClick = { state.trainingAllBad() }) { Text("✗ All bad") }
+                        if (t.allBad != null && !t.running) Button(onClick = { state.trainWider() }) { Text("Try bolder versions") }
                     }
                     if (t.running) SasProProgress(state)
                     t.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -697,7 +701,7 @@ fun TrainingWindow(state: AppState) {
                                 Text("${v.variant.name}: ${v.variant.about}", fontWeight = FontWeight.SemiBold)
                                 v.grade?.let { Text("FitsMate's grade: " + it.summary(), style = MaterialTheme.typography.bodySmall) }
                             }
-                            if (t.picked == null) Button(enabled = !t.running, onClick = { pick(v.variant.name) }) { Text("Pick this one") }
+                            if (t.picked == null && t.allBad == null) Button(enabled = !t.running, onClick = { pick(v.variant.name) }) { Text("Pick this one") }
                             else if (t.picked == v.variant.name) Text("✓ Your pick", color = Color(0xFF2E9E4F), fontWeight = FontWeight.SemiBold)
                             Button(onClick = { big = bi + 1 }, enabled = bi < t.versions.size - 1) { Text("Next ▶") }
                         }
@@ -722,7 +726,7 @@ fun TrainingWindow(state: AppState) {
                                         Text("${v.variant.name}: ${v.variant.about}", fontWeight = FontWeight.SemiBold)
                                         v.grade?.let { Text("FitsMate's grade: " + it.summary(), style = MaterialTheme.typography.bodySmall) }
                                     }
-                                    if (t.picked == null) Button(enabled = !t.running, onClick = { pick(v.variant.name) }) { Text("Pick this one") }
+                                    if (t.picked == null && t.allBad == null) Button(enabled = !t.running, onClick = { pick(v.variant.name) }) { Text("Pick this one") }
                                     else if (picked) Text("✓ Your pick", color = Color(0xFF2E9E4F), fontWeight = FontWeight.SemiBold)
                                 }
                             }

@@ -2740,7 +2740,8 @@ class AppState {
     class TrainingVersion(val variant: SasProWorkflows.Variant, val fits: File, val jpg: File, val grade: app.fitsmate.core.ResultGrade.Grade?)
     data class TrainingJob(val stack: File, val workflowId: String, val profile: String, val profileLabel: String, val objectName: String?,
                            val round: Int, val centre: Map<String, Map<String, Double>>, val versions: List<TrainingVersion> = emptyList(),
-                           val running: Boolean = true, val error: String? = null, val picked: String? = null)
+                           val running: Boolean = true, val error: String? = null, val picked: String? = null,
+                           val allBad: String? = null, val spread: Double = 1.0)
     var training by mutableStateOf<TrainingJob?>(null)
 
     private fun trainingDir(stack: File) = File(File(finalFolderFor(stack), SasProWorkflows.PARTS_FOLDER), "Training_" + stack.name.substringBeforeLast('.').take(60))
@@ -2754,14 +2755,14 @@ class AppState {
      * Makes the versions of round [round] (see [SasProWorkflows.trainingVariants]) around [centre], the
      * slider values of the last pick. The steps before the stretch run once and are shared.
      */
-    suspend fun train(stack: File, workflowId: String, centre: Map<String, Map<String, Double>>, round: Int) {
+    suspend fun train(stack: File, workflowId: String, centre: Map<String, Map<String, Double>>, round: Int, wider: Boolean = false) {
         val base = SasProWorkflows.byId(workflowId) ?: throw IOException("Unknown workflow $workflowId.")
         val sas = sasPro ?: throw IOException("SASpro isn't on this PC.")
         val (objectName, profile) = io { profileOf(stack) }
         val wf = tuned(base, profile.key, objectName).with(centre)
-        val spread = if (round <= 1) 1.0 else maxOf(0.25, 1.0 / round)
+        val spread = if (wider) 2.0 else if (round <= 1) 1.0 else maxOf(0.25, 1.0 / round)
         val variants = SasProWorkflows.trainingVariants(wf, spread)
-        training = TrainingJob(stack, workflowId, profile.key, profile.label, objectName, round, centre)
+        training = TrainingJob(stack, workflowId, profile.key, profile.label, objectName, round, centre, spread = spread)
         sasProLock.withLock {
             try {
                 val dir = trainingDir(stack).apply { io { deleteRecursively(); mkdirs() } }
@@ -2832,6 +2833,38 @@ class AppState {
         val centre = HashMap<String, HashMap<String, Double>>()
         for (m in listOf(t.centre, v.variant.overrides)) for ((step, vals) in m) centre.getOrPut(step) { HashMap() }.putAll(vals)
         runCatching { train(t.stack, t.workflowId, centre, t.round + 1) }.onFailure { e -> training = training?.copy(running = false, error = e.message ?: e.toString()) }
+    }
+
+    /**
+     * The person found none of the versions good: each is kept in the ratings as "bad" and no settings
+     * are saved. Returns what to tell them: when FitsMate graded every version Poor too, the trouble is
+     * most likely the stack itself (a mosaic's colour or seams, gradients), which no finishing fixes.
+     */
+    fun trainingAllBad(): String {
+        val t = training ?: return ""
+        val allPoor = t.versions.isNotEmpty() && t.versions.all { it.grade?.level == app.fitsmate.core.ResultGrade.Level.POOR }
+        val issues = t.versions.flatMap { it.grade?.issues.orEmpty() }.filter { it.level == app.fitsmate.core.ResultGrade.Level.POOR }
+            .groupingBy { it.key }.eachCount().filterValues { it == t.versions.size }.keys
+        val note = if (allPoor) "FitsMate graded all ${t.versions.size} Poor too" +
+            (if (issues.isNotEmpty()) " (" + issues.joinToString { mapOf("cast" to "colour cast", "colour" to "one colour takes over", "core" to "burnt core", "sky" to "sky too bright").getOrDefault(it, it) } + " in every one)" else "") +
+            ", so the stack itself is the likely problem: no finishing setting fixes it. Mosaic (combined) stacks often do this. Try a single stack of ${t.objectName ?: "this object"}, or Try bolder versions."
+        else "Nothing was saved. Try bolder versions makes 4 that are twice as far apart, or End training."
+        runCatching {
+            for (o in t.versions) {
+                val line = org.json.JSONObject().put("time", java.time.Instant.now().toString()).put("picture", o.fits.path).put("object", t.objectName)
+                    .put("profile", t.profile).put("workflow", t.workflowId).put("rating", "bad").put("training", o.variant.about).put("allBad", true)
+                    .put("grade", o.grade?.let { SasProWorkflows.gradeJson(it) } ?: org.json.JSONObject.NULL)
+                synchronized(this) { ratingsFile.appendText(line.toString() + "\n") }
+            }
+        }
+        training = t.copy(allBad = note)
+        return note
+    }
+
+    /** After All bad: 4 new versions around the same middle, twice as far apart as round 1. */
+    fun trainWider() = task {
+        val t = training ?: return@task
+        runCatching { train(t.stack, t.workflowId, t.centre, t.round + 1, wider = true) }.onFailure { e -> training = training?.copy(running = false, error = e.message ?: e.toString()) }
     }
 
     /** Ends training and removes its versions (the picked one is already in Final). */
