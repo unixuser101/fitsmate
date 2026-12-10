@@ -303,6 +303,12 @@ class ArchiveServer(private val app: AppState) {
             put("lastPull", lastPull ?: JSONObject.NULL)
             put("analysing", app.analysing?.let { "${it.first} of ${it.second}" } ?: JSONObject.NULL)
             put("stackProgress", app.stack.progress?.let { p -> p.toString() } ?: JSONObject.NULL)
+            // For the progress bars: which object, how far the stage is, and how many objects are done.
+            put("stackObject", app.stackingObject ?: JSONObject.NULL)
+            put("stackDoing", app.stackDoing ?: JSONObject.NULL)
+            put("stackFraction", app.stackFraction?.toDouble() ?: JSONObject.NULL)
+            put("batchDone", app.batch.count { it.done }); put("batchTotal", app.batch.size)
+            put("sasProObject", app.sasProObject ?: JSONObject.NULL)
             // The live view of the stack being made: fetch /api/live.jpg?v=<liveVersion> when it changes.
             val liveNow = app.stack.running && app.liveJpeg != null
             put("liveVersion", if (liveNow) app.liveVersion else JSONObject.NULL)
@@ -352,23 +358,32 @@ class ArchiveServer(private val app: AppState) {
         put("section", app.librarySections.sectionOf(t.name))
         put("catalogue", LibrarySections.catalogue(t.name))
         put("stale", app.staleReason(t) ?: JSONObject.NULL)
+        val used = app.stackedSubNames(t)
+        put("stacksCount", app.stacksOf(t).size)
+        put("finalsCount", t.finals.size)
         put("scopes", JSONArray(t.scopes.map { s ->
             JSONObject().put("name", s.name).put("subs", s.subs).put("time", LibraryTree.minutes(s.seconds))
                 .put("nights", JSONArray(s.nights.sortedByDescending { it.night }.map { n ->
                     JSONObject().put("id", app.libraryId(t, s, n)).put("night", n.night?.toString() ?: "Undated").put("subs", n.subs).put("describe", n.describe)
+                        .put("stacked", app.nightStacked(n, used))
                 }))
         }))
         // The newest stack, which Finish in SASpro starts from.
         put("finishFrom", (app.libraryOutputs[t.name].orEmpty().map { it.file } + t.stacks.map { it.file }).filter { it.isFile }.maxByOrNull { it.lastModified() }?.path ?: JSONObject.NULL)
         put("earlierStacks", JSONArray(t.stacks.map { st ->
             JSONObject().put("id", app.libraryStackId(t, st)).put("name", st.file.name).put("own", app.isOwnStack(st)).put("path", st.file.path)
+                .put("nights", nightLabels(st.file)).put("jpg", File(st.file.path.substringBeforeLast('.') + ".jpg").takeIf { it.isFile }?.path ?: JSONObject.NULL)
         }))
         put("outputs", JSONArray(app.libraryOutputs[t.name].orEmpty().take(10).map { o ->
             JSONObject().put("name", o.file.name).put("path", o.file.path).put("subs", o.subs ?: JSONObject.NULL)
                 .put("saved", o.savedAt.toString().take(16).replace('T', ' ')).put("jpg", o.jpg.takeIf { it.isFile }?.path ?: JSONObject.NULL)
+                .put("nights", nightLabels(o.file))
         }))
         put("finals", JSONArray(t.finals.take(10).map { f -> JSONObject().put("name", f.name).put("path", f.path) }))
     }
+
+    /** The nights a stack was made from, e.g. "S50 2025-11-18 (40)", for the phone's Stacks section. */
+    private fun nightLabels(f: File): JSONArray = JSONArray(runCatching { app.stackNights(f) }.getOrNull().orEmpty().map { "${it.label} (${it.subs})" })
 
     private fun stack(ex: HttpExchange) {
         val body = JSONObject(ex.requestBody.readNBytes(1 shl 20).toString(Charsets.UTF_8).ifBlank { "{}" })

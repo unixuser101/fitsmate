@@ -1408,6 +1408,52 @@ class AppState {
 
     var batch by mutableStateOf<List<BatchItem>>(emptyList())
     var batchRunning by mutableStateOf(false)
+
+    /** A step of an object's card to scroll to ("subs|M 31", "stacks|M 31", "finals|M 31"), set by the tile's links. */
+    var libraryJump by mutableStateOf<String?>(null)
+    fun jumpTo(t: app.fitsmate.core.LibraryTree.Target, step: String) {
+        libraryOpen = libraryOpen + t.name
+        libraryJump = step + "|" + t.name
+    }
+
+    /** The object being stacked now, for its progress bar in the Library (on the PC and the phone). */
+    val stackingObject: String? get() = if (batchRunning) batch.firstOrNull { !it.done }?.target else null
+
+    /** How far the current stage of the stack is (0..1), or null when it can't say (a stage with no count). */
+    val stackStageFraction: Float? get() = stack.progress?.takeIf { stack.running && it.total > 1 }?.let { (it.done.toFloat() / it.total).coerceIn(0f, 1f) }
+
+    /** What the stack is doing now, in words: checking subs, or the stacking stage. */
+    val stackDoing: String? get() {
+        if (!batchRunning) return null
+        val a = analysing
+        val p = stack.progress.takeIf { stack.running }
+        return when {
+            a != null -> "Checking subs" + (analysingSet?.let { ", set ${it.first} of ${it.second}" } ?: "") + ": ${a.first} of ${a.second}"
+            p != null -> p.toString()
+            else -> "Starting…"
+        }
+    }
+
+    /** The fraction of the stacking stage or sub check that is done, for one bar that keeps moving. */
+    val stackFraction: Float? get() {
+        if (!batchRunning) return null
+        analysing?.let { (d, t) -> return if (t > 0) (d.toFloat() / t).coerceIn(0f, 1f) else null }
+        return stackStageFraction
+    }
+
+    /** The file names of every sub in [t]'s stacks, so its nights can say whether they are stacked yet. */
+    fun stackedSubNames(t: app.fitsmate.core.LibraryTree.Target): Set<String> = stacksOf(t).flatMap { f ->
+        val list = app.fitsmate.core.StackSources.fileFor(f)
+        val key = f.path + "|" + list.lastModified()
+        usedNamesCache.getOrPut(key) {
+            app.fitsmate.core.StackSources.read(f)?.let { src -> app.fitsmate.core.StackSources.usedSubNames(src) { p -> app.fitsmate.core.StackSources.read(File(p)) } }.orEmpty()
+        }
+    }.toSet()
+    private val usedNamesCache = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+
+    /** True when any light sub of night [n] went into one of the stacks whose subs are [used]. */
+    fun nightStacked(n: app.fitsmate.core.LibraryTree.Night, used: Set<String>): Boolean =
+        used.isNotEmpty() && n.sets.any { s -> s.lightFrames.any { it.name.lowercase() in used } }
     private var batchJob: Job? = null
 
     /**
@@ -1458,7 +1504,7 @@ class AppState {
      * its nights and scopes with the chosen method, auto-crops, and saves FITS + JPG + log in the
      * target's folder. Nothing is asked; a failed target is noted and the next one starts.
      */
-    fun startBatch(targets: List<Pair<String, List<Session>>>, stacks: Map<String, List<File>> = emptyMap(), comet: Boolean = false, onFinished: () -> Unit = {}) {
+    fun startBatch(targets: List<Pair<String, List<Session>>>, stacks: Map<String, List<File>> = emptyMap(), comet: Boolean = false, showBatch: Boolean = true, onFinished: () -> Unit = {}) {
         if (batchRunning || targets.isEmpty()) return
         // A comet moves between nights, so a comet stack is made from the subs alone; averaging
         // earlier stacks in would blur it.
@@ -1466,7 +1512,7 @@ class AppState {
         batch = targets.map { BatchItem(it.first, it.second, stacks[it.first].orEmpty()) }
         batchRunning = true
         cancelFlag = false
-        screen = Screen.Batch
+        if (showBatch) screen = Screen.Batch
         batchJob = scope.launch {
             try {
                 for (i in batch.indices) {
@@ -1553,6 +1599,11 @@ class AppState {
                 batch = batch.map { if (!it.done) it.copy(status = if (cancelFlag) "Cancelled" else it.status, done = true) else it }
                 batchRunning = false
                 notice = null
+                // Stacked from the Library card: the new stack shows in its Stacks step, and a failure says so there.
+                if (!showBatch) {
+                    if (libraryTree.isNotEmpty()) runCatching { libraryOutputs = findOutputs(libraryTree) }
+                    batch.firstOrNull { it.status.startsWith("Failed") }?.let { notice = "${it.target}: ${it.status}" }
+                }
                 onFinished()
             }
         }
@@ -2222,9 +2273,9 @@ class AppState {
     }
 
     /** Stacks the ticked nights (and earlier stacks), then clears the ticks once something stacked, so the next stack starts fresh. */
-    fun stackLibrarySelection(comet: Boolean = false) {
+    fun stackLibrarySelection(comet: Boolean = false, showBatch: Boolean = true) {
         val stacks = libraryTree.associate { it.name to librarySelectedStacks(it) }
-        startBatch(librarySelection(), stacks, comet) { if (batch.any { it.ok }) librarySelected = emptySet() }
+        startBatch(librarySelection(), stacks, comet, showBatch) { if (batch.any { it.ok }) librarySelected = emptySet() }
     }
 
     // Where batch and Library stacks go. Empty: in each target's folder, as before.
@@ -2601,10 +2652,20 @@ class AppState {
         set(v) {
             if (v != null && sasProNow == null) { sasProSince = System.currentTimeMillis(); sasProDone = 0; sasProTotal = 0 }
             sasProNow = v
+            if (v == null) sasProObject = null
         }
     /** When the SASpro job began, and its steps done out of its steps, for the progress bar and clock. */
     var sasProSince by mutableStateOf(0L)
         private set
+    /** The Library object SASpro is working on, for the progress bar on its tile. */
+    var sasProObject by mutableStateOf<String?>(null)
+    private fun sasProFor(f: File) {
+        val path = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+        sasProObject = libraryTree.firstOrNull { t ->
+            stacksOf(t).any { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) == path } ||
+                t.finals.any { it.absoluteFile.parentFile == f.absoluteFile.parentFile }
+        }?.name ?: libraryTree.firstOrNull { t -> f.absolutePath.replace('\\', '/').split('/').any { seg -> seg.equals(t.name, true) } }?.name
+    }
     var sasProDone by mutableStateOf(0)
     var sasProTotal by mutableStateOf(0)
     val sasProCount: (Int, Int) -> Unit = { d, t -> sasProDone = d; sasProTotal = t }
@@ -2650,6 +2711,7 @@ class AppState {
                 val base = stack.name.substringBeforeLast('.') + "_SASpro_" + wf.name.replace(Regex("[^A-Za-z0-9]+"), "")
                 val out = File(dir, freeName(dir, "$base.fits"))
                 val log = StringBuilder("SASpro workflow: ${wf.name} (from SASpro's ${wf.basedOn})\nStack: ${stack.path}\nFitsMate build ${BuildInfo.BUILD}\n\n${wf.settings()}\nRun\n")
+                sasProFor(stack)
                 sasProWorking = "${wf.name}: starting (${stack.name})"   // shows the progress bar and clock at once, even when every step is kept
                 val report = io {
                     SasProWorkflows.run(sas, wf, stack, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
@@ -2739,6 +2801,7 @@ class AppState {
                 val isLook = SasProWorkflows.adjustments.any { it.id == base.id }
                 val log = StringBuilder("SASpro ${if (isLook) "look" else "workflow"}: ${wf.name} (from ${wf.basedOn})\nFrom: ${meta.input.path}\nFitsMate build ${BuildInfo.BUILD}\n" +
                     "Re-run after changing $step\n\n${wf.settings()}\nRun\n")
+                sasProFor(out)
                 sasProWorking = "${wf.name}: re-running from $step (${out.name})"   // shows the progress bar and clock at once, even when every step is kept
                 val report = io {
                     SasProWorkflows.run(sas, wf, meta.input, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
@@ -2782,6 +2845,7 @@ class AppState {
                 val dir = src.absoluteFile.parentFile
                 val out = File(dir, freeName(dir, src.name.substringBeforeLast('.') + "_" + adj.id + ".fits"))
                 val log = StringBuilder("SASpro look: ${adj.name} (${adj.basedOn})\nPicture: ${src.path}\nFitsMate build ${BuildInfo.BUILD}\n\n${adj.settings()}\nRun\n")
+                sasProFor(f)
                 sasProWorking = "${adj.name}: starting (${f.name})"   // shows the progress bar and clock at once, even when every step is kept
                 val report = io {
                     SasProWorkflows.run(sas, adj, src, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
@@ -2833,7 +2897,7 @@ class AppState {
                 "  " + Pipes.describe(t, ps.associate { it.key to (n.values[it.key] ?: it.default) }, ps) + (if (!n.enabled) " (turned off)" else "")
             } }.joinToString("\n")
             val log = StringBuilder("$head\nFitsMate build ${BuildInfo.BUILD}\n\nSettings\n$settings\n\nRun\n")
-            sasProWorking = "${pipe.name}: starting (${input.name})"
+            sasProFor(input); sasProWorking = "${pipe.name}: starting (${input.name})"
             val report = io {
                 Pipes.run(pipe, progs, input, out, sasProWork, log = { synchronized(log) { log.append(it).append('\n') } },
                     progress = { step -> sasProWorking = "${pipe.name}: $step (${input.name})"; status(step) },
@@ -3039,12 +3103,15 @@ class AppState {
     }
 
     /** Stacks [ids] (Library tick ids) as the window's Stack selected does. False when a stack is already running. */
-    fun stackForServer(ids: Set<String>, comet: Boolean = false): Boolean {
+    /** Stacks one object from its card's Stacks step, staying on the Library: its bar shows how far it is. */
+    fun stackObject(ids: Set<String>, comet: Boolean = false): Boolean = stackForServer(ids, comet, showBatch = false)
+
+    fun stackForServer(ids: Set<String>, comet: Boolean = false, showBatch: Boolean = true): Boolean {
         if (batchRunning || stack.running) return false
         val valid = libraryTree.flatMap { t -> t.scopes.flatMap { s -> s.nights.map { libraryId(t, s, it) } } + t.stacks.map { libraryStackId(t, it) } }.toSet()
         librarySelected = ids.filter { it in valid }.toSet()
         if (librarySelection().isEmpty()) return false
-        stackLibrarySelection(comet)
+        stackLibrarySelection(comet, showBatch)
         return true
     }
 
