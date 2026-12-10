@@ -97,6 +97,8 @@
   .vcard input[type=text], .vcard textarea { width:100%; box-sizing:border-box; background:#0b0e14; color:#e6e8ee; border:1px solid #3a4252; border-radius:6px; padding:6px; font:inherit; }
   .common { font-weight:400; color:var(--dim); font-size:.85em; }
   .viewer.cropping img { max-width:calc(100% - 56px); }
+  /* The crop box's touch points: each corner and the middle of each side. */
+  #cropBox .ch { position:absolute; width:18px; height:18px; margin:-9px 0 0 -9px; background:#ffd54f; border:2px solid #0b0e14; border-radius:4px; box-sizing:border-box; }
   .viewer .cap { color:#ccc; font-size:13px; padding:8px; }
 </style>
 <style>
@@ -182,7 +184,7 @@
   <pre id="vSettingsText" hidden style="width:92%;box-sizing:border-box;max-height:40vh;overflow:auto;white-space:pre-wrap;font-size:12px;background:#1d2330;color:#e6e8ee;border-radius:8px;padding:8px;margin:6px 0"></pre>
   <div class="cap" id="viewCap"></div>
   <div id="cropBar" hidden style="display:flex;gap:8px;justify-content:center;margin:6px 0"><button class="vbtn" id="cropSave">✂ Save the crop</button><button class="vbtn" id="cropCancel">Cancel</button></div>
-  <div id="cropBox" hidden style="position:fixed;border:2px solid #ffd54f;box-shadow:0 0 0 9999px rgba(0,0,0,.55);pointer-events:none;z-index:11"></div>
+  <div id="cropBox" hidden style="position:fixed;border:2px solid #ffd54f;box-shadow:0 0 0 9999px rgba(0,0,0,.55);pointer-events:none;z-index:11"><i class="ch" style="left:0;top:0"></i><i class="ch" style="left:50%;top:0"></i><i class="ch" style="left:100%;top:0"></i><i class="ch" style="left:100%;top:50%"></i><i class="ch" style="left:100%;top:100%"></i><i class="ch" style="left:50%;top:100%"></i><i class="ch" style="left:0;top:100%"></i><i class="ch" style="left:0;top:50%"></i></div>
   <div id="cropPad" hidden style="position:fixed;z-index:11;touch-action:none"></div>
   <div class="vcard" id="vCard" hidden>
     <div style="display:flex;gap:14px;flex-wrap:wrap">
@@ -755,36 +757,63 @@ $('vCrop').onclick = () => {
   crop = { rect: null, l: 0.05, t: 0.05, r: 0.95, b: 0.95 };
   $('viewer').classList.add('cropping');
   $('cropPad').hidden = false; $('cropBox').hidden = false; $('cropBox').style.display = 'block'; $('cropBar').hidden = false; $('cropBar').style.display = 'flex';
-  $('viewCap').textContent = 'Drag a box over the part to keep, or drag a corner or edge to adjust it.';
+  $('viewCap').textContent = 'Drag the yellow corner or side points to size the box, or drag inside it to move it.';
   // Measure only after the buttons and caption are on screen, because they move the picture.
   cropPlace(); requestAnimationFrame(() => { cropPlace(); setTimeout(cropPlace, 250); });
 };
 (() => {
-  const pad = $('cropPad'); let mode = null, start = null;
-  const at = e => ({ x: Math.min(1, Math.max(0, (e.clientX - crop.rect.left) / crop.rect.width)), y: Math.min(1, Math.max(0, (e.clientY - crop.rect.top) / crop.rect.height)) });
+  // The same rules as CropBox on the PC: the box is kept in fractions 0..1 of the picture, so it can never go past
+  // the picture's edges. Moving stops at the edges, a handle pinned past an edge stays on it, and a box keeps at
+  // least MIN px on screen instead of turning inside out.
+  const pad = $('cropPad'), MIN = 24, NEAR = 28; let mode = null, start = null;
+  const HANDLES = [['l', 't'], ['t'], ['r', 't'], ['r'], ['r', 'b'], ['b'], ['l', 'b'], ['l']];
+  const at = e => ({ x: (e.clientX - crop.rect.left) / crop.rect.width, y: (e.clientY - crop.rect.top) / crop.rect.height });
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   pad.onpointerdown = e => {
-    if (!crop) return; cropPlace(); pad.setPointerCapture(e.pointerId); const p = at(e), r = crop.rect;
-    // How close counts as "on the edge" is in screen pixels, so it works the same on a wide or a tall picture.
-    const px = e.clientX, py = e.clientY, near = 26;
+    if (!crop) return; cropPlace(); pad.setPointerCapture(e.pointerId); const r = crop.rect;
+    // How near counts is in screen pixels, so it works the same on a wide or a tall picture.
+    const px = e.clientX, py = e.clientY;
     const xl = r.left + crop.l * r.width, xr = r.left + crop.r * r.width, yt = r.top + crop.t * r.height, yb = r.top + crop.b * r.height;
-    const inY = py > yt - near && py < yb + near, inX = px > xl - near && px < xr + near;
-    let nl = inY && Math.abs(px - xl) < near, nr = inY && Math.abs(px - xr) < near, nt = inX && Math.abs(py - yt) < near, nb = inX && Math.abs(py - yb) < near;
-    if (nl && nr) { nl = Math.abs(px - xl) <= Math.abs(px - xr); nr = !nl; }
-    if (nt && nb) { nt = Math.abs(py - yt) <= Math.abs(py - yb); nb = !nt; }
+    const xm = (xl + xr) / 2, ym = (yt + yb) / 2, X = { l: xl, r: xr }, Y = { t: yt, b: yb };
+    // The nearest handle wins: corners and the middle of each side.
+    let best = null, bd = NEAR;
+    for (const h of HANDLES) {
+      const hx = h.includes('l') ? xl : h.includes('r') ? xr : xm, hy = h.includes('t') ? yt : h.includes('b') ? yb : ym;
+      const d = Math.hypot(px - hx, py - hy); if (d < bd) { bd = d; best = h; }
+    }
+    if (!best) {
+      // Anywhere along an edge resizes that side; for a thin box, the nearer edge.
+      const inY = py > yt - NEAR && py < yb + NEAR, inX = px > xl - NEAR && px < xr + NEAR; best = [];
+      const lr = ['l', 'r'].filter(k => inY && Math.abs(px - X[k]) < NEAR).sort((a, b) => Math.abs(px - X[a]) - Math.abs(px - X[b]))[0];
+      const tb = ['t', 'b'].filter(k => inX && Math.abs(py - Y[k]) < NEAR).sort((a, b) => Math.abs(py - Y[a]) - Math.abs(py - Y[b]))[0];
+      if (lr) best.push(lr); if (tb) best.push(tb); if (!best.length) best = null;
+    }
     const inside = px > xl && px < xr && py > yt && py < yb;
-    mode = (nl || nr || nt || nb) ? { l: nl, r: nr, t: nt, b: nb } : inside ? 'move' : 'new';
-    start = { p, l: crop.l, r: crop.r, t: crop.t, b: crop.b };
+    mode = best ? { l: best.includes('l'), r: best.includes('r'), t: best.includes('t'), b: best.includes('b') } : inside ? 'move' : 'new';
+    start = { p: at(e), l: crop.l, r: crop.r, t: crop.t, b: crop.b };
   };
   pad.onpointermove = e => {
-    if (!crop || !mode) return; const p = at(e);
-    if (mode === 'new') { crop.l = Math.min(start.p.x, p.x); crop.r = Math.max(start.p.x, p.x); crop.t = Math.min(start.p.y, p.y); crop.b = Math.max(start.p.y, p.y); }
-    else if (mode === 'move') {
-      const dx = Math.min(1 - start.r, Math.max(-start.l, p.x - start.p.x)), dy = Math.min(1 - start.b, Math.max(-start.t, p.y - start.p.y));
-      crop.l = start.l + dx; crop.r = start.r + dx; crop.t = start.t + dy; crop.b = start.b + dy;
-    } else { if (mode.l) crop.l = Math.min(p.x, crop.r - 0.05); if (mode.r) crop.r = Math.max(p.x, crop.l + 0.05); if (mode.t) crop.t = Math.min(p.y, crop.b - 0.05); if (mode.b) crop.b = Math.max(p.y, crop.t + 0.05); }
+    if (!crop || !mode) return; const p = at(e), mw = Math.min(1, MIN / crop.rect.width), mh = Math.min(1, MIN / crop.rect.height);
+    const dx = p.x - start.p.x, dy = p.y - start.p.y;
+    if (mode === 'new') {
+      const span = (a, b, m) => { a = clamp(a, 0, 1); b = clamp(b, 0, 1); let lo = Math.min(a, b), hi = Math.max(a, b);
+        if (hi - lo < m) { lo = Math.max(0, Math.min(lo, 1 - m)); hi = Math.min(1, lo + m); } return [lo, hi]; };
+      [crop.l, crop.r] = span(start.p.x, p.x, mw); [crop.t, crop.b] = span(start.p.y, p.y, mh);
+    } else if (mode === 'move') {
+      const mx = clamp(dx, -start.l, 1 - start.r), my = clamp(dy, -start.t, 1 - start.b);
+      crop.l = start.l + mx; crop.r = start.r + mx; crop.t = start.t + my; crop.b = start.b + my;
+    } else {
+      // From where the finger went down, so grabbing a handle a little off doesn't make the box jump.
+      if (mode.l) crop.l = clamp(start.l + dx, 0, Math.max(0, crop.r - mw));
+      if (mode.r) crop.r = clamp(start.r + dx, Math.min(1, crop.l + mw), 1);
+      if (mode.t) crop.t = clamp(start.t + dy, 0, Math.max(0, crop.b - mh));
+      if (mode.b) crop.b = clamp(start.b + dy, Math.min(1, crop.t + mh), 1);
+    }
     cropDraw();
   };
   pad.onpointerup = pad.onpointercancel = () => { mode = null; };
+  // The buttons and caption can move the picture after the box is drawn: follow it, so the box stays on the picture.
+  if (window.ResizeObserver) new ResizeObserver(() => cropPlace()).observe($('viewImg'));
 })();
 $('cropCancel').onclick = () => { cropEnd(); $('viewCap').textContent = ''; };
 $('cropSave').onclick = async () => {

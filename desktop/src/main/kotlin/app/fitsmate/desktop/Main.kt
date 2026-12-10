@@ -802,8 +802,8 @@ fun FrameTable(state: AppState, frames: List<RemoteEntry>, current: Int, modifie
 }
 
 /**
- * The stack with a crop box over it. Drag inside the box to move it, near an edge or corner to
- * resize it, or outside it to draw a new one. Outside the box is dimmed.
+ * The stack with a crop box over it. Drag inside the box to move it, a corner or side handle to
+ * resize it, or outside it to draw a new one. The box never goes past the stack's edges. Outside the box is dimmed.
  */
 @Composable
 fun CropView(image: ImageBitmap, w: Int, h: Int, crop: app.fitsmate.core.stack.CropRect?, onCrop: (app.fitsmate.core.stack.CropRect?) -> Unit) {
@@ -814,48 +814,26 @@ fun CropView(image: ImageBitmap, w: Int, h: Int, crop: app.fitsmate.core.stack.C
     val ox = (size.width - w * scale) / 2
     val oy = (size.height - h * scale) / 2
     fun toImage(p: androidx.compose.ui.geometry.Offset) = ((p.x - ox) / scale).coerceIn(0f, w.toFloat()) to ((p.y - oy) / scale).coerceIn(0f, h.toFloat())
+    fun frac(c: app.fitsmate.core.stack.CropRect) = app.fitsmate.core.FinalCrop.Fractions(c.x.toDouble() / w, c.y.toDouble() / h, (c.x + c.w).toDouble() / w, (c.y + c.h).toDouble() / h)
     Box(Modifier.fillMaxSize().onSizeChanged { size = it }.pointerInput(w, h, scale) {
-        var mode = 0 // bit flags: 1 left, 2 right, 4 top, 8 bottom; 16 move; 32 new box
-        var startImg = 0f to 0f
-        var start = current
+        // Drag a handle (corners and the middle of each side) to resize, inside the box to move it, outside to
+        // draw a new one. CropBox keeps the box inside the stack.
+        var grab = app.fitsmate.core.CropBox.Grab.New
+        var start = app.fitsmate.core.FinalCrop.Fractions(0.0, 0.0, 1.0, 1.0)
+        var from = 0.0 to 0.0
+        fun at(p: androidx.compose.ui.geometry.Offset) = ((p.x - ox) / scale / w).toDouble() to ((p.y - oy) / scale / h).toDouble()
         detectDragGestures(
             onDragStart = { p ->
-                val (ix, iy) = toImage(p)
-                startImg = ix to iy
-                val c = current ?: app.fitsmate.core.stack.CropRect(0, 0, w, h)
-                start = c
-                val tol = 10f / scale
-                val nearL = abs(ix - c.x) < tol; val nearR = abs(ix - (c.x + c.w)) < tol
-                val nearT = abs(iy - c.y) < tol; val nearB = abs(iy - (c.y + c.h)) < tol
-                val inside = ix > c.x - tol && ix < c.x + c.w + tol && iy > c.y - tol && iy < c.y + c.h + tol
-                mode = 0
-                if (inside) {
-                    if (nearL) mode = mode or 1; if (nearR) mode = mode or 2
-                    if (nearT) mode = mode or 4; if (nearB) mode = mode or 8
-                    if (mode == 0) mode = 16
-                } else mode = 32
+                from = at(p)
+                start = frac(current ?: app.fitsmate.core.stack.CropRect(0, 0, w, h))
+                grab = app.fitsmate.core.CropBox.grab(start, from.first, from.second, 12.0 / scale / w, 12.0 / scale / h)
             },
             onDrag = { change, _ ->
                 change.consume()
-                val (ix, iy) = toImage(change.position)
-                val dx = ix - startImg.first; val dy = iy - startImg.second
-                val c = start ?: return@detectDragGestures
-                val n = when {
-                    mode == 32 -> {
-                        val x0 = minOf(startImg.first, ix); val y0 = minOf(startImg.second, iy)
-                        app.fitsmate.core.stack.CropRect(x0.toInt(), y0.toInt(), abs(ix - startImg.first).toInt().coerceAtLeast(8), abs(iy - startImg.second).toInt().coerceAtLeast(8))
-                    }
-                    mode == 16 -> app.fitsmate.core.stack.CropRect((c.x + dx).toInt().coerceIn(0, w - c.w), (c.y + dy).toInt().coerceIn(0, h - c.h), c.w, c.h)
-                    else -> {
-                        var l = c.x.toFloat(); var r = (c.x + c.w).toFloat(); var t = c.y.toFloat(); var b = (c.y + c.h).toFloat()
-                        if (mode and 1 != 0) l = (l + dx).coerceIn(0f, r - 8)
-                        if (mode and 2 != 0) r = (r + dx).coerceIn(l + 8, w.toFloat())
-                        if (mode and 4 != 0) t = (t + dy).coerceIn(0f, b - 8)
-                        if (mode and 8 != 0) b = (b + dy).coerceIn(t + 8, h.toFloat())
-                        app.fitsmate.core.stack.CropRect(l.toInt(), t.toInt(), (r - l).toInt(), (b - t).toInt())
-                    }
-                }
-                onCrop(n)
+                val (x, y) = at(change.position)
+                val f = app.fitsmate.core.CropBox.drag(start, grab, from.first, from.second, x, y, 8.0 / w, 8.0 / h)
+                val px = app.fitsmate.core.FinalCrop.pixels(f, w, h)
+                onCrop(app.fitsmate.core.stack.CropRect(px[0], px[1], px[2], px[3]))
             },
         )
     }) {
@@ -870,7 +848,7 @@ fun CropView(image: ImageBitmap, w: Int, h: Int, crop: app.fitsmate.core.stack.C
             drawRect(dim, androidx.compose.ui.geometry.Offset(il, t), androidx.compose.ui.geometry.Size(l - il, b - t))
             drawRect(dim, androidx.compose.ui.geometry.Offset(r, t), androidx.compose.ui.geometry.Size(ir - r, b - t))
             drawRect(Color(0xFFFFC107), androidx.compose.ui.geometry.Offset(l, t), androidx.compose.ui.geometry.Size(r - l, b - t), style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
-            for ((hx, hy) in listOf(l to t, r to t, l to b, r to b)) drawRect(Color(0xFFFFC107), androidx.compose.ui.geometry.Offset(hx - 5, hy - 5), androidx.compose.ui.geometry.Size(10f, 10f))
+            cropHandles(app.fitsmate.core.CropBox.handles(frac(c)).map { (_, p) -> androidx.compose.ui.geometry.Offset(ox + p.first.toFloat() * w * scale, oy + p.second.toFloat() * h * scale) })
         }
     }
 }
@@ -1067,7 +1045,7 @@ fun StackResultPanel(state: AppState, saveName: String, combined: Boolean = fals
         Text("Crop", style = MaterialTheme.typography.titleSmall)
         val c = st.crop
         Text(if (c == null || (c.w == r.width && c.h == r.height)) "Whole image, ${r.width}×${r.height}. Drag on the image to draw a crop box."
-            else "Keeping ${c.w}×${c.h} of ${r.width}×${r.height}" + (if (c == st.autoCrop) " (auto: where enough frames overlap)." else ".") + " Drag the box or its edges to adjust.",
+            else "Keeping ${c.w}×${c.h} of ${r.width}×${r.height}" + (if (c == st.autoCrop) " (auto: where enough frames overlap)." else ".") + " Drag the box to move it, or a corner or side handle to resize it.",
             style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { state.setCrop(st.autoCrop) }, enabled = st.autoCrop != null && c != st.autoCrop) { Text("Auto crop") }

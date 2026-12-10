@@ -669,8 +669,8 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
     var zoom by remember(f.path) { mutableStateOf(1f) }
     var pan by remember(f.path) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var cropping by remember(f.path) { mutableStateOf(false) }
-    var dragFrom by remember(f.path) { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
-    var dragTo by remember(f.path) { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    // The crop box, as fractions of the picture: always inside it (see CropBox).
+    var cropBox by remember(f.path) { mutableStateOf<app.fitsmate.core.FinalCrop.Fractions?>(null) }
     var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var saving by remember { mutableStateOf(false) }
     var message by remember(f.path) { mutableStateOf<String?>(null) }
@@ -689,16 +689,19 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
         val w = im.width * s; val h = im.height * s
         return androidx.compose.ui.geometry.Rect((box.width - w) / 2, (box.height - h) / 2, (box.width + w) / 2, (box.height + h) / 2)
     }
+    // Not clamped: a point past the picture's edge is below 0 or above 1, and CropBox pins the box to the edge.
     fun toFraction(p: androidx.compose.ui.geometry.Offset): androidx.compose.ui.geometry.Offset? {
         val r = fitted() ?: return null
         val c = androidx.compose.ui.geometry.Offset(box.width / 2f, box.height / 2f)
         val q = c + (p - pan - c) / zoom
-        return androidx.compose.ui.geometry.Offset(((q.x - r.left) / r.width).coerceIn(0f, 1f), ((q.y - r.top) / r.height).coerceIn(0f, 1f))
+        return androidx.compose.ui.geometry.Offset((q.x - r.left) / r.width, (q.y - r.top) / r.height)
     }
-    val cropFractions = run {
-        val a = dragFrom?.let(::toFraction); val b = dragTo?.let(::toFraction)
-        if (a == null || b == null) null else app.fitsmate.core.FinalCrop.Fractions(a.x.toDouble(), a.y.toDouble(), b.x.toDouble(), b.y.toDouble()).normalised()
+    fun toScreen(x: Double, y: Double): androidx.compose.ui.geometry.Offset? {
+        val r = fitted() ?: return null
+        val c = androidx.compose.ui.geometry.Offset(box.width / 2f, box.height / 2f)
+        return c + (androidx.compose.ui.geometry.Offset(r.left + x.toFloat() * r.width, r.top + y.toFloat() * r.height) - c) * zoom + pan
     }
+    val cropFractions = cropBox?.normalised()
     val cropPixels = dims?.let { (w, h) -> cropFractions?.let { app.fitsmate.core.FinalCrop.pixels(it, w, h) } }
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -713,8 +716,8 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
     }
     // The actions on their own line, so none is pushed off the window's edge.
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (!cropping) OutlinedButton(onClick = { cropping = true; dragFrom = null; dragTo = null; message = null }) { Text("Crop…") }
-        else TextButton(onClick = { cropping = false; dragFrom = null; dragTo = null }) { Text("Cancel crop") }
+        if (!cropping) OutlinedButton(onClick = { cropping = true; cropBox = app.fitsmate.core.FinalCrop.Fractions(0.05, 0.05, 0.95, 0.95); message = null }) { Text("Crop…") }
+        else TextButton(onClick = { cropping = false; cropBox = null }) { Text("Cancel crop") }
         if (f.extension.lowercase() !in setOf("fit", "fits", "fts")) OutlinedButton(onClick = { signing = !signing; message = null }) { Text(if (signing) "Close Sign & info" else "✍ Sign & info…") }
         TextButton(onClick = { state.chooseThumbnail(t, f) }) { Text("Use as picture") }
         TextButton(onClick = { state.openFolder(f.parentFile) }) { Text("Folder") }
@@ -760,7 +763,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
         }
     }
     if (cropping) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(cropPixels?.let { "Crop ${it[2]}×${it[3]} at ${it[0]},${it[1]}: saved as a new picture in Final, the original stays as it is." }
+        Text(cropPixels?.let { "Crop ${it[2]}×${it[3]} at ${it[0]},${it[1]}. Drag a corner or side handle to resize, inside the box to move it. Saved as a new picture in Final, the original stays as it is." }
             ?: "Drag a box over the part to keep. Zoom first for a close crop.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         Button(onClick = {
             val c = cropFractions ?: return@Button
@@ -768,7 +771,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
             scope.launch {
                 val r = runCatching { state.saveFinalCrop(f, c) }
                 saving = false
-                r.onSuccess { out -> message = "Saved ${out.name}"; cropping = false; dragFrom = null; dragTo = null; state.refreshFinals(); onSaved(out) }
+                r.onSuccess { out -> message = "Saved ${out.name}"; cropping = false; cropBox = null; state.refreshFinals(); onSaved(out) }
                     .onFailure { message = "Couldn't save the crop: ${it.message ?: it}" }
             }
         }, enabled = cropPixels != null && !saving) { Text(if (saving) "Saving…" else "Save crop") }
@@ -789,16 +792,36 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
             }
         }
         .pointerInput(f.path, cropping) {
+            // Crop: drag a handle (corners and the middle of each side) to resize, inside the box to move it,
+            // outside it to draw a new one. The box never goes past the picture's edges.
+            var grab = app.fitsmate.core.CropBox.Grab.New
+            var startBox = app.fitsmate.core.FinalCrop.Fractions(0.0, 0.0, 1.0, 1.0)
+            var from = androidx.compose.ui.geometry.Offset.Zero
+            fun px(): Pair<Double, Double> { val r = fitted(); return if (r == null) 0.01 to 0.01 else 1.0 / (r.width * zoom) to 1.0 / (r.height * zoom) }
             detectDragGestures(
-                onDragStart = { o -> if (cropping) { dragFrom = o; dragTo = o } },
-                onDrag = { change, d -> change.consume(); if (cropping) dragTo = change.position else if (zoom > 1f) pan += d },
+                onDragStart = { o ->
+                    val p = toFraction(o)
+                    if (cropping && p != null) {
+                        val (kx, ky) = px()
+                        startBox = cropBox ?: app.fitsmate.core.FinalCrop.Fractions(0.0, 0.0, 1.0, 1.0); from = p
+                        grab = app.fitsmate.core.CropBox.grab(startBox, p.x.toDouble(), p.y.toDouble(), 14 * kx, 14 * ky)
+                    }
+                },
+                onDrag = { change, d ->
+                    change.consume()
+                    val p = toFraction(change.position)
+                    if (cropping) { if (p != null) { val (kx, ky) = px()
+                        cropBox = app.fitsmate.core.CropBox.drag(startBox, grab, from.x.toDouble(), from.y.toDouble(), p.x.toDouble(), p.y.toDouble(), 16 * kx, 16 * ky) } }
+                    else if (zoom > 1f) pan += d
+                },
             )
         }, contentAlignment = Alignment.Center) {
         val im = img
         if (im == null) Text("Loading…", color = Color.Gray)
         else Image(im, f.name, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y }, contentScale = ContentScale.Fit)
-        val a = dragFrom; val b = dragTo
-        if (cropping && a != null && b != null) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+        val cb = cropFractions
+        val a = cb?.let { toScreen(it.left, it.top) }; val b = cb?.let { toScreen(it.right, it.bottom) }
+        if (cropping && cb != null && a != null && b != null) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
             val tl = androidx.compose.ui.geometry.Offset(minOf(a.x, b.x), minOf(a.y, b.y))
             val sz = androidx.compose.ui.geometry.Size(kotlin.math.abs(a.x - b.x), kotlin.math.abs(a.y - b.y))
             val dim = Color.Black.copy(alpha = 0.5f)
@@ -807,6 +830,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
             drawRect(dim, androidx.compose.ui.geometry.Offset(0f, tl.y), androidx.compose.ui.geometry.Size(tl.x, sz.height))
             drawRect(dim, androidx.compose.ui.geometry.Offset(tl.x + sz.width, tl.y), androidx.compose.ui.geometry.Size(size.width - tl.x - sz.width, sz.height))
             drawRect(Color(0xFFFFC107), tl, sz, style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
+            cropHandles(app.fitsmate.core.CropBox.handles(cb).mapNotNull { (_, h) -> toScreen(h.first, h.second) })
         }
         // While SASpro works, the progress sits on the picture itself, along its bottom edge.
         if (!showSettings) SasProProgress(state, Modifier.align(Alignment.BottomCenter).padding(10.dp))
@@ -1389,5 +1413,13 @@ fun SasProProgress(state: AppState, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
             Text("⏱ $clock", color = Color.White, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         }
+    }
+}
+
+/** The crop box's eight handles (corners and the middle of each side): yellow squares with a dark rim, so they show on any picture. */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.cropHandles(at: List<androidx.compose.ui.geometry.Offset>, half: Float = 6f) {
+    for (h in at) {
+        drawRect(Color.Black.copy(alpha = 0.7f), androidx.compose.ui.geometry.Offset(h.x - half - 1.5f, h.y - half - 1.5f), androidx.compose.ui.geometry.Size(2 * half + 3, 2 * half + 3))
+        drawRect(Color(0xFFFFC107), androidx.compose.ui.geometry.Offset(h.x - half, h.y - half), androidx.compose.ui.geometry.Size(2 * half, 2 * half))
     }
 }
