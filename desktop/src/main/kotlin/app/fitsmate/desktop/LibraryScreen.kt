@@ -52,6 +52,8 @@ import app.fitsmate.core.LibraryTree
 import app.fitsmate.core.ScopeIdentity
 import java.io.File
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -592,7 +594,7 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
         if (settings != null || steps.isNotEmpty()) Button(onClick = { showSettings = !showSettings }) { Text(if (showSettings) "Back to the picture" else "Steps & sliders (${steps.size})") }
         if (!confirmDelete) TextButton(onClick = { confirmDelete = true }) { Text("🗑 Delete…", color = MaterialTheme.colorScheme.error) }
     }
-    SasProProgress(state)
+    if (showSettings) SasProProgress(state)
     if (signing) SignPanel(state, f, onClose = { signing = false }) { out -> message = "Saved ${out.name}. It's now the object's picture."; signing = false; onSaved(out) }
     if (showSettings && steps.isNotEmpty()) StepsStrip(state, f, steps, onSaved)
     else settings?.takeIf { showSettings }?.let { text ->
@@ -662,6 +664,8 @@ fun FinalViewer(state: AppState, t: LibraryTree.Target, f: File, onSaved: (File)
             drawRect(dim, androidx.compose.ui.geometry.Offset(tl.x + sz.width, tl.y), androidx.compose.ui.geometry.Size(size.width - tl.x - sz.width, sz.height))
             drawRect(Color(0xFFFFC107), tl, sz, style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
         }
+        // While SASpro works, the progress sits on the picture itself, along its bottom edge.
+        if (!showSettings) SasProProgress(state, Modifier.align(Alignment.BottomCenter).padding(10.dp))
     }
 }
 
@@ -1197,15 +1201,21 @@ fun SasProProgress(state: AppState, modifier: Modifier = Modifier) {
     androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
     val secs = ((now - state.sasProSince) / 1000).coerceAtLeast(0)
     val clock = "%d:%02d".format(secs / 60, secs % 60)
-    Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.small).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text("SASpro: $what", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 2)
-            Text("⏱ $clock", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    val total = state.sasProTotal
+    val target = if (total > 0) (state.sasProDone.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val fill by androidx.compose.animation.core.animateFloatAsState(target, androidx.compose.animation.core.tween(600), label = "sasProFill")
+    val green = Color(0xFF2E9E4F)
+    // A thick bar that fills green step by step, with what's running, the step and the clock written on it.
+    Box(modifier.fillMaxWidth().height(30.dp).background(Color(0xFF1B2430), RoundedCornerShape(8.dp))
+        .border(1.dp, green.copy(alpha = 0.7f), RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp))) {
+        if (total > 0) Box(Modifier.fillMaxHeight().fillMaxWidth(fill).background(green))
+        else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxSize(), color = green.copy(alpha = 0.55f), trackColor = Color.Transparent)
+        Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("SASpro: $what", color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (total > 0) Text("Step ${minOf(state.sasProDone + 1, total)} of $total · ${(target * 100).toInt()}%", color = Color.White,
+                style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            Text("⏱ $clock", color = Color.White, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         }
-        if (state.sasProTotal > 0) {
-            androidx.compose.material3.LinearProgressIndicator(progress = { state.sasProDone.toFloat() / state.sasProTotal }, modifier = Modifier.fillMaxWidth())
-            Text("Step ${minOf(state.sasProDone + 1, state.sasProTotal)} of ${state.sasProTotal}", style = MaterialTheme.typography.labelSmall)
-        } else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
     }
 }
