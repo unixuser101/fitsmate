@@ -113,6 +113,8 @@ class ArchiveServer(private val app: AppState) {
         }
         when {
             path == "/" || path == "/index.html" -> sendHtml(ex, 200, resource("server/index.html"))
+            // The phone's pass code check: answered here, without waiting for FitsMate's window (as /api/status does).
+            path == "/api/auth" -> send(ex, 200, json("ok" to true, "build" to BuildInfo.BUILD))
             path == "/api/status" -> send(ex, 200, status())
             path == "/api/library" -> send(ex, 200, library())
             path == "/api/library/refresh" && method == "POST" -> send(ex, 200, json("ok" to onMain { app.reloadLibraryForServer() }))

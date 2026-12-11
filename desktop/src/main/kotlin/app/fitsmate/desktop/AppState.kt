@@ -3260,12 +3260,28 @@ class AppState {
 
     fun newServerKey() { serverKey = ArchiveServer.newKey(); prefs.setProperty("server.key", serverKey); savePrefs() }
 
+    private var serverRetry: Job? = null
+
     fun restartServer() {
+        serverRetry?.cancel(); serverRetry = null
         server.stop()
         serverStatus = null
         if (!serverOn) return
         serverStatus = try { server.start(serverBind, serverPort); "Running on port $serverPort" } catch (e: Exception) {
-            "Could not start on port $serverPort: ${e.message ?: e}. Another program may be using it; try another port."
+            if (serverBind.isNotBlank() && e is java.net.BindException && serverAddresses().none { it.first == serverBind }) {
+                // Set to one address (e.g. Tailscale's 100.x) that isn't up yet, as after a restart or an update
+                // when FitsMate opens before Tailscale: keep trying, so the phone can reach it once it is.
+                val bind = serverBind; val port = serverPort
+                serverRetry = scope.launch {
+                    while (serverOn && serverBind == bind && serverPort == port) {
+                        delay(10_000)
+                        if (serverOn && serverBind == bind && serverPort == port && runCatching { server.start(bind, port) }.isSuccess) {
+                            serverStatus = "Running on $bind, port $port"; break
+                        }
+                    }
+                }
+                "Waiting for $bind to come up (is Tailscale on?). Retrying every 10 seconds; or choose All networks."
+            } else "Could not start on port $serverPort: ${e.message ?: e}. Another program may be using it; try another port."
         }
     }
 

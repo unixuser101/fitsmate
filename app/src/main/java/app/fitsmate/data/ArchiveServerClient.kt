@@ -17,7 +17,7 @@ class ArchiveServerClient(address: String, private val key: String) {
     private fun open(path: String, method: String = "GET", timeoutMillis: Int = 15_000): HttpURLConnection =
         (URL(base + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 8_000
+            connectTimeout = CONNECT_TIMEOUT
             readTimeout = timeoutMillis
             setRequestProperty("X-FitsMate-Key", key)
         }
@@ -30,16 +30,60 @@ class ArchiveServerClient(address: String, private val key: String) {
         throw IOException(msg ?: "The PC answered $responseCode")
     }
 
-    /** Checks the address and pass code; returns the PC's FitsMate build. */
+    /** Why the Star Archive couldn't be reached, with what to check. */
+    class Unreachable(val reason: Reason, message: String, cause: Throwable? = null) : IOException(message, cause) {
+        enum class Reason { NO_HOST, NO_ANSWER, REFUSED, SLOW, WRONG_KEY, OTHER }
+    }
+
+    /**
+     * Checks the address and pass code; returns the PC's FitsMate build. Fails with [Unreachable]
+     * saying which step failed: the name, the connection, the reply or the pass code.
+     */
     fun hello(): Int {
-        val c = open("/api/hello")
+        val c = open("/api/hello", timeoutMillis = HELLO_TIMEOUT)
         try {
-            if (c.responseCode != 200) c.fail()
-            val build = JSONObject(c.text()).optInt("build")
-            val lib = open("/api/status")
-            try { if (lib.responseCode == 401) throw IOException("Wrong pass code. It is shown in FitsMate on the PC, under Star Archive server.") else if (lib.responseCode != 200) lib.fail() } finally { lib.disconnect() }
+            reach { c.connect() }
+            val code = answer { c.responseCode }
+            if (code != 200) answer { c.fail() }
+            val build = answer { JSONObject(c.text()).optInt("build") }
+            // The pass code: /api/auth answers without waiting for the PC's window; older FitsMate on the PC only has /api/status.
+            for (path in listOf("/api/auth", "/api/status")) {
+                val lib = open(path, timeoutMillis = HELLO_TIMEOUT)
+                try {
+                    when (answer { lib.responseCode }) {
+                        200 -> return build
+                        401 -> throw Unreachable(Unreachable.Reason.WRONG_KEY, "Wrong pass code. It is shown in FitsMate on the PC, under Star Archive server.")
+                        404 -> continue
+                        else -> answer { lib.fail() }
+                    }
+                } finally { lib.disconnect() }
+            }
             return build
         } finally { c.disconnect() }
+    }
+
+    private val where get() = base.substringAfter("://")
+
+    /** Opening the connection: the name, the route and something listening on the port. */
+    private fun <T> reach(block: () -> T): T = try { block() } catch (e: Unreachable) { throw e } catch (e: java.net.UnknownHostException) {
+        throw Unreachable(Unreachable.Reason.NO_HOST, "The phone can't find ${where.substringBefore(':')}. Check the address; a Tailscale name only works with Tailscale on.", e)
+    } catch (e: java.net.ConnectException) {
+        throw Unreachable(Unreachable.Reason.REFUSED, "The PC at $where turned the phone away: nothing is listening on port ${where.substringAfterLast(':')}. " +
+            "In FitsMate on the PC, check Star Archive server is on, and that the port matches.", e)
+    } catch (e: java.net.SocketTimeoutException) {
+        throw Unreachable(Unreachable.Reason.NO_ANSWER, "No answer from $where in ${CONNECT_TIMEOUT / 1000} seconds. FitsMate may be closed on the PC or the PC asleep, " +
+            "Windows Firewall may be blocking FitsMate, or Star Archive server may be set to listen on one network only (choose All networks in FitsMate on the PC).", e)
+    } catch (e: IOException) {
+        throw Unreachable(Unreachable.Reason.OTHER, "Could not connect to $where: ${e.message ?: e}", e)
+    }
+
+    /** Waiting for the reply once connected. */
+    private fun <T> answer(block: () -> T): T = try { block() } catch (e: Unreachable) { throw e } catch (e: java.net.SocketTimeoutException) {
+        throw Unreachable(Unreachable.Reason.SLOW, "FitsMate on the PC took the connection but didn't reply in ${HELLO_TIMEOUT / 1000} seconds. " +
+            "It may be stuck or very busy: look at FitsMate on the PC, and close and reopen it if its window doesn't respond.", e)
+    } catch (e: IOException) {
+        if (e.cause is java.net.ConnectException || e is java.net.ConnectException) reach { throw e }
+        throw Unreachable(Unreachable.Reason.OTHER, e.message ?: e.toString(), e)
     }
 
     fun uploadedSize(path: String): Long? {
@@ -85,6 +129,9 @@ class ArchiveServerClient(address: String, private val key: String) {
 
     companion object {
         const val DEFAULT_PORT = 8642
+        /** Short enough that a PC that isn't there is reported quickly, long enough for Tailscale's first packet. */
+        const val CONNECT_TIMEOUT = 6_000
+        const val HELLO_TIMEOUT = 10_000
         /** Inbox folder for the phone's own stacks (Phone stacks/Object/file), which the PC files into each object's Stacked folder. */
         const val PHONE_STACKS = "Phone stacks"
 

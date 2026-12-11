@@ -102,6 +102,13 @@ data class CopyState(
     val darksWanted: Int = 0,
 )
 
+/** Reaching the Star Archive page: checking the PC, failed (with what to check), or the page is showing. */
+sealed interface ArchiveConn {
+    data object Connecting : ArchiveConn
+    data class Failed(val message: String) : ArchiveConn
+    data object Open : ArchiveConn
+}
+
 /** The phone's bottom bar. */
 enum class Tab(val label: String) { TELESCOPE("Telescope"), STACK("Stack"), ARCHIVE("Star Archive"), SETTINGS("Settings") }
 
@@ -153,6 +160,8 @@ data class UiState(
     val serverKey: String = "",
     /** "Connected to FitsMate build N" or why not. */
     val serverCheck: String? = null,
+    /** The Star Archive tab: connecting, failed with Retry and Connection settings, or its page. */
+    val archiveConn: ArchiveConn = ArchiveConn.Connecting,
 ) {
     val serverSet: Boolean get() = serverAddress.isNotBlank() && serverKey.isNotBlank()
     val selectedSessions: List<Session> get() = sessions.filter { it.path in selected }
@@ -756,14 +765,48 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun server(): ArchiveServerClient? = _state.value.takeIf { it.serverSet }?.let { ArchiveServerClient(it.serverAddress, it.serverKey) }
 
-    /** Checks the address and pass code, then opens the archive's page. */
-    fun openServer(show: Boolean = true) = task {
-        val s = server() ?: throw java.io.IOException("Type the PC's address and the pass code first.")
-        val build = try { withContext(Dispatchers.IO) { s.hello() } } catch (e: java.io.IOException) {
-            _state.update { it.copy(serverCheck = "Could not reach ${s.base}: ${e.message}") }
-            throw java.io.IOException("Could not reach FitsMate at ${s.base}. Check FitsMate is open on the PC with Star Archive server on, the phone is on the same WiFi (or Tailscale is on), and the pass code.\n\n${e.message}")
+    private var serverJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Checks the address and pass code, then shows the archive's page. With [show] the Star Archive
+     * screen opens at once with "Connecting…", and a failure stays on it with Retry and Connection
+     * settings (never a dead end). Without [show] (Test in Settings) the result goes under the fields.
+     */
+    fun openServer(show: Boolean = true) {
+        val s = server() ?: run {
+            _state.update { it.copy(screen = Screen.Settings, serverCheck = "Type the PC's address and pass code below to open the Star Archive.") }
+            return
         }
-        _state.update { it.copy(serverCheck = "Connected to FitsMate build $build on the PC", screen = if (show) Screen.Server else it.screen) }
+        serverJob?.cancel()
+        _state.update { it.copy(serverCheck = "Checking ${s.base}…", screen = if (show) Screen.Server else it.screen, archiveConn = if (show) ArchiveConn.Connecting else it.archiveConn) }
+        serverJob = viewModelScope.launch {
+            val result = runCatching { withContext(Dispatchers.IO) { s.hello() } }
+            result.onSuccess { build ->
+                _state.update { it.copy(serverCheck = "Connected to FitsMate build $build on the PC", archiveConn = if (show) ArchiveConn.Open else it.archiveConn) }
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                val why = e.message ?: e.toString()
+                _state.update { it.copy(serverCheck = "Could not reach ${s.base}: $why", archiveConn = if (show) ArchiveConn.Failed(why) else it.archiveConn) }
+            }
+        }
+    }
+
+    /** Stops "Connecting…" and shows what to do instead. */
+    fun cancelServer() {
+        serverJob?.cancel(); serverJob = null
+        _state.update { it.copy(archiveConn = ArchiveConn.Failed("Stopped. Retry, or change the PC's address or pass code in Connection settings."), serverCheck = null) }
+    }
+
+    /** The page itself failed to load (the PC went away after the check). */
+    fun serverPageFailed(why: String) {
+        val base = server()?.base ?: ""
+        _state.update { it.copy(archiveConn = ArchiveConn.Failed("The Star Archive page at $base didn't load: $why. FitsMate may have closed on the PC, or the connection dropped.")) }
+    }
+
+    /** Settings, where the PC's address and pass code are. */
+    fun openConnectionSettings() {
+        serverJob?.cancel(); serverJob = null
+        _state.update { it.copy(screen = Screen.Settings) }
     }
 
     /** Uploads the selected nights to the PC, which files them into the Star Archive. */
@@ -872,6 +915,7 @@ class ScopeViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val here = tabOf(s)
         tabWork[here] = s.screen
+        if (tab == here && tab == Tab.ARCHIVE && s.archiveConn is ArchiveConn.Failed) { openServer(); return }
         if (tab == here) {
             // A second tap: the tab's first page (not while a stack is running or files are copying).
             val home = when (tab) { Tab.TELESCOPE -> if (s.sessions.isNotEmpty()) Screen.Sessions else Screen.Connect; Tab.STACK -> Screen.StackHome; else -> s.screen }
