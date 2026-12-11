@@ -12,13 +12,24 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,8 +64,15 @@ fun ServerScreen(state: UiState, vm: ScopeViewModel) {
         TopAppBar(
             title = { Text("Star Archive on PC") },
             navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            actions = { IconButton(onClick = { web?.reload() }) { Icon(Icons.Filled.Refresh, "Reload") } },
+            actions = {
+                IconButton(onClick = { if (state.archiveConn == ArchiveConn.Open && web != null) web?.reload() else vm.openServer() }) { Icon(Icons.Filled.Refresh, "Reload") }
+                IconButton(onClick = { vm.openConnectionSettings() }) { Icon(Icons.Filled.Settings, "Connection settings") }
+            },
         )
+        if (state.archiveConn != ArchiveConn.Open) {
+            ArchiveStatus(state, vm, base)
+            return@Column
+        }
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -71,7 +89,12 @@ fun ServerScreen(state: UiState, vm: ScopeViewModel) {
                     settings.builtInZoomControls = true
                     settings.displayZoomControls = false
                     settings.userAgentString = settings.userAgentString + " FitsMateApp"
-                    webViewClient = WebViewClient()
+                    webViewClient = object : WebViewClient() {
+                        // The page itself not loading (the PC went away after the check): the same Retry and Connection settings.
+                        override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                            if (request?.isForMainFrame == true) vm.serverPageFailed(error?.description?.toString() ?: "no answer")
+                        }
+                    }
                     webChromeClient = object : WebChromeClient() {
                         override fun onShowFileChooser(view: WebView?, callback: android.webkit.ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
                             pending[0]?.onReceiveValue(null)
@@ -99,8 +122,46 @@ fun ServerScreen(state: UiState, vm: ScopeViewModel) {
                     web = this
                 }
             },
-            onRelease = { it.destroy() },
+            onRelease = { if (web === it) web = null; it.destroy() },
         )
+    }
+}
+
+/**
+ * Instead of the page while the PC is checked, or when it can't be reached: what's happening, why
+ * it failed and what to check, with Retry and Connection settings (the PC's address and pass code).
+ */
+@Composable
+private fun ArchiveStatus(state: UiState, vm: ScopeViewModel, base: String) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        when (val c = state.archiveConn) {
+            ArchiveConn.Connecting -> {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    CircularProgressIndicator()
+                    Text("Connecting to FitsMate at $base…", style = MaterialTheme.typography.bodyLarge)
+                }
+                Text("This takes a few seconds over Tailscale. If the PC doesn't answer, you'll see why here.", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.cancelServer() }) { Text("Cancel") }
+                    OutlinedButton(onClick = { vm.openConnectionSettings() }) { Text("Connection settings") }
+                }
+            }
+            is ArchiveConn.Failed -> {
+                Text("Can't reach the Star Archive", style = MaterialTheme.typography.headlineSmall)
+                Text(c.message, style = MaterialTheme.typography.bodyMedium)
+                Text("Address: $base", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.openServer() }) { Text("Retry") }
+                    OutlinedButton(onClick = { vm.openConnectionSettings() }) { Text("Connection settings") }
+                }
+                Text("Connection settings has the PC's address and pass code. On the PC, FitsMate shows both under Star Archive server.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            ArchiveConn.Open -> Unit
+        }
     }
 }
 

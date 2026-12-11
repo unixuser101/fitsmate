@@ -5,6 +5,18 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Star Archive on the phone: never stuck when the PC can't be reached
+
+- Tapping **Star Archive** opens it at once with *Connecting…* and a Cancel button, instead of waiting on
+  a blank screen. If the PC doesn't answer, the page says why and what to check, with **Retry** and
+  **Connection settings** (the PC's address and pass code). The ⚙ button at the top goes there too.
+- The reason is specific: the phone can't find the name (Tailscale off?), nothing is listening on the port
+  (Star Archive server off), no answer at all (FitsMate closed, PC asleep, firewall, or the server
+  listening on one network only), or FitsMate took the connection but didn't reply (stuck or busy).
+- On the PC, a Star Archive server set to one address (such as Tailscale's 100.x) that isn't up yet when
+  FitsMate opens, as after a restart or an update, keeps trying every 10 seconds instead of staying off.
+- The phone's pass code check no longer waits on FitsMate's window, so a busy PC still lets the phone in.
+
 ## Neutral sky: no more teal or navy background (Finish in SASpro)
 
 - A new **Neutral sky** step, just before the stretch, evens out the sky's colour while the picture
