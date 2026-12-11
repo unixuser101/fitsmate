@@ -5,6 +5,16 @@ This page groups the changes by feature, newest first, up to the latest build.
 
 [Back to the README](../README.md)
 
+## Neutral sky: no more teal or navy background (Finish in SASpro)
+
+- A new **Neutral sky** step, just before the stretch, evens out the sky's colour while the picture
+  is still linear. Before, the stretch could crush one colour of the sky to black: on M 16 shot with the
+  LP filter, red was 0 across the whole sky, so it came out navy and the faint red nebula went with it.
+  Now the sky comes out grey and the outer nebula keeps its red. Its slider goes from 0 (off) to 1.
+- Picked blind: of four M 16 versions (the old one and three new recipes), David chose this one.
+- Bright nebulae take out less green (Remove Green 0.4 instead of 0.8): with the sky even, there's
+  much less green to remove.
+
 ## Training mode: 4 versions, you pick the best (PC and phone)
 
 - **Finish in SASpro ▾ → 🎓 Training mode** on the PC, or **✨ Process… → 🎓 Training** on the phone,
