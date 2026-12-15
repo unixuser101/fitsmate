@@ -45,6 +45,20 @@ jobs:
       - name: Zip it
         shell: pwsh
         run: Compress-Archive -Path desktop/build/compose/binaries/main/app/FitsMate -DestinationPath FitsMate-windows.zip
+      - name: Check Start with Windows and one FitsMate at a time
+        shell: pwsh
+        run: |
+          $app = Resolve-Path desktop/build/compose/binaries/main/app/FitsMate
+          ./gradlew :desktop:startupCheck "-PappDir=$app"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Start-Process (Join-Path $app "FitsMate.exe") -ArgumentList "--minimized"
+          Start-Sleep 15
+          Start-Process (Join-Path $app "FitsMate.exe")
+          Start-Sleep 10
+          $n = @(Get-Process FitsMate -ErrorAction SilentlyContinue).Count
+          Write-Host "FitsMate processes after opening it twice: $n"
+          Get-Process FitsMate -ErrorAction SilentlyContinue | Stop-Process -Force
+          if ($n -ne 1) { Write-Error "Opening FitsMate again should bring up the open one, not start another"; exit 1 }
       - name: Check the no-install update (applies the latest release over a copy of this build)
         shell: pwsh
         run: |
