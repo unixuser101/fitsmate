@@ -3327,6 +3327,32 @@ class AppState {
 
     init { if (serverOn) restartServer() }
 
+    // ---- Start with Windows ----
+
+    /** Only offered in the Windows app (installed or unzipped), not in a development run. */
+    val canStartWithWindows get() = Autostart.available
+
+    /** Open FitsMate (minimized, with the Star Archive server) when you sign in to Windows. On unless turned off. */
+    var startWithWindows by mutableStateOf(prefs.getProperty("startWithWindows", "true") == "true")
+        private set
+
+    fun chooseStartWithWindows(on: Boolean) {
+        startWithWindows = on; prefs.setProperty("startWithWindows", on.toString()); savePrefs()
+        applyStartWithWindows(report = true)
+    }
+
+    /** Keeps the Run key in step with the setting and with where this FitsMate.exe is now (after an update or a move). */
+    private fun applyStartWithWindows(report: Boolean) {
+        if (!Autostart.available) return
+        val on = startWithWindows
+        scope.launch {
+            val failed = withContext(Dispatchers.IO) { runCatching { Autostart.set(on) }.exceptionOrNull() }
+            if (failed != null && report) error = "Could not ${if (on) "add FitsMate to" else "take FitsMate out of"} Windows startup: ${failed.message ?: failed}"
+        }
+    }
+
+    init { applyStartWithWindows(report = false) }
+
     // ---- Profile: the astronomer behind the pictures ----
 
     private val profileFile = File(home, "profile.json")

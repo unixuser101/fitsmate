@@ -45,6 +45,28 @@ jobs:
       - name: Zip it
         shell: pwsh
         run: Compress-Archive -Path desktop/build/compose/binaries/main/app/FitsMate -DestinationPath FitsMate-windows.zip
+      - name: Check Start with Windows and one FitsMate at a time
+        shell: pwsh
+        run: |
+          $app = Resolve-Path desktop/build/compose/binaries/main/app/FitsMate
+          ./gradlew :desktop:startupCheck "-PappDir=$app"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          function Show-FitsMate([string]$when) {
+            $p = @(Get-CimInstance Win32_Process -Filter "Name='FitsMate.exe'")
+            Write-Host "$when : $($p.Count) FitsMate.exe process(es)"
+            $p | ForEach-Object { Write-Host "  pid $($_.ProcessId) parent $($_.ParentProcessId): $($_.CommandLine)" }
+            return $p.Count
+          }
+          Start-Process (Join-Path $app "FitsMate.exe") -ArgumentList "--minimized"
+          Start-Sleep 15
+          # The Windows launcher may run as two processes (launcher and app), so compare with one copy open.
+          $one = Show-FitsMate "Opened once"
+          Start-Process (Join-Path $app "FitsMate.exe")
+          Start-Sleep 15
+          $two = Show-FitsMate "Opened again"
+          Get-Process FitsMate -ErrorAction SilentlyContinue | Stop-Process -Force
+          if ($one -lt 1) { Write-Error "FitsMate did not start"; exit 1 }
+          if ($two -ne $one) { Write-Error "Opening FitsMate again should bring up the open one, not start another"; exit 1 }
       - name: Check the no-install update (applies the latest release over a copy of this build)
         shell: pwsh
         run: |

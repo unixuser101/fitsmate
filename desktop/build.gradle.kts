@@ -131,3 +131,10 @@ tasks.register<JavaExec>("demoGallery") {
     mainClass.set("app.fitsmate.desktop.DemoGalleryKt")
     args(layout.buildDirectory.dir("demo-data").get().asFile.path, layout.buildDirectory.dir("screenshots").get().asFile.path, project.findProperty("galleryPictures")?.toString() ?: "")
 }
+
+// One FitsMate at a time, and (on Windows, -PappDir=<app folder>) the Start with Windows Run key.
+tasks.register<JavaExec>("startupCheck") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("app.fitsmate.desktop.StartupCheckKt")
+    args(project.findProperty("appDir")?.toString() ?: "")
+}

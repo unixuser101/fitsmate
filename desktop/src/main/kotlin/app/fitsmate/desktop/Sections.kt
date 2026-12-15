@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.material3.Checkbox
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -248,6 +249,15 @@ fun SettingsScreen(state: AppState) {
         SectionColumn(mod) {
             Text("Star Archive server and phone link", style = MaterialTheme.typography.titleMedium)
             ServerPanel(state)
+            if (state.canStartWithWindows) Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(state.startWithWindows, { state.chooseStartWithWindows(it) })
+                Column {
+                    Text("Start FitsMate with Windows")
+                    Text("Opens FitsMate in the taskbar when you sign in, so the Star Archive server is ready for the phone. " +
+                        "Opening FitsMate again just brings this window up.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             HorizontalDivider()
             Text("Stacking", style = MaterialTheme.typography.titleMedium)
             ResolutionChooser(state)

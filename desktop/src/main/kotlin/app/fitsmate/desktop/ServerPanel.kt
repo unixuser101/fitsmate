@@ -39,7 +39,7 @@ fun ServerPanel(state: AppState) {
             }
             Text(
                 "Lets the FitsMate phone app (or a browser) upload subs into your archive, see the Library and stack, over your home WiFi " +
-                    "or Tailscale. Leave FitsMate open on this PC.",
+                    "or Tailscale. Leave FitsMate open on this PC" + (if (state.canStartWithWindows) " (or let it start with Windows, below)." else "."),
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {

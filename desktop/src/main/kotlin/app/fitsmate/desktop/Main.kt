@@ -107,17 +107,32 @@ fun main(args: Array<String>) {
     gui(args)
 }
 
-private fun gui(args: Array<String>) = application {
+private fun gui(args: Array<String>) {
     // Explorer's "Open with FitsMate" (and double-clicking a .fits file) passes the file paths here.
-    val state = remember { AppState().apply { openFiles(args.filter { !it.startsWith("-") }.map(::File)) } }
-    Window(
-        onCloseRequest = ::exitApplication,
-        title = "FitsMate",
-        state = rememberWindowState(size = DpSize(1280.dp, 860.dp)),
-        icon = runCatching { painterResource("icon.png") }.getOrNull(),
-    ) {
-        MaterialTheme(colorScheme = darkColorScheme()) {
-            Surface(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalExit provides ::exitApplication) { App(state) } }
+    val files = args.filter { !it.startsWith("-") }
+    // Already open (for example started with Windows)? That FitsMate shows itself and opens the files.
+    val instance = SingleInstance.claim(files) ?: return
+    application {
+        val state = remember { AppState().apply { openFiles(files.map(::File)) } }
+        // Started with Windows: open in the taskbar, with the Star Archive server running, rather than over the desktop.
+        val windowState = rememberWindowState(size = DpSize(1280.dp, 860.dp), isMinimized = Autostart.MINIMIZED in args)
+        Window(
+            onCloseRequest = ::exitApplication,
+            title = "FitsMate",
+            state = windowState,
+            icon = runCatching { painterResource("icon.png") }.getOrNull(),
+        ) {
+            LaunchedEffect(Unit) {
+                for (more in instance.requests) {
+                    windowState.isMinimized = false
+                    // Windows only lets a background app come to the front this way.
+                    window.isAlwaysOnTop = true; window.toFront(); window.requestFocus(); window.isAlwaysOnTop = false
+                    if (more.isNotEmpty()) state.openFiles(more)
+                }
+            }
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Surface(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalExit provides ::exitApplication) { App(state) } }
+            }
         }
     }
 }
